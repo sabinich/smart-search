@@ -1,0 +1,122 @@
+---
+- name: Deploy and configure PostgreSQL for the smart-search demo
+  hosts: forge
+  gather_facts: true
+  vars:
+    forge_root: /opt/forge-infra
+    forge_domain: forge.sabini.ch
+    le_email: admin@forge.sabini.ch
+  tasks:
+    - name: Ensure infrastructure directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ forge_root }}"
+        - "{{ forge_root }}/init"
+        - "{{ forge_root }}/sql"
+      tags: postgres
+
+    - name: Check whether PostgreSQL env file exists
+      ansible.builtin.stat:
+        path: "{{ forge_root }}/.env"
+      register: pg_env_stat
+      no_log: true
+      tags: postgres
+
+    - name: Generate PostgreSQL password when env file is missing
+      ansible.builtin.command: openssl rand -hex 24
+      register: pg_generated_password
+      changed_when: false
+      when: not pg_env_stat.stat.exists
+      no_log: true
+      tags: postgres
+
+    - name: Write PostgreSQL env file with mode 0600
+      ansible.builtin.template:
+        src: postgres/templates/pg.env.j2
+        dest: "{{ forge_root }}/.env"
+        mode: '0600'
+      vars:
+        pg_password: "{{ pg_generated_password.stdout | trim }}"
+      when: not pg_env_stat.stat.exists
+      no_log: true
+      tags: postgres
+
+    - name: Write docker-compose file with the PostgreSQL service
+      ansible.builtin.template:
+        src: postgres/templates/docker-compose.yml.j2
+        dest: "{{ forge_root }}/docker-compose.yml"
+        mode: '0644'
+        backup: true
+      tags: postgres
+
+    - name: Copy PostgreSQL init scripts
+      ansible.builtin.copy:
+        src: postgres/files/init/{{ item }}
+        dest: "{{ forge_root }}/init/{{ item }}"
+        mode: '0644'
+      loop:
+        - 001_extensions.sql
+        - 002_schema.sql
+      tags: postgres
+
+    - name: Copy SQL fixtures for schema, synonyms and catalog
+      ansible.builtin.copy:
+        src: postgres/files/sql/{{ item }}
+        dest: "{{ forge_root }}/sql/{{ item }}"
+        mode: '0644'
+      loop:
+        - 003_synonyms_unique.sql
+        - synonyms_high.sql
+        - synonyms_medium.sql
+        - test_synonyms.sql
+        - mock_catalog.sql
+        - normalization.sql
+        - verify_catalog.sql
+      tags: postgres
+
+    - name: Start PostgreSQL container
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml up -d postgres"
+      tags: postgres
+
+    - name: Wait for PostgreSQL readiness
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres pg_isready -U search -d search"
+      register: pg_ready
+      until: pg_ready.rc == 0
+      retries: 30
+      delay: 2
+      changed_when: false
+      tags: postgres
+
+    - name: Apply extensions and base schema
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres psql -U search -d search -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/{{ item }}"
+      loop:
+        - 001_extensions.sql
+        - 002_schema.sql
+      changed_when: false
+      tags: postgres
+
+    - name: Load query normalization functions and synonym fixtures
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres psql -U search -d search -v ON_ERROR_STOP=1 -f /sql/{{ item }}"
+      loop:
+        - 003_synonyms_unique.sql
+        - normalization.sql
+        - synonyms_high.sql
+        - synonyms_medium.sql
+        - mock_catalog.sql
+      changed_when: false
+      tags: postgres
+
+    - name: Verify PostgreSQL state
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres psql -U search -d search -tAc \"SELECT (SELECT count(*) FROM catalog.products) || ':' || (SELECT count(*) FROM search.synonyms)\""
+      register: pg_state
+      changed_when: false
+      tags: postgres
+
+    - name: Assert expected demo data is present
+      ansible.builtin.assert:
+        that:
+          - "'10:1240' in pg_state.stdout"
+      tags: postgres
