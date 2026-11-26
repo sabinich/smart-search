@@ -1,8 +1,10 @@
 # Ansible provisioning
 
-Плейбук поднимает на `forge.sabini.ch` Docker Engine с `docker compose` v2 и fail2ban, затем добавляет публичные SSH-ключи в `authorized_keys` пользователя `root` через блок с маркерами. Приватные ключи в репозитории отсутствуют.
+Подробная точка входа по инфраструктуре `forge.sabini.ch`. Корневой `AGENTS.md` оставлен коротким и ссылает сюда. Хронология изменений в `docs/ITERATIONS.md`.
 
-Запуск с машины оператора:
+## Ansible
+
+Ansible установлен на машине оператора в отдельном venv: `~/.hermes/cache/scratch/smart-search/forge-infra/.venv`, ansible-core 2.15.13. На сервере Ansible не установлен: плейбуки выполняются по SSH как `root` с `ansible_python_interpreter=/usr/bin/python3`. Инвентори и конфиг лежат рядом, в этой папке.
 
 ```sh
 cd ansible
@@ -11,9 +13,23 @@ python3 -m venv .venv
 .venv/bin/ansible-playbook site.yml
 ```
 
-### PostgreSQL
+`site.yml` ставит Docker Engine с `docker compose` v2, fail2ban и раскладывает публичные SSH-ключи в `authorized_keys` пользователя `root` через блок с маркерами. Приватных ключей в репозитории нет.
 
-Плейбук `postgres.yml` поднимает `pgvector/pgvector:pg17` во внутренней сети `app`, создает базу `search`, расширения `vector` и `pg_trgm`, базовую схему, SQL-функции нормализации, загружает синонимы и 10 mock-SKU. Пароль создается на сервере только если `/opt/forge-infra/.env` отсутствует, в репозитории секретов нет.
+## Первый публичный контейнер
+
+Итерация 2 подняла edge reverse proxy для домена `forge.sabini.ch`:
+
+- `forge-nginx` на образе `nginx:1.27-alpine` единственный публичный контейнер, слушает 80 и 443. Внутренняя заглушка `forge-placeholder` на nginx:80 живет в сети `app`, порты на хост не публикует.
+- Сети Docker: `edge` для nginx и certbot с выходом в интернет, `app` с `internal: true` для внутренних сервисов.
+- Сначала записывается bootstrap-конфиг nginx только с HTTP и webroot `/.well-known/acme-challenge/`, затем выполняется `docker compose --profile certbot run --rm certbot`, после успешного выпуска сертификата записывается HTTPS-конфиг и nginx перезапускается.
+- HTTP `/` отдает 301 на HTTPS. HTTPS проксирует `/` на `http://placeholder:80`, пока не развернуто приложение.
+- Сертификат выдан Let's Encrypt для `forge.sabini.ch`, действует до 24 февраля 2027 года. Продление делает `/opt/forge-infra/renew-certs.sh` по cron в 03:30 и 15:30.
+- Проверка: `curl http://forge.sabini.ch/` возвращает 301, `curl https://forge.sabini.ch/` возвращает 200, `certbot renew --dry-run` проходит, `ss -tlnp` показывает только 22, 80 и 443.
+- Две ошибки зафиксированы в `docs/ITERATIONS.md`: SSL-конфиг до сертификата уводил nginx в restart loop, неверный upstream 8000 вместо 80 давал 502. Исправлено условиями по тегам `bootstrap` и `ssl` и портом 80.
+
+## PostgreSQL
+
+`postgres.yml` поднимает `pgvector/pgvector:pg17` во внутренней сети `app`, создает базу `search`, расширения `vector` и `pg_trgm`, базовую схему, SQL-функции нормализации, загружает синонимы и 10 mock-SKU. Пароль создается на сервере только если `/opt/forge-infra/.env` отсутствует, в репозитории секретов нет.
 
 ```sh
 cd ansible
@@ -21,9 +37,16 @@ cd ansible
 .venv/bin/ansible-playbook postgres.yml --tags postgres
 ```
 
-Проверка: `docker compose -f /opt/forge-infra/docker-compose.yml exec -T postgres psql -U search -d search -tAc "SELECT count(*) FROM catalog.products"`. Ожидается 10.
+Состояние после прогона: 10 товаров в `catalog.products`, 1240 строк в `search.synonyms`, функций `search.normalize_query()` и `search.expand_query()` на месте. Проверка:
 
-Проверка после запуска:
+```sh
+docker compose -f /opt/forge-infra/docker-compose.yml exec -T postgres \
+  psql -U search -d search -tAc "SELECT count(*) FROM catalog.products"
+```
+
+Ожидается `10`.
+
+## Проверка сервера
 
 ```sh
 ssh root@forge.sabini.ch 'docker compose version; fail2ban-client status sshd'
