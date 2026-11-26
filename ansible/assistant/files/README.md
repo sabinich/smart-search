@@ -1,0 +1,118 @@
+# Ключик: встраиваемый пиксельный ассистент
+
+Веб-компонент `<pixel-assistant>` с пиксельным ключом, который подсказывает посетителю следующий шаг и открывает уже существующий чат. Образ и реплики собраны под Store Softline: лицензии, офисные пакеты, продукты Касперского, корзина, счет, доставка и документы. Ноль зависимостей, обычные ES-модули, canvas 16 на 16.
+
+## Состав
+
+| Файл | Что делает |
+| --- | --- |
+| `build_art.py` | генератор спрайтов, проверяет размер каждого кадра |
+| `assistant-art.js` | кадры Ключика и чистая функция отрисовки `drawAssistant()` |
+| `assistant-brain.js` | логика общения: очередь реплик, приветствие, скролл, простой, возврат |
+| `pixel-assistant.js` | веб-компонент: shadow DOM, canvas, пузыри, API |
+| `demo.html` | демо в стиле Store Softline с кнопкой менеджера |
+| `verify.mjs` | проверка кадров и логики без браузера (`node verify.mjs`) |
+
+## Быстрый старт
+
+```html
+<script type="module" src="/pixel-assistant/pixel-assistant.js"></script>
+<button id="manager-chat">Менеджер Store</button>
+<pixel-assistant position="bottom-left" chat-selector="#manager-chat" scale="6"></pixel-assistant>
+```
+
+Откройте `demo.html` через локальный сервер, модули не грузятся с `file://`:
+
+```bash
+cd ~/…/pixel-assistant && python3 -m http.server 8000
+# http://localhost:8000/demo.html
+```
+
+## Атрибуты
+
+| Атрибут | По умолчанию | Описание |
+| --- | --- | --- |
+| `position` | `bottom-left` | `bottom-right`, `bottom-left`, `top-right`, `top-left`, `inline` |
+| `scale` | `6` | размер пикселя в CSS-пикселях, от 2 до 10 |
+| `messages` | встроенный набор | JSON-массив строк, из которых ассистент выбирает реплики |
+| `storage-key` | `pixel-assistant-visits` | ключ `localStorage` для учета возвратов |
+| `chat-selector` | нет | CSS-селектор существующей кнопки чата |
+| `autostart` | `true` | `false` не запускает «мозг» автоматически |
+| `hidden` | нет | скрыть элемент |
+
+Слой ассистента стоит на `z-index: 9000`, ниже кнопки чата и cookie-баннера. Это сделано специально, чтобы Ключик не перекрывал чат и не мешал SmartCaptcha.
+
+Пример со своими репликами:
+
+```html
+<pixel-assistant
+  position="bottom-left"
+  scale="5"
+  storage-key="shop-assistant"
+  chat-selector="#manager-chat"
+  messages='["Здесь офисные пакеты Microsoft.", "Счет формируется в корзине."]'>
+</pixel-assistant>
+```
+
+## JavaScript API
+
+```js
+const m = document.querySelector('pixel-assistant');
+
+m.say('Электронная лицензия приходит на почту.');
+m.say('Срочно!', { duration: 8000 });
+m.play('wave');
+m.play('happy');
+m.dismiss();
+m.openChat();
+m.start(); m.stop();
+
+// Глобальный фасад
+window.PixelAssistant.say('Привет');
+window.PixelAssistant.play('happy');
+window.PixelAssistant.openChat();
+window.PixelAssistant.create({ text: 'Я тоже здесь!', position: 'top-right', scale: 3 });
+```
+
+`openChat()` нажимает кнопку по `chat-selector` и возвращает `true`, если кнопка найдена. Реплика из кода приоритетна: она ставится в начало очереди «мозга».
+
+## События
+
+```js
+m.addEventListener('assistant:say', (e) => {
+  console.log(e.detail.text, e.detail.reason);
+});
+m.addEventListener('assistant:start', () => {});
+m.addEventListener('assistant:chat', (e) => {
+  console.log(e.detail.selector, e.detail.opened);
+});
+```
+
+`reason` для реплик: `greeting`, `return`, `context`, `scroll`, `idle`, `click`, `hover`, `manual`.
+
+## Как работает «общение»
+
+`createAssistantBrain()` в `assistant-brain.js` держит очередь не более 3 реплик с интервалом от 1.2 с и без повтора последней. Сам выбирает момент:
+
+- приветствие через 0.9 с после загрузки, с учетом времени суток;
+- реплика для повторного визита через `localStorage`;
+- первая реплика при скролле страницы;
+- реплики в простое, пока вкладка видна;
+- реакция на клик, наведение и повторное открытие вкладки.
+
+Визуальная часть: `requestAnimationFrame` переключает кадры с интервалом 130 мс, добавляет покачивание, мигание и поворот ключа. Пузырь печатает текст как терминал и закрывается по клику, по кнопке, по Escape или по таймеру. Уважается `prefers-reduced-motion`, анимация и печать отключаются.
+
+## Как менять спрайты
+
+Править кадры руками нельзя. Нужно изменить функции в `build_art.py`, запустить `python3 build_art.py` и прогнать `node verify.mjs`. Скрипт сам проверит, что каждый кадр ровно 16 на 16 и что все символы есть в палитре.
+
+## Доступность
+
+- `<canvas>` внутри `<button>` с `aria-label`, Ключик доступен с клавиатуры;
+- пузырь с `role="status" aria-live="polite"`, реплику слышно скринридером;
+- кнопка закрытия пузыря имеет `aria-label`, Escape тоже закрывает реплику;
+- фокус выделяется пунктирным контуром, `prefers-reduced-motion` уважается.
+
+## Совместимость
+
+Современные браузеры с поддержкой Web Components, Shadow DOM, ES-модулей и Canvas 2D (Chrome, Edge, Firefox, Safari 16+). Для Safari достаточно `type="module"`, сборка не нужна.

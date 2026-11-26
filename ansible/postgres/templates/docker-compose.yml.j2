@@ -41,6 +41,15 @@ services:
     networks:
       - app
 
+  assistant:
+    image: nginx:1.27-alpine
+    container_name: forge-assistant
+    restart: unless-stopped
+    volumes:
+      - ./assistant:/usr/share/nginx/html:ro
+    networks:
+      - app
+
   postgres:
     image: pgvector/pgvector:pg17
     container_name: forge-postgres

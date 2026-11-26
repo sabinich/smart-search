@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ключик: ассистент для Store Softline</title>
+<style>
+  :root { --ink:#1b1b2f; --paper:#fffdf6; --blue:#4f8cff; --pink:#ffb3d1; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:56px 24px 120px;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background-image: linear-gradient(rgba(79,140,255,.07) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(79,140,255,.07) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+  main { max-width:760px; margin:0 auto; }
+  h1 { font-size:clamp(28px,5vw,46px); line-height:1.1; margin:0 0 8px; letter-spacing:-1px; }
+  .tag { display:inline-block; background:var(--blue); color:#fff; padding:4px 10px;
+         border:3px solid var(--ink); box-shadow:4px 4px 0 var(--ink); font-size:12px; margin-bottom:20px; }
+  h2 { font-size:20px; margin:36px 0 10px; }
+  p { max-width:60ch; }
+  .card { background:#fff; border:3px solid var(--ink); box-shadow:6px 6px 0 var(--ink);
+          border-radius:14px; padding:20px; margin:20px 0; }
+  pre { margin:0; overflow:auto; background:#12142b; color:#d7e6ff; border-radius:10px;
+        padding:16px; font-size:13px; line-height:1.6; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; margin:18px 0; }
+  button.ctl { font:inherit; font-size:13px; cursor:pointer; padding:9px 14px;
+    background:#fff; color:var(--ink); border:3px solid var(--ink); border-radius:9px;
+    box-shadow:3px 3px 0 var(--ink); }
+  button.ctl:hover { background:var(--pink); }
+  button.ctl:active { transform:translate(3px,3px); box-shadow:none; }
+  #log { min-height:96px; max-height:180px; overflow:auto; font-size:12px; color:#444;
+         background:#f6f7fb; border-radius:8px; padding:10px; }
+  #log div + div { margin-top:4px; }
+  .hint { font-size:13px; opacity:.7; }
+  #manager-chat {
+    position:fixed; right:24px; bottom:24px; z-index:9500;
+    padding:12px 16px; background:var(--blue); color:#fff;
+    border:3px solid var(--ink); border-radius:12px; box-shadow:4px 4px 0 var(--ink);
+    font:700 13px/1.2 ui-monospace, monospace; cursor:pointer;
+  }
+  #chat-state { max-width:60ch; font-size:13px; opacity:.8; }
+</style>
+<script type="module" src="./pixel-assistant.js"></script>
+</head>
+<body>
+<main>
+  <span class="tag">КЛЮЧИК · 16 НА 16 ПИКСЕЛЕЙ · БЕЗ ЗАВИСИМОСТЕЙ</span>
+  <h1>Ключик<br>для Store Softline</h1>
+  <p>Пиксельный ключ помогает сориентироваться в каталоге и доводит посетителя до менеджера. Он не заменяет чат, а открывает тот самый чат Менеджер Store, который уже есть на сайте.</p>
+
+  <h2>Попробуйте прямо тут</h2>
+  <div class="card">
+    <p class="hint">Нажмите на Ключика в левом нижнем углу, наведите на него или воспользуйтесь кнопками ниже. Реплика закрывается кликом, кнопкой или клавишей Escape.</p>
+    <div class="controls">
+      <button class="ctl" id="say">Сказать реплику</button>
+      <button class="ctl" id="wave">Поклониться</button>
+      <button class="ctl" id="happy">Повернуть ключ</button>
+      <button class="ctl" id="chat">Открыть чат</button>
+      <button class="ctl" id="move">Сменить угол</button>
+      <button class="ctl" id="revisit">Сбросить визит</button>
+    </div>
+    <div id="log" aria-live="polite"></div>
+    <p id="chat-state">Чат пока не открывался.</p>
+  </div>
+
+  <h2>Встраивание</h2>
+  <div class="card"><pre><code>&lt;script type="module" src="/pixel-assistant/pixel-assistant.js"&gt;&lt;/script&gt;
+&lt;button id="manager-chat"&gt;Менеджер Store&lt;/button&gt;
+&lt;pixel-assistant position="bottom-left"
+  chat-selector="#manager-chat" scale="6"&gt;
+&lt;/pixel-assistant&gt;</code></pre></div>
+
+  <h2>Свои реплики и API</h2>
+  <div class="card"><pre><code>&lt;pixel-assistant
+  messages='["Здесь офисные пакеты Microsoft.", "Счет формируется в корзине."]'
+  chat-selector="#manager-chat"&gt;
+&lt;/pixel-assistant&gt;
+
+&lt;script type="module"&gt;
+  const m = document.querySelector('pixel-assistant');
+  m.say('Электронная лицензия приходит на почту.');
+  m.play('happy');
+  m.openChat();
+  m.addEventListener('assistant:say', e =&gt; console.log(e.detail));
+&lt;/script&gt;</code></pre></div>
+
+  <p>Ключик слушает события <code>assistant:say</code>, <code>assistant:start</code> и <code>assistant:chat</code>, уважает <code>prefers-reduced-motion</code> и не перекрывает чат. Слой ассистента намеренно ниже кнопки менеджера.</p>
+</main>
+
+<button id="manager-chat" type="button">Менеджер Store</button>
+<pixel-assistant id="assistant" position="bottom-left" scale="6" chat-selector="#manager-chat"></pixel-assistant>
+
+<script type="module">
+  const assistant = document.getElementById('assistant');
+  const log = document.getElementById('log');
+  const chatState = document.getElementById('chat-state');
+  const add = (s) => {
+    const line = document.createElement('div');
+    line.textContent = `${new Date().toLocaleTimeString('ru-RU')} ${s}`;
+    log.prepend(line);
+  };
+
+  assistant.addEventListener('assistant:say', e => add(`реплика [${e.detail.reason}]: ${e.detail.text}`));
+  assistant.addEventListener('assistant:start', () => add('Ключик запущен'));
+  assistant.addEventListener('assistant:chat', e => {
+    add(`запрос чата: ${e.detail.opened ? 'кнопка найдена' : 'кнопка не найдена'}`);
+  });
+
+  const replies = [
+    'Здесь офисные пакеты Microsoft. Российское ПО лежит в соседнем разделе.',
+    'Счет можно сформировать прямо в корзине, за пару кликов.',
+    'Платите как удобно: карта, СБП, SberPay или цифровой рубль.',
+    'Документы под ключ: закрывающие, ЭДО, возмещение НДС.'
+  ];
+  let n = 0;
+
+  document.getElementById('manager-chat').addEventListener('click', () => {
+    chatState.textContent = 'Чат Менеджер Store открыт.';
+  });
+  document.getElementById('say').addEventListener('click', () => {
+    assistant.say(replies[n++ % replies.length]);
+  });
+  document.getElementById('wave').addEventListener('click', () => assistant.play('wave'));
+  document.getElementById('happy').addEventListener('click', () => assistant.play('happy'));
+  document.getElementById('chat').addEventListener('click', () => assistant.openChat());
+  document.getElementById('move').addEventListener('click', () => {
+    const corners = ['bottom-left', 'bottom-right', 'top-right', 'top-left'];
+    const i = corners.indexOf(assistant.getAttribute('position'));
+    assistant.setAttribute('position', corners[(i + 1) % corners.length]);
+  });
+  document.getElementById('revisit').addEventListener('click', () => {
+    try {
+      const key = assistant.getAttribute('storage-key') || 'pixel-assistant-visits';
+      localStorage.removeItem(key);
+      add('визит сброшен, обновите страницу');
+    } catch (e) { add('localStorage недоступен'); }
+  });
+</script>
+</body>
+</html>

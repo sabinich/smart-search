@@ -51,6 +51,20 @@ docker compose -f /opt/forge-infra/docker-compose.yml exec -T postgres \
 
 Ожидается `10`.
 
+## Ассистент Ключик
+
+`assistant.yml` разворачивает пиксельного ассистента как внутренний контейнер `forge-assistant` на `nginx:1.27-alpine`. Контейнер не публикует порты на хост, доступ идет через маршрут `/assistant/` на edge nginx. Исходники живут в отдельном репозитории `sabinich/pixel-assistant` и копируются в `ansible/assistant/files/`.
+
+```sh
+cd ansible
+.venv/bin/ansible-playbook assistant.yml
+.venv/bin/ansible-playbook assistant.yml --tags assistant
+```
+
+Плейбук пишет общий `docker-compose.yml`, HTTPS-конфиг nginx, поднимает контейнер, перезапускает edge и проверяет два адреса. Демо: `https://forge.sabini.ch/assistant/`. Модуль: `https://forge.sabini.ch/assistant/pixel-assistant.js`.
+
+Основное приложение поиска пока не подключено. Когда оно появится, страница должна подключить `<pixel-assistant>` и передать ему адрес сервиса подсказок.
+
 ## Проверка сервера
 
 ```sh

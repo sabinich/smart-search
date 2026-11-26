@@ -1,0 +1,119 @@
+---
+- name: Deploy pixel assistant Ключик to forge
+  hosts: forge
+  gather_facts: true
+  vars:
+    forge_root: /opt/forge-infra
+    forge_domain: forge.sabini.ch
+    le_email: admin@forge.sabini.ch
+    assistant_files:
+      - assistant-art.js
+      - assistant-brain.js
+      - pixel-assistant.js
+      - README.md
+      - verify.mjs
+      - build_art.py
+  handlers:
+    - name: restart nginx
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
+
+  tasks:
+    - name: Ensure assistant directory exists
+      ansible.builtin.file:
+        path: "{{ forge_root }}/assistant"
+        state: directory
+        mode: '0755'
+      tags:
+        - assistant
+        - always
+
+    - name: Copy assistant sources
+      ansible.builtin.copy:
+        src: "assistant/files/{{ item }}"
+        dest: "{{ forge_root }}/assistant/{{ item }}"
+        mode: '0644'
+      loop: "{{ assistant_files }}"
+      tags: assistant
+
+    - name: Publish assistant demo as index page
+      ansible.builtin.copy:
+        src: assistant/files/demo.html
+        dest: "{{ forge_root }}/assistant/index.html"
+        mode: '0644'
+      tags: assistant
+
+    - name: Write shared docker-compose with the assistant service
+      ansible.builtin.template:
+        src: postgres/templates/docker-compose.yml.j2
+        dest: "{{ forge_root }}/docker-compose.yml"
+        mode: '0644'
+        backup: true
+      tags: assistant
+
+    - name: Write edge nginx config with the assistant route
+      ansible.builtin.template:
+        src: edge/templates/nginx-ssl.conf.j2
+        dest: "{{ forge_root }}/nginx/nginx.conf"
+        mode: '0644'
+        backup: true
+      notify: restart nginx
+      tags: assistant
+
+    - name: Apply pending nginx restart before checks
+      ansible.builtin.meta: flush_handlers
+      tags: assistant
+
+    - name: Start assistant container
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml up -d assistant"
+      tags: assistant
+
+    - name: Check assistant demo page
+      ansible.builtin.command: >-
+        curl -fsS -o /dev/null -w "%{http_code}" --max-time 15
+        https://{{ forge_domain }}/assistant/
+      register: assistant_page_code
+      changed_when: false
+      tags: assistant
+
+    - name: Check assistant module asset
+      ansible.builtin.command: >-
+        curl -fsS -o /dev/null -w "%{http_code}" --max-time 15
+        https://{{ forge_domain }}/assistant/pixel-assistant.js
+      register: assistant_asset_code
+      changed_when: false
+      tags: assistant
+
+    - name: Assert assistant is reachable
+      ansible.builtin.assert:
+        that:
+          - assistant_page_code.stdout == '200'
+          - assistant_asset_code.stdout == '200'
+      tags: assistant
+
+    - name: Add assistant to the server inventory table
+      ansible.builtin.lineinfile:
+        path: "{{ forge_root }}/AGENTS.md"
+        regexp: '^\| Пиксельный ассистент Ключик \|'
+        line: '| Пиксельный ассистент Ключик | `nginx:1.27-alpine` | `forge-assistant` | да, через `/assistant/` |'
+        insertafter: '^\| Временный backend \|'
+        state: present
+      tags:
+        - assistant
+        - docs
+
+    - name: Record assistant iteration in the server journal
+      ansible.builtin.blockinfile:
+        path: "{{ forge_root }}/ITERATIONS.md"
+        marker: "<!-- {mark} ASSISTANT ITERATION -->"
+        insertafter: EOF
+        block: |
+          ## 2026-11-26T15:26:03Z, итерация 9: пиксельный ассистент Ключик
+
+          - Что принесено: отдельный репозиторий `sabinich/pixel-assistant` с веб-компонентом `<pixel-assistant>`, внутренний контейнер `forge-assistant` на `nginx:1.27-alpine`, маршрут `/assistant/` на edge nginx, демо-страница и исходники ассистента.
+          - Как: плейбук `ansible/assistant.yml` копирует файлы в `/opt/forge-infra/assistant`, перезаписывает общий `docker-compose.yml` и HTTPS-конфиг nginx, поднимает контейнер только через `docker compose up -d assistant`, перезапускает edge и обновляет `AGENTS.md` и `ITERATIONS.md`.
+          - Что исправлено по ходу: имя маскота заменено на ассистент, элемент и события получили префикс `assistant`, обратная совместимость со старым именем не нужна, потому что приложение поиска еще не подключало виджет.
+          - Проверка: `curl https://forge.sabini.ch/assistant/` и `curl https://forge.sabini.ch/assistant/pixel-assistant.js` возвращают 200; `docker compose ps` показывает `forge-assistant` без портов на хосте; локальный `node verify.mjs` проходит.
+          - Дальше: при запуске основного приложения поиска подключить `<pixel-assistant>` на страницу и передать ему адрес сервиса подсказок.
+      tags:
+        - assistant
+        - docs

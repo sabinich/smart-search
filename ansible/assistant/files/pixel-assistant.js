@@ -1,0 +1,421 @@
+/**
+ * pixel-assistant.js — Ключик, встраиваемый пиксельный ассистент.
+ * Веб-компонент <pixel-assistant>: canvas-анимация + всплывающие реплики.
+ * Подключение:
+ *   <script type="module" src="/pixel-assistant/pixel-assistant.js"></script>
+ *   <pixel-assistant position="bottom-left" chat-selector="#manager-chat"></pixel-assistant>
+ */
+
+import { FRAMES, drawAssistant } from './assistant-art.js';
+import { createAssistantBrain } from './assistant-brain.js';
+
+const DEFAULT_MESSAGES = [
+  'Привет, я Ключик. Ищете лицензию или технику? Подскажу, куда идти.',
+  'Здесь офисные пакеты Microsoft. Российское ПО лежит в соседнем разделе.',
+  'У Касперского есть антивирусы для организаций и для дома, защита информации, сеть и интернет.',
+  'Счет можно сформировать прямо в корзине, за пару кликов.',
+  'Электронная лицензия приходит на почту. Курьерская доставка по всей России.',
+  'Платите как удобно: карта, СБП, SberPay или цифровой рубль.',
+  'Документы под ключ: закрывающие, ЭДО, возмещение НДС.',
+  'Можно сравнить товары перед покупкой. Нажмите на меня, если нужна помощь.'
+];
+
+const GREETINGS = [
+  { until: 5,  text: 'Доброй ночи. Я Ключик, подскажу, где лицензия.' },
+  { until: 11, text: 'Доброе утро. Я Ключик, начнем с каталога?' },
+  { until: 17, text: 'Добрый день. Я Ключик, чем могу помочь?' },
+  { until: 22, text: 'Добрый вечер. Я Ключик, подскажу, где что лежит.' },
+  { until: 24, text: 'Поздно, но я на связи. Скажите, что ищете.' }
+];
+
+const ANIM_DURATION = { idle: 0, blink: 160, wave: 1700, happy: 1200, talk: 1400 };
+const GRID = 16;
+
+const STYLE = `
+:host {
+  --pm-ink: #1b1b2f;
+  --pm-paper: #fffdf6;
+  --pm-accent: #4f8cff;
+  --pm-shadow: 4px 4px 0 var(--pm-ink);
+  display: inline-flex;
+  z-index: 9000;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  -webkit-font-smoothing: none;
+}
+:host([hidden]) { display: none; }
+:host([position="bottom-right"]) { position: fixed; right: 24px; bottom: 24px; }
+:host([position="bottom-left"])  { position: fixed; left: 24px; bottom: 24px; }
+:host([position="top-right"])    { position: fixed; right: 24px; top: 24px; }
+:host([position="top-left"])     { position: fixed; left: 24px; top: 24px; }
+:host([position="inline"])       { position: relative; }
+
+.wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+:host([position$="-left"]) .wrap { align-items: flex-end; }
+
+.bubble {
+  position: relative;
+  width: max-content;
+  min-width: 120px;
+  max-width: min(280px, calc(100vw - 48px));
+  padding: 12px 34px 12px 14px;
+  background: var(--pm-paper);
+  color: var(--pm-ink);
+  border: 3px solid var(--pm-ink);
+  border-radius: 14px;
+  box-shadow: var(--pm-shadow);
+  font-size: 14px;
+  line-height: 1.45;
+  letter-spacing: .1px;
+  word-break: break-word;
+  opacity: 0;
+  transform: translateY(8px) scale(.96);
+  transform-origin: bottom left;
+  transition: opacity .16s steps(3), transform .16s steps(3);
+  pointer-events: none;
+}
+:host([position$="-left"]) .bubble { transform-origin: bottom right; }
+.bubble.visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -11px;
+  left: 22px;
+  width: 14px;
+  height: 14px;
+  background: var(--pm-paper);
+  border-right: 3px solid var(--pm-ink);
+  border-bottom: 3px solid var(--pm-ink);
+  transform: rotate(45deg);
+}
+:host([position$="-left"]) .bubble::after { left: auto; right: 22px; }
+
+.bubble .caret {
+  display: inline-block;
+  width: 8px;
+  height: 14px;
+  margin-left: 2px;
+  background: var(--pm-accent);
+  vertical-align: -2px;
+  animation: pm-blink .7s steps(1) infinite;
+}
+.bubble .caret.hidden { display: none; }
+@keyframes pm-blink { 50% { opacity: 0; } }
+
+.close {
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pm-ink);
+  font: 700 16px/20px ui-monospace, monospace;
+  cursor: pointer;
+  opacity: .55;
+}
+.close:hover, .close:focus-visible { opacity: 1; outline: none; }
+
+.assistant {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  line-height: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.assistant:focus-visible { outline: 3px dashed var(--pm-accent); outline-offset: 4px; }
+canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+
+.shadow {
+  width: 68%;
+  height: 6px;
+  margin: 2px auto 0;
+  background: rgba(27,27,47,.18);
+  border-radius: 50%;
+  transform: scaleX(var(--pm-shadow-scale, 1));
+}
+@media (prefers-reduced-motion: reduce) {
+  .bubble { transition: none; }
+  .bubble .caret { animation: none; }
+}
+`;
+
+class PixelAssistant extends HTMLElement {
+  static observedAttributes = ['position', 'scale', 'messages', 'autostart', 'storage-key', 'chat-selector', 'hidden'];
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="wrap">
+      <div class="bubble" part="bubble" role="status" aria-live="polite">
+        <span class="text"></span><span class="caret hidden"></span>
+        <button class="close" type="button" aria-label="Закрыть реплику">×</button>
+      </div>
+      <button class="assistant" type="button" aria-label="Ключик, ассистент Store Softline. Нажмите для меню.">
+        <canvas></canvas>
+        <div class="shadow" aria-hidden="true"></div>
+      </button>
+    </div>`;
+
+    this.canvas = this.shadowRoot.querySelector('canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.bubble = this.shadowRoot.querySelector('.bubble');
+    this.bubbleText = this.shadowRoot.querySelector('.bubble .text');
+    this.caret = this.shadowRoot.querySelector('.bubble .caret');
+    this.button = this.shadowRoot.querySelector('.assistant');
+    this.shadowEl = this.shadowRoot.querySelector('.shadow');
+
+    this.anim = 'idle';
+    this.animStart = 0;
+    this.animUntil = 0;
+    this.step = 0;
+    this.nextBlink = performance.now() + 2600;
+    this.typeTimer = null;
+    this.hideTimer = null;
+    this.raf = null;
+    this.brain = null;
+    this.started = false;
+    this.reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  }
+
+  connectedCallback() {
+    if (!this.hasAttribute('position')) this.setAttribute('position', 'bottom-left');
+    this._resize();
+    this._bind();
+    this._loop();
+    if (this.getAttribute('autostart') !== 'false') this.start();
+  }
+
+  disconnectedCallback() {
+    this.stop();
+    cancelAnimationFrame(this.raf);
+    clearInterval(this.typeTimer);
+    clearTimeout(this.hideTimer);
+  }
+
+  attributeChangedCallback(name, oldValue, newValue) {
+    if (oldValue === newValue || !this.isConnected) return;
+    if (name === 'scale') this._resize();
+    if (name === 'messages' && this.brain) this.brain.setMessages(this._messages());
+    if (name === 'autostart' && newValue === 'false') this.stop();
+    if (name === 'autostart' && newValue === 'true' && !this.started) this.start();
+  }
+
+  /* ---------- публичный API ---------- */
+
+  start() {
+    if (this.started) return;
+    this.started = true;
+    const hour = new Date().getHours();
+    const greeting = GREETINGS.find(g => hour < g.until)?.text ?? GREETINGS[0].text;
+    this.brain = createAssistantBrain({
+      messages: this._messages(),
+      storageKey: this.getAttribute('storage-key') ?? 'pixel-assistant-visits',
+      greetingMessages: [greeting],
+      onSay: (text, meta) => this.say(text, meta),
+      onReact: (name) => this.play(name)
+    });
+    this.brain.start();
+    this.dispatchEvent(new CustomEvent('assistant:start'));
+  }
+
+  stop() {
+    this.brain?.stop();
+    this.brain = null;
+    this.started = false;
+  }
+
+  /** Показать реплику. duration — сколько держать после печати. */
+  say(text, meta = {}) {
+    if (!text) return;
+    this._showBubble(String(text), meta.duration ?? 4200);
+    this.play('talk', Math.min(2200, 600 + String(text).length * 28));
+    this.dispatchEvent(new CustomEvent('assistant:say', {
+      detail: { text: String(text), reason: meta.reason ?? 'manual' }
+    }));
+  }
+
+  /** Проиграть анимацию: idle | blink | wave | happy | talk */
+  play(name = 'idle', duration) {
+    if (!Object.hasOwn(ANIM_DURATION, name)) return;
+    this.anim = name;
+    this.animStart = performance.now();
+    this.animUntil = this.animStart + (duration ?? ANIM_DURATION[name]);
+    this.step = 0;
+  }
+
+  dismiss() {
+    clearInterval(this.typeTimer);
+    clearTimeout(this.hideTimer);
+    this.caret.classList.add('hidden');
+    this.bubble.classList.remove('visible');
+    if (this.anim === 'talk') this.play('idle');
+  }
+
+  /** Открывает существующий чат страницы, если задан chat-selector. */
+  openChat() {
+    const selector = this.getAttribute('chat-selector');
+    let target = null;
+    if (selector) {
+      try { target = document.querySelector(selector); } catch { target = null; }
+    }
+    if (typeof target?.click === 'function') target.click();
+    this.dispatchEvent(new CustomEvent('assistant:chat', {
+      detail: { selector: selector || null, opened: Boolean(target) }
+    }));
+    return Boolean(target);
+  }
+
+  /* ---------- внутреннее ---------- */
+
+  _messages() {
+    try {
+      const raw = this.getAttribute('messages');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) return parsed.map(String);
+      }
+    } catch { /* fallback на дефолт */ }
+    return DEFAULT_MESSAGES.slice();
+  }
+
+  _resize() {
+    const scale = Math.max(2, Math.min(10, Number(this.getAttribute('scale')) || 6));
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssSize = GRID * scale;
+    this.canvas.style.width = `${cssSize}px`;
+    this.canvas.style.height = `${cssSize}px`;
+    this.canvas.width = Math.round(cssSize * dpr);
+    this.canvas.height = Math.round(cssSize * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
+    this._scale = scale;
+  }
+
+  _bind() {
+    this.button.addEventListener('click', () => {
+      this.brain?.poke('click');
+      if (!this.started) { this.play('happy'); this.say('Нажмите еще раз, и я запущусь.'); }
+    });
+    this.button.addEventListener('mouseenter', () => this.brain?.poke('hover'));
+    this.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') this.dismiss();
+    });
+    this.bubble.addEventListener('click', (e) => {
+      if (!e.target.closest('.close')) this.dismiss();
+    });
+    this.shadowRoot.querySelector('.close').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.dismiss();
+    });
+  }
+
+  _showBubble(text, duration) {
+    clearInterval(this.typeTimer);
+    clearTimeout(this.hideTimer);
+    this.bubbleText.textContent = '';
+    this.bubble.classList.add('visible');
+    const chars = Array.from(text);
+
+    if (this.reduceMotion) {
+      this.bubbleText.textContent = text;
+      this.caret.classList.add('hidden');
+      this._hideAfter(duration);
+      return;
+    }
+
+    this.caret.classList.remove('hidden');
+    const speed = Math.max(12, Math.min(34, Math.round(900 / Math.max(chars.length, 1))));
+    let i = 0;
+    this.typeTimer = setInterval(() => {
+      i += 1;
+      this.bubbleText.textContent = chars.slice(0, i).join('');
+      if (i >= chars.length) {
+        clearInterval(this.typeTimer);
+        this.caret.classList.add('hidden');
+        this._hideAfter(Math.max(900, duration - chars.length * speed));
+      }
+    }, speed);
+  }
+
+  _hideAfter(ms) {
+    clearTimeout(this.hideTimer);
+    this.hideTimer = setTimeout(() => this.dismiss(), ms);
+  }
+
+  _loop = (now = performance.now()) => {
+    this.raf = requestAnimationFrame(this._loop);
+
+    if (this.anim !== 'idle' && now >= this.animUntil) {
+      this.anim = 'idle';
+      this.animStart = now;
+      this.nextBlink = now + 2200 + Math.random() * 3200;
+    }
+    if (this.anim === 'idle' && !this.reduceMotion && now >= this.nextBlink) {
+      this.play('blink');
+      this.nextBlink = now + 3000 + Math.random() * 4000;
+    }
+
+    const frames = FRAMES[this.anim] ?? FRAMES.idle;
+    this.step = Math.floor((now - this.animStart) / 130) % frames.length;
+
+    let dy = 0;
+    if (!this.reduceMotion) {
+      if (this.anim === 'idle') dy = Math.round(Math.sin(now / 420) * 2);
+      if (this.anim === 'happy') dy = -Math.abs(Math.round(Math.sin((now - this.animStart) / 110) * 7));
+      if (this.anim === 'wave') dy = -2;
+    }
+
+    const size = GRID * this._scale;
+    this.ctx.clearRect(0, 0, size, size);
+    drawAssistant(this.ctx, {
+      x: 0,
+      y: dy,
+      pixel: this._scale,
+      frame: this.anim,
+      step: this.step,
+      flip: false
+    });
+    this.shadowEl.style.setProperty('--pm-shadow-scale', this.anim === 'happy' ? '.72' : '1');
+  };
+}
+
+if (!customElements.get('pixel-assistant')) customElements.define('pixel-assistant', PixelAssistant);
+
+/** Удобный глобальный API для страницы. */
+window.PixelAssistant = {
+  define: () => customElements.get('pixel-assistant'),
+  say(text, meta) {
+    const el = document.querySelector('pixel-assistant');
+    if (!el) throw new Error('На странице нет <pixel-assistant>');
+    el.say(text, meta);
+  },
+  play(name) {
+    document.querySelectorAll('pixel-assistant').forEach(el => el.play(name));
+  },
+  openChat() {
+    const el = document.querySelector('pixel-assistant');
+    if (!el) throw new Error('На странице нет <pixel-assistant>');
+    return el.openChat();
+  },
+  create({ text, position = 'bottom-left', scale = 6, chatSelector } = {}) {
+    const el = document.createElement('pixel-assistant');
+    el.setAttribute('position', position);
+    el.setAttribute('scale', String(scale));
+    if (text) el.setAttribute('messages', JSON.stringify([text]));
+    if (chatSelector) el.setAttribute('chat-selector', chatSelector);
+    document.body.appendChild(el);
+    return el;
+  }
+};
+
+export { PixelAssistant };
