@@ -29,7 +29,7 @@
 
     - name: Copy assistant sources
       ansible.builtin.copy:
-        src: "assistant/files/{{ item }}"
+        src: "{{ playbook_dir }}/../assistant/{{ item }}"
         dest: "{{ forge_root }}/assistant/{{ item }}"
         mode: '0644'
       loop: "{{ assistant_files }}"
@@ -37,7 +37,7 @@
 
     - name: Publish assistant demo as index page
       ansible.builtin.copy:
-        src: assistant/files/demo.html
+        src: "{{ playbook_dir }}/../assistant/demo.html"
         dest: "{{ forge_root }}/assistant/index.html"
         mode: '0644'
       tags: assistant
@@ -114,6 +114,22 @@
           - Что исправлено по ходу: имя маскота заменено на ассистент, элемент и события получили префикс `assistant`, обратная совместимость со старым именем не нужна, потому что приложение поиска еще не подключало виджет.
           - Проверка: `curl https://forge.sabini.ch/assistant/` и `curl https://forge.sabini.ch/assistant/pixel-assistant.js` возвращают 200; `docker compose ps` показывает `forge-assistant` без портов на хосте; локальный `node verify.mjs` проходит.
           - Дальше: при запуске основного приложения поиска подключить `<pixel-assistant>` на страницу и передать ему адрес сервиса подсказок.
+      tags:
+        - assistant
+        - docs
+
+    - name: Record assistant move into smart-search
+      ansible.builtin.blockinfile:
+        path: "{{ forge_root }}/ITERATIONS.md"
+        marker: "<!-- {mark} ASSISTANT MOVE -->"
+        insertafter: EOF
+        block: |
+          ## 2026-11-26T15:56:49Z, итерация 10: ассистент стал частью smart-search
+
+          - Что принесено: исходники ассистента перенесены из отдельного репозитория `sabinich/pixel-assistant` в каталог `assistant/` репозитория `sabinich/smart-search`. Ассистент стал опциональной частью продукта, а не отдельным проектом.
+          - Как: дубли каталога `ansible/assistant/files/` удален, плейбук `ansible/assistant.yml` теперь читает файлы из `../assistant/` относительно своего каталога. Старый репозиторий `pixel-assistant` заархивирован и доступен только для чтения.
+          - Проверка: плейбук перезапущен, контейнер `forge-assistant` сохранил состояние, `curl https://forge.sabini.ch/assistant/` и `curl https://forge.sabini.ch/assistant/pixel-assistant.js` возвращают 200.
+          - Дальше: подключить `<pixel-assistant>` на страницу основного приложения поиска вместе с запуском продукта.
       tags:
         - assistant
         - docs

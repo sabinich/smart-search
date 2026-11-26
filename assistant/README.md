@@ -2,6 +2,8 @@
 
 Веб-компонент `<pixel-assistant>` с пиксельным ключом, который подсказывает посетителю следующий шаг и открывает уже существующий чат. Образ и реплики собраны под Store Softline: лицензии, офисные пакеты, продукты Касперского, корзина, счет, доставка и документы. Ноль зависимостей, обычные ES-модули, canvas 16 на 16.
 
+Каталог `assistant/` это опциональная часть репозитория `smart-search`. Развернутое демо доступно на `https://forge.sabini.ch/assistant/`, запуск контейнера описан в `ansible/assistant.yml`.
+
 ## Состав
 
 | Файл | Что делает |
@@ -16,7 +18,7 @@
 ## Быстрый старт
 
 ```html
-<script type="module" src="/pixel-assistant/pixel-assistant.js"></script>
+<script type="module" src="https://forge.sabini.ch/assistant/pixel-assistant.js"></script>
 <button id="manager-chat">Менеджер Store</button>
 <pixel-assistant position="bottom-left" chat-selector="#manager-chat" scale="6"></pixel-assistant>
 ```
@@ -24,7 +26,7 @@
 Откройте `demo.html` через локальный сервер, модули не грузятся с `file://`:
 
 ```bash
-cd ~/…/pixel-assistant && python3 -m http.server 8000
+cd assistant && python3 -m http.server 8000
 # http://localhost:8000/demo.html
 ```
 

@@ -53,7 +53,7 @@ docker compose -f /opt/forge-infra/docker-compose.yml exec -T postgres \
 
 ## Ассистент Ключик
 
-`assistant.yml` разворачивает пиксельного ассистента как внутренний контейнер `forge-assistant` на `nginx:1.27-alpine`. Контейнер не публикует порты на хост, доступ идет через маршрут `/assistant/` на edge nginx. Исходники живут в отдельном репозитории `sabinich/pixel-assistant` и копируются в `ansible/assistant/files/`.
+`assistant.yml` разворачивает пиксельного ассистента как внутренний контейнер `forge-assistant` на `nginx:1.27-alpine`. Контейнер не публикует порты на хост, доступ идет через маршрут `/assistant/` на edge nginx. Исходники лежат в каталоге `assistant/` этого репозитория и являются опциональной частью продукта.
 
 ```sh
 cd ansible
