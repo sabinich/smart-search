@@ -25,6 +25,13 @@ python3 -m venv .venv
 - HTTP `/` отдает 301 на HTTPS. HTTPS проксирует `/` на `http://placeholder:80`, пока не развернуто приложение.
 - Сертификат выдан Let's Encrypt для `forge.sabini.ch`, действует до 24 февраля 2027 года. Продление делает `/opt/forge-infra/renew-certs.sh` по cron в 03:30 и 15:30.
 - Проверка: `curl http://forge.sabini.ch/` возвращает 301, `curl https://forge.sabini.ch/` возвращает 200, `certbot renew --dry-run` проходит, `ss -tlnp` показывает только 22, 80 и 443.
+Ansible-настройка edge лежит в `edge.yml` и использует шаблоны из `edge/templates/`. Плейбук проверяет наличие сертификата, при отсутствии временно включает bootstrap-конфиг с ACME webroot, вызывает certbot, затем пишет HTTPS-конфиг и обновляет cron. Скрипт `/opt/forge-infra/renew-certs.sh` хранится здесь же в `files/renew-certs.sh`.
+
+```sh
+cd ansible
+.venv/bin/ansible-playbook edge.yml
+```
+
 ## PostgreSQL
 
 `postgres.yml` поднимает `pgvector/pgvector:pg17` во внутренней сети `app`, создает базу `search`, расширения `vector` и `pg_trgm`, базовую схему, SQL-функции нормализации, загружает синонимы и 10 mock-SKU. Пароль создается на сервере только если `/opt/forge-infra/.env` отсутствует, в репозитории секретов нет.

@@ -1,0 +1,115 @@
+---
+- name: Configure edge nginx, Let's Encrypt and renewal
+  hosts: forge
+  gather_facts: true
+  vars:
+    forge_root: /opt/forge-infra
+    forge_domain: forge.sabini.ch
+    le_email: admin@forge.sabini.ch
+  handlers:
+    - name: restart nginx
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
+  tasks:
+    - name: Ensure infrastructure directories exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - "{{ forge_root }}"
+        - "{{ forge_root }}/nginx"
+        - "{{ forge_root }}/logs"
+
+    - name: Check whether PostgreSQL env file exists
+      ansible.builtin.stat:
+        path: "{{ forge_root }}/.env"
+      register: pg_env_stat
+      no_log: true
+
+    - name: Generate PostgreSQL password when env file is missing
+      ansible.builtin.command: openssl rand -hex 24
+      register: pg_generated_password
+      changed_when: false
+      when: not pg_env_stat.stat.exists
+      no_log: true
+
+    - name: Write env file with mode 0600
+      ansible.builtin.template:
+        src: postgres/templates/pg.env.j2
+        dest: "{{ forge_root }}/.env"
+        mode: '0600'
+      vars:
+        pg_password: "{{ pg_generated_password.stdout | trim }}"
+      when: not pg_env_stat.stat.exists
+      no_log: true
+
+    - name: Write shared docker-compose file
+      ansible.builtin.template:
+        src: postgres/templates/docker-compose.yml.j2
+        dest: "{{ forge_root }}/docker-compose.yml"
+        mode: '0644'
+        backup: true
+
+    - name: Check whether the Let's Encrypt certificate exists
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml exec -T nginx test -f /etc/letsencrypt/live/{{ forge_domain }}/fullchain.pem"
+      register: cert_check
+      failed_when: false
+      changed_when: false
+
+    - name: Set certificate missing fact
+      ansible.builtin.set_fact:
+        cert_missing: "{{ cert_check.rc != 0 }}"
+
+    - name: Write bootstrap nginx config with ACME webroot
+      ansible.builtin.template:
+        src: edge/templates/nginx-http.conf.j2
+        dest: "{{ forge_root }}/nginx/nginx.conf"
+        mode: '0644'
+        backup: true
+      when: cert_missing
+      notify: restart nginx
+
+    - name: Start edge and placeholder containers
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml up -d nginx placeholder"
+
+    - name: Issue certificate with certbot webroot
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml --profile certbot run --rm certbot"
+      when: cert_missing
+
+    - name: Write final HTTPS nginx config
+      ansible.builtin.template:
+        src: edge/templates/nginx-ssl.conf.j2
+        dest: "{{ forge_root }}/nginx/nginx.conf"
+        mode: '0644'
+        backup: true
+      notify: restart nginx
+
+    - name: Install certificate renewal script
+      ansible.builtin.copy:
+        src: files/renew-certs.sh
+        dest: "{{ forge_root }}/renew-certs.sh"
+        mode: '0755'
+
+    - name: Schedule certificate renewal twice a day
+      ansible.builtin.cron:
+        name: forge letsencrypt renewal
+        minute: '30'
+        hour: '3,15'
+        job: "{{ forge_root }}/renew-certs.sh >> {{ forge_root }}/logs/renew.log 2>&1"
+        state: present
+
+    - name: Check HTTP redirect
+      ansible.builtin.command: "curl -sS -o /dev/null -w {{ '%{http_code}' }} --max-time 10 http://{{ forge_domain }}/"
+      register: http_code
+      changed_when: false
+
+    - name: Check HTTPS response
+      ansible.builtin.command: "curl -sS -o /dev/null -w {{ '%{http_code}' }} --max-time 10 https://{{ forge_domain }}/"
+      register: https_code
+      changed_when: false
+
+    - name: Assert edge proxy answers
+      ansible.builtin.assert:
+        that:
+          - "http_code.stdout == '301'"
+          - "https_code.stdout == '200'"
