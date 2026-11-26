@@ -15,7 +15,7 @@ python3 -m venv .venv
 
 `site.yml` ставит Docker Engine с `docker compose` v2, fail2ban и раскладывает публичные SSH-ключи в `authorized_keys` пользователя `root` через блок с маркерами. Приватных ключей в репозитории нет.
 
-## Первый публичный контейнер
+## Edge nginx
 
 Итерация 2 подняла edge reverse proxy для домена `forge.sabini.ch`:
 
@@ -25,8 +25,6 @@ python3 -m venv .venv
 - HTTP `/` отдает 301 на HTTPS. HTTPS проксирует `/` на `http://placeholder:80`, пока не развернуто приложение.
 - Сертификат выдан Let's Encrypt для `forge.sabini.ch`, действует до 24 февраля 2027 года. Продление делает `/opt/forge-infra/renew-certs.sh` по cron в 03:30 и 15:30.
 - Проверка: `curl http://forge.sabini.ch/` возвращает 301, `curl https://forge.sabini.ch/` возвращает 200, `certbot renew --dry-run` проходит, `ss -tlnp` показывает только 22, 80 и 443.
-- Две ошибки зафиксированы в `docs/ITERATIONS.md`: SSL-конфиг до сертификата уводил nginx в restart loop, неверный upstream 8000 вместо 80 давал 502. Исправлено условиями по тегам `bootstrap` и `ssl` и портом 80.
-
 ## PostgreSQL
 
 `postgres.yml` поднимает `pgvector/pgvector:pg17` во внутренней сети `app`, создает базу `search`, расширения `vector` и `pg_trgm`, базовую схему, SQL-функции нормализации, загружает синонимы и 10 mock-SKU. Пароль создается на сервере только если `/opt/forge-infra/.env` отсутствует, в репозитории секретов нет.
