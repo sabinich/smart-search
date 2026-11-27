@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Аналитика каталога — Softline</title>
   <link rel="stylesheet" href="static/site.css">
-  <script defer src="static/public-analytics.js"></script>
+  <link rel="stylesheet" href="static/analytics-chart.css">
+  <script type="module" src="static/public-analytics.js"></script>
 </head>
 <body class="analytics-page">
   <header class="site-header"><div class="shell header-inner">
@@ -32,8 +33,9 @@
         <dl id="overview" class="metrics"></dl>
         <p id="public-empty" class="report-context freshness" hidden>В этом периоде нет зарегистрированных запросов. Выберите другой период.</p>
       </section>
-      <section class="report-section panel"><h2>Запросы по дням UTC</h2>
-        <div id="bars" class="chart-bars" aria-hidden="true"></div><div id="axis" class="chart-axis" aria-hidden="true"></div>
+      <section class="report-section panel" aria-labelledby="public-chart-heading">
+        <h2 id="public-chart-heading">Запросы по дням UTC</h2>
+        <div id="public-chart"></div>
         <details><summary>Значения по дням</summary><div id="daily" class="table-scroll"></div></details>
       </section>
       <section class="report-section panel"><h2>Проблемные запросы</h2>

@@ -1,3 +1,5 @@
+import { chartValue, dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
+
 (() => {
   "use strict";
 
@@ -35,7 +37,6 @@
 
   const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   const percentage = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
-  const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
   const timeFormat = new Intl.DateTimeFormat("ru-RU", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
   });
@@ -157,12 +158,13 @@
   let loadedOrderOffer = "";
   let nextOrderOffset;
   let orderRows = [];
+  let chartPeriod;
   let chartRows = { day: [], route: [], status: [] };
   let productRows = [];
   let productRanking;
   let expandedProducts = false;
   const chartGroups = {
-    day: { label: "Дата", title: "по дням", key: "date", format: day },
+    day: { label: "Дата (UTC)", title: "по дням" },
     route: { label: "Маршрут", title: "по маршрутам", key: "route", format: (value) => label(routeLabels, value) },
     status: { label: "Исход", title: "по исходам", key: "status", format: (value) => label(statusLabels, value) },
   };
@@ -647,13 +649,6 @@
     }
   }
 
-  function day(value) {
-    const raw = displayText(value);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-    const parsed = new Date(raw + "T00:00:00Z");
-    return Number.isNaN(parsed.getTime()) ? raw : dateFormat.format(parsed);
-  }
-
   function timestamp(value, timezone = true) {
     if (typeof value !== "string" || !value) return "—";
     const parsed = new Date(value);
@@ -869,41 +864,50 @@
     }
   }
 
+  function chartDenominator(row, key) {
+    if (!ratioKeys.has(key)) return "";
+    const definitions = {
+      no_match_rate: [row.no_match, resolvedSearches(row), "запросов с исходом в выдаче"],
+      ctr: [row.rendered_clicks, row.impressions, "видимых показов"],
+      impression_coverage: [row.searches_with_impressions, row.searches_with_results, "запросов с карточками"],
+      search_ctr: [row.searches_with_rendered_clicks, row.searches_with_impressions, "запросов с видимым показом"],
+      quote_search_rate: [row.searches_with_quote_requests, row.searches, "запросов"],
+      paid_search_rate: [row.searches_with_linked_purchase, row.searches, "запросов"],
+    };
+    const parts = definitions[key];
+    return parts && numeric(parts[1]) > 0 ? fraction(...parts) : "";
+  }
+
   function renderChart() {
     const key = chart.value;
-    const group = chartGroups[chartGroup.value];
-    const points = chartRows[chartGroup.value].map((row) => ({
-      label: group.format(row[group.key]), value: numeric(row[key]),
-    }));
-    if (!key || !points.some((point) => point.value !== null)) {
-      empty(chartContent, "Этот показатель пока недоступен для выбранной группировки.");
-      return;
-    }
-    const maximum = Math.max(0, ...points.map((point) => point.value ?? 0));
+    const grouping = chartGroup.value;
+    const group = chartGroups[grouping];
+    const daily = grouping === "day";
+    const unit = ratioKeys.has(key) ? "ratio" : key.endsWith("_ms") ? "ms" : "count";
+    const points = chartRows[grouping].map((row) => {
+      const label = daily ? null : group.format(row[group.key]);
+      return {
+        ...(daily ? dayPoint(row.date, chartPeriod) : { label, axisLabel: label }),
+        value: numeric(row[key]),
+        detail: chartDenominator(row, key),
+      };
+    });
+    const tableWasOpen = chartContent.querySelector("details")?.open ?? false;
     const graph = element("div");
-    graph.setAttribute("aria-hidden", "true");
-    const bars = element("div", undefined, "chart-bars");
-    for (const point of points) {
-      const bar = element("div", undefined, "chart-bar");
-      const height = maximum > 0 && point.value !== null ? Math.max(0, point.value / maximum) * 100 : 0;
-      bar.style.setProperty("--bar-height", height + "%");
-      bar.title = point.label + " · " + format(point.value, key);
-      bars.append(bar);
-    }
-    const axis = element("div", undefined, "chart-axis");
-    axis.append(element("span", points[0].label));
-    if (points.length > 1) axis.append(element("span", points[points.length - 1].label));
-    graph.append(element("p", maximum === 0 ? "Все значения — 0" : "Шкала от 0 до " + format(maximum, key), "chart-caption"), bars, axis);
+    graph.id = "private-chart";
+    renderAnalyticsChart(graph, points, { metric: metrics[key], unit, daily });
+    chartContent.replaceChildren(graph);
+    if (!points.some((point) => point.value !== null)) return;
 
     const data = element("details", undefined, "data-disclosure");
-    data.open = chartContent.querySelector("details")?.open ?? false;
+    data.open = tableWasOpen;
     const values = element("div");
     data.append(element("summary", "Значения " + group.title), values);
     table(values, metrics[key] + " " + group.title, points, [
       [group.label, (point) => point.label],
-      [metrics[key], (point) => format(point.value, key), true],
+      [metrics[key], (point) => chartValue(point.value, unit), true],
     ]);
-    chartContent.replaceChildren(graph, data);
+    chartContent.append(data);
   }
 
   function setChartOptions() {
@@ -955,6 +959,7 @@
       ["Уточнения", (row) => format(row.clarify), true],
     ]);
 
+    chartPeriod = data.period;
     chartRows = { day: records(data.series), route: records(data.routes), status: records(data.statuses) };
     setRoutes(data.chart_options?.routes);
     renderSegments();
@@ -982,6 +987,7 @@
     commerceRequest?.abort();
     activeRequest = orderRequest = productRequest = commerceRequest = undefined;
     reportParams = activeOverview = productRanking = undefined;
+    chartPeriod = undefined;
     chartRows = { day: [], route: [], status: [] };
     reasonRows = productRows = orderRows = [];
     closePlacement();

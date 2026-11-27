@@ -1,3 +1,5 @@
+import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
+
 (() => {
   const get = id => document.getElementById(id);
   const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
@@ -76,14 +78,10 @@
       if (note) card.append(element("dd", note, "metric-context"));
       return card;
     }));
-    const max = Math.max(1, ...days.map(day => day.searches));
-    get("bars").replaceChildren(...days.map(day => {
-      const bar = element("div", null, "chart-bar");
-      bar.style.setProperty("--bar-height", (day.searches / max * 100) + "%");
-      bar.title = day.date + " · " + format(day.searches);
-      return bar;
+    const points = days.map((row) => ({
+      ...dayPoint(row.date, summary.period), value: row.searches ?? null,
     }));
-    get("axis").replaceChildren(...(days.length ? [element("span", days[0].date), element("span", days.at(-1).date)] : []));
+    renderAnalyticsChart(get("public-chart"), points, { metric: "Запросы", unit: "count", daily: true });
     table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]), "Запросы по дням");
     table(get("ranked"), ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП", "Связанные оплаты"],
       (products?.items ?? []).map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]),
