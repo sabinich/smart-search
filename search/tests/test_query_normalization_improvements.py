@@ -1,4 +1,4 @@
-from searchapp.normalize import compact_query, layout_variant_terms
+from searchapp.normalize import compact_query, composed_variant_terms, layout_variant_terms, recovery_candidates, reviewed_target
 
 
 def test_chatter_and_purchase_verbs_are_removed():
@@ -34,3 +34,44 @@ def test_correct_and_unknown_words_are_not_broadened():
     assert layout_variant_terms("astra linux", known) == ""
     assert layout_variant_terms("фыекф дштгч", set()) == ""
     assert layout_variant_terms("1234 сервер", known) == ""
+
+
+def test_layout_and_typo_are_composed_for_reviewed_names():
+    assert [(item.query, item.method) for item in recovery_candidates("dbyljdc")] == [
+        ("Windows", "keyboard_layout_typo")
+    ]
+    assert [(item.query, item.method) for item in recovery_candidates("dbyljdc сервер")] == [
+        ("Windows Server", "keyboard_layout_typo")
+    ]
+    assert [(item.query, item.method) for item in recovery_candidates("шиндовс")] == [
+        ("Windows", "alias_typo")
+    ]
+
+
+def test_reviewed_target_maps_layout_typo_to_catalog_term():
+    assert reviewed_target("виндовс") == "windows"
+    assert reviewed_target("abcdefgh") is None
+
+
+def test_composed_variant_terms_needs_a_catalog_anchor():
+    assert composed_variant_terms(
+        "dbyljdc", {"windows", "астра", "linux"}, {"windows": 500}
+    ) == "windows"
+    assert composed_variant_terms("dbyljdc", set(), {}) == ""
+
+
+def test_composed_variant_terms_uses_deletion_keys_from_catalogue():
+    assert composed_variant_terms(
+        "fcnhe", {"астра"}, {"астра": 14}, {"fcnhe": ["астра", "астро"]}
+    ) == "астра"
+    assert composed_variant_terms(
+        "fcnhe", {"астра", "астро"}, {"астра": 14, "астро": 14},
+        {"fcnhe": ["астра", "астро"]},
+    ) == ""
+
+
+def test_composed_variant_terms_keeps_exact_layout_and_correct_words():
+    assert composed_variant_terms(
+        "фыекф дштгч", {"astra", "linux", "сервер"}
+    ) == "astra linux"
+    assert composed_variant_terms("astra linux", {"astra", "linux"}) == ""

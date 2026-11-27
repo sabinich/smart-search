@@ -290,6 +290,26 @@ def _two_edit_phrase(typed, known):
             and all(min(len(left), len(right)) >= 3 and one_edit(left, right) for left, right in differences))
 
 
+def _typo_canonical(words):
+    """Unique reviewed name within one or two edits of a phrase."""
+    if len(words) > 1:
+        corrections = {canonical for variant, canonical in _RECOVERY_FORMS.items()
+                       if len(words) == len(variant) and _one_edit_phrase(words, variant)}
+        if len(corrections) == 1:
+            return corrections.pop()
+        if corrections:
+            return None
+    corrections = {canonical for variant, canonical in _RECOVERY_FORMS.items()
+                   if len(variant) == len(words) and _two_edit_phrase(words, variant)}
+    return corrections.pop() if len(corrections) == 1 else None
+
+
+def reviewed_target(word):
+    """Catalog term for a reviewed name within two edits of a single word."""
+    canonical = _typo_canonical((word,))
+    return text_key(canonical).split()[0] if canonical else None
+
+
 def _recover_phrase(original, words):
     canonical = _RECOVERY_FORMS.get(words)
     if "/" in original:
@@ -311,28 +331,29 @@ def _recover_phrase(original, words):
         return (next(iter(names)), "lookalike") if len(names) == 1 else None
 
     partial_layout = set()
+    layout_typo = set()
     for layout in _LAYOUTS:
         mapped = tuple(word.translate(layout) for word in words)
+        if mapped == words:
+            continue
         if canonical := _RECOVERY_FORMS.get(mapped):
             return canonical, "keyboard_layout"
+        # A wrong-layout word may still carry one extra typo: dbyljdc ->
+        # виндовс -> виндоус -> Windows. Compose the two steps here instead
+        # of requiring a hand-written alias for every misspelling.
+        if canonical := _typo_canonical(mapped):
+            layout_typo.add(canonical)
         if len(words) > 1:
             for i, word in enumerate(mapped):
                 if word != words[i] and (canonical := _RECOVERY_FORMS.get(words[:i] + (word,) + words[i + 1:])):
                     partial_layout.add(canonical)
+    if len(layout_typo) == 1 and not partial_layout:
+        return layout_typo.pop(), "keyboard_layout_typo"
     if len(partial_layout) == 1:
         return partial_layout.pop(), "keyboard_layout"
 
-    if len(words) > 1:
-        corrections = {canonical for variant, canonical in _RECOVERY_FORMS.items()
-                       if len(words) == len(variant) and _one_edit_phrase(words, variant)}
-        if len(corrections) == 1:
-            return corrections.pop(), "alias_typo"
-        if corrections:
-            return None
-    corrections = {canonical for variant, canonical in _RECOVERY_FORMS.items()
-                   if len(variant) == len(words) and _two_edit_phrase(words, variant)}
-    if len(corrections) == 1:
-        return corrections.pop(), "alias_typo"
+    if canonical := _typo_canonical(words):
+        return canonical, "alias_typo"
     return None
 
 
@@ -429,6 +450,54 @@ def layout_variant_terms(query: str, known_terms: frozenset[str] | set[str]) -> 
     if not replacements:
         return ""
     return " ".join(replacements.get(word, word) for word in words)
+
+
+def composed_variant_terms(query, known_terms, doc_count=None, nearby=None):
+    """Layout swap with catalog-anchored fuzzy fallback for unknown words.
+
+    Exact layout swaps win first. A swapped word that is absent from the
+    catalogue may still be one edit away from a catalogue term (the caller
+    supplies those candidates from the pg_trgm/typo_keys index), or one/two
+    edits away from a reviewed product name. No edit is accepted without a
+    catalogue anchor, and ambiguous candidates are dropped.
+    """
+    known = {text_key(term) for term in known_terms}
+    counts = doc_count or {}
+    nearby = nearby or {}
+    words = tokens(query)
+    replacements = {}
+    for word in words:
+        if len(word) < 4 or not word.isalpha() or word in known:
+            continue
+        variants = [candidate.query for candidate in layout_candidates(word)]
+        for mapped in variants:
+            if mapped != word and mapped in known:
+                replacements[word] = mapped
+                break
+        if word in replacements:
+            continue
+
+        near = [term for term in nearby.get(word, ())
+                if term in known and any(one_edit(term, mapped) for mapped in variants)]
+        if near:
+            best = max(near, key=lambda term: (counts.get(term, 0), term))
+            top = counts.get(best, 0)
+            if sum(counts.get(term, 0) == top for term in near) == 1:
+                replacements[word] = best
+                continue
+
+        ranked = []
+        for mapped in variants:
+            canonical = _typo_canonical((mapped,))
+            if not canonical:
+                continue
+            target = text_key(canonical).split()[0]
+            if target not in known:
+                continue
+            ranked.append((-counts.get(target, 0), target))
+        if ranked:
+            replacements[word] = min(ranked)[1]
+    return " ".join(replacements.get(word, word) for word in words) if replacements else ""
 
 
 @dataclass(frozen=True)

@@ -20,7 +20,7 @@ from .hardware_purposes import purpose_topics
 from .hardware_specs import conflicting_screen_sizes, parse_requested_specs
 from .hardware_topics import HARDWARE_TOPICS, hardware_request, hardware_subject, typed_purchase_topic
 from .model_diversity import diversify
-from .normalize import Recovery, compact_query, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, structured_code, text_key, tokens
+from .normalize import Recovery, compact_query, composed_variant_terms, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, reviewed_target, structured_code, text_key, tokens
 from .offer_retrieval import OfferDemand, demand_topic, offer_demand
 from .offers import ELIGIBLE as _ELIGIBLE, OFFER_COLUMNS as _OFFER_COLUMNS
 from .offers import OFFER_FILTERS, category_scope, family_counts, list_values, public_offer
@@ -820,18 +820,45 @@ def _with_layout(conn, params, term):
     return {**params, "term": term, "layout_term": _layout_term(conn, term)}
 
 
+def _deletion_keys(word):
+    """SymSpell-style keys: the word and every one-character deletion."""
+    return {word, *(word[:index] + word[index + 1:] for index in range(len(word)))}
+
+
 def _layout_term(conn, term):
-    """Build an OR alternative from words that are wrong-layout catalogue terms."""
+    """Build a catalog-anchored OR alternative for wrong-layout words."""
     probes = {word for word in tokens(term) if len(word) >= 4 and word.isalpha()}
     for word in tuple(probes):
         for candidate in layout_candidates(word):
             probes.add(candidate.query)
+            if target := reviewed_target(candidate.query):
+                probes.add(target)
     if not probes:
         return term
-    known = frozenset(row["term"] for row in conn.execute(
-        "SELECT term FROM catalog_title_terms WHERE term = ANY(%s)", (list(probes),)
-    ).fetchall())
-    return layout_variant_terms(term, known) or term
+    rows = conn.execute(
+        "SELECT term, document_count FROM catalog_title_terms WHERE term = ANY(%s)",
+        (list(probes),),
+    ).fetchall()
+    known = {row["term"] for row in rows}
+    counts = {row["term"]: row["document_count"] for row in rows}
+    nearby = {}
+    for word in tokens(term):
+        if len(word) < 4 or not word.isalpha() or word in known:
+            continue
+        keys = set()
+        for candidate in layout_candidates(word):
+            keys.update(_deletion_keys(candidate.query))
+        if not keys:
+            continue
+        near_rows = conn.execute(
+            "SELECT term, document_count FROM catalog_title_terms WHERE typo_keys && %s",
+            (list(keys),),
+        ).fetchall()
+        nearby[word] = [row["term"] for row in near_rows]
+        for row in near_rows:
+            known.add(row["term"])
+            counts[row["term"]] = row["document_count"]
+    return composed_variant_terms(term, known, counts, nearby) or term
 
 
 def search_parameters(conn, intent, resolved, *, equipment_request=None, inventory=None):
