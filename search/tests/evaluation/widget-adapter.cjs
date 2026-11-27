@@ -9,6 +9,7 @@ const project = path.resolve(__dirname, "../..");
 const web = path.join(project, "searchapp/web");
 const pm = path.resolve(project, "../assistant");
 const origin = "https://store-fixture.test";
+const sessionId = "6d388878-d235-40e5-8c75-4065145aa841";
 const filters = { kind: "hardware", available: true };
 const hardQuery = "сервер до 180 000 ₽, без Windows, с 64 ГБ ОЗУ";
 const unknown = "неизвестный сервер только с 64 ГБ";
@@ -78,6 +79,7 @@ test("storefront guidance and Keychik adapter in Chromium", async (t) => {
   });
 
   const page = await context.newPage();
+  await page.addInitScript(id => sessionStorage.setItem("slw-session-id", id), sessionId);
   page.on("pageerror", (error) => errors.push(error.message));
   const input = page.getByRole("combobox");
   const help = page.getByRole("button", { name: helpName, exact: true });
@@ -115,7 +117,7 @@ test("storefront guidance and Keychik adapter in Chromium", async (t) => {
   await page.getByText(/Проверьте запрос и нажмите/).waitFor();
   await input.press("Enter");
   await page.locator('.slw-summary[data-status="ok"]').waitFor();
-  assert.deepEqual(searches.at(-1), { query: `${hardQuery} ${subtype}`, filters, limit: 10 });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: `${hardQuery} ${subtype}`, filters, limit: 10 });
   assert.equal(await help.count(), 0);
 
   await submit("сервер");

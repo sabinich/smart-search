@@ -5,6 +5,7 @@ const { chromium } = require("playwright");
 
 const web = path.resolve(__dirname, "../../searchapp/web");
 const origin = "https://catalog-fixture.test";
+const sessionId = "6d388878-d235-40e5-8c75-4065145aa841";
 const filters = { kind: "software", available: true };
 const receipt = "630cc9c6-e061-4afd-b29e-30766acfc9e1";
 const expandedReceipt = "26c2dfba-251b-4206-9701-9fd6a52b55da";
@@ -20,6 +21,7 @@ async function storefront(t, handler) {
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   page.setDefaultTimeout(4000);
+  await page.addInitScript(id => sessionStorage.setItem("slw-session-id", id), sessionId);
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -87,7 +89,7 @@ test("mobile suggestion tap and Astra family pagination retain scope and receipt
   await panel.getByRole("heading", { name: "Вариант 11", exact: true }).waitFor();
   assert.equal(await panel.getByRole("heading", { level: 5 }).count(), 11);
   assert.equal(await more.isVisible(), false);
-  assert.deepEqual(searches, [{ query: "Astra Linux", filters, limit: 10 }]);
+  assert.deepEqual(searches, [{ session_id: sessionId, query: "Astra Linux", filters, limit: 10 }]);
   assert.deepEqual(pages, [0, 8].map((offset) => ({ query: "Astra Linux", filters, refinements: {}, offset,
     limit: 8, search_id: receipt })));
   assert.equal(await page.getByRole("button", { name: "Уточнить с помощником" }).count(), 0);
@@ -217,8 +219,8 @@ test("primary expansion rerenders all server groups and uses the new receipt", a
   assert.equal(await page.getByRole("heading", { name: "Из корзины", exact: true }).count(), 1);
   const quote = page.getByRole("button", { name: "Нужно КП: Первый товар" });
   await Promise.all([page.waitForResponse(origin + "/api/v1/events"), quote.tap()]);
-  assert.deepEqual(searches, [{ query: "Тестовый поиск", filters, limit: 10 },
-    { query: "Тестовый поиск", filters, limit: 12, previous_search_id: receipt }]);
+  assert.deepEqual(searches, [{ session_id: sessionId, query: "Тестовый поиск", filters, limit: 10 },
+    { session_id: sessionId, query: "Тестовый поиск", filters, limit: 12, previous_search_id: receipt }]);
   assert.ok(events.some((e) => e.event_type === "quote" && e.search_id === expandedReceipt
     && e.result_group === "primary" && e.position === 2 && e.offer_id === "first"));
 });
@@ -253,8 +255,8 @@ test("expanding refined results repeats assistance and retains the visible scope
   await page.getByRole("heading", { name: "Ещё один подбор" }).waitFor();
   assert.equal(await input.inputValue(), query);
   assert.deepEqual(searches, [
-    { query, filters, limit: 10 }, { query, filters, limit: 10, assist: true },
-    { query, filters, limit: 18, assist: true }, { query, filters, limit: 18, assist: true },
+    { session_id: sessionId, query, filters, limit: 10 }, { session_id: sessionId, query, filters, limit: 10, assist: true },
+    { session_id: sessionId, query, filters, limit: 18, assist: true }, { session_id: sessionId, query, filters, limit: 18, assist: true },
   ]);
 });
 
@@ -280,8 +282,8 @@ test("local assistant is explicit, shows its outcome and cancels a stale request
   assert.equal(await input.inputValue(), "Нет совпадений");
   assert.equal(await assist.count(), 0);
   assert.ok((await page.locator(".slw-assist-status").textContent()).includes("Уточнённая формулировка"));
-  assert.deepEqual(searches.slice(0, 2), [{ query: "Нет совпадений", filters, limit: 10 },
-    { query: "Нет совпадений", filters, limit: 10, assist: true }]);
+  assert.deepEqual(searches.slice(0, 2), [{ session_id: sessionId, query: "Нет совпадений", filters, limit: 10 },
+    { session_id: sessionId, query: "Нет совпадений", filters, limit: 10, assist: true }]);
 
   await submit("Черновик");
   const started = page.waitForRequest((request) => request.url().endsWith("/search")
@@ -296,7 +298,7 @@ test("local assistant is explicit, shows its outcome and cancels a stale request
   await page.getByRole("heading", { name: "Исходный товар" }).waitFor();
   await assist.waitFor();
   assert.equal(await page.getByRole("heading", { name: "Уточнённый товар" }).count(), 0);
-  assert.deepEqual(searches.at(-1), { query: "Черновик", filters: { ...filters, available: false }, limit: 10 });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: "Черновик", filters: { ...filters, available: false }, limit: 10 });
 });
 
 test("follow-up answers keep the original query, scoped filters, and question receipt", async (t) => {
@@ -345,7 +347,7 @@ test("follow-up answers keep the original query, scoped filters, and question re
     await page.getByRole("heading", { name: "Результат уточнения", exact: true }).waitFor();
     assert.equal(await input.inputValue(), query);
     assert.ok((await page.locator(".slw-request").first().textContent()).includes(query));
-    assert.deepEqual(searches.at(-1), { query, filters, limit: 10, answer: "На 15 сотрудников",
+    assert.deepEqual(searches.at(-1), { session_id: sessionId, query, filters, limit: 10, answer: "На 15 сотрудников",
       previous_search_id: receipt, ...(assisted ? { assist: true } : {}) });
     if (assisted) {
       await page.getByRole("heading", { name: "Лицензия для команды", exact: true }).waitFor();
@@ -354,7 +356,7 @@ test("follow-up answers keep the original query, scoped filters, and question re
       const more = page.locator('[data-group="primary"] > .slw-pages').getByRole("button", { name: "Показать ещё" });
       await Promise.all([page.waitForResponse(origin + "/api/v1/search"), more.tap()]);
       await more.waitFor({ state: "hidden" });
-      assert.deepEqual(searches.at(-1), { query, filters, limit: 18, answer: "На 15 сотрудников",
+      assert.deepEqual(searches.at(-1), { session_id: sessionId, query, filters, limit: 18, answer: "На 15 сотрудников",
         previous_search_id: expandedReceipt, assist: true });
     }
   }
@@ -389,17 +391,17 @@ test("category actions narrow the catalog while preserving the storefront filter
   assert.equal(await page.locator('[data-group="primary"]').count(), 0);
   await choice.press("Enter");
   await page.getByRole("heading", { name: "Предложения раздела", exact: true }).waitFor();
-  assert.deepEqual(searches.at(-1), { query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10, clarification_selected: true });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10, clarification_selected: true });
 
   await input.fill("Мон");
   await input.focus();
   await page.getByRole("option", { name: "Мониторы", exact: true }).tap();
   await page.getByRole("heading", { name: "Предложения раздела", exact: true }).waitFor();
-  assert.deepEqual(searches.at(-1), { query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10 });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10 });
 
   const newScope = { ...scope, category_id: "storage" };
   await Promise.all([page.waitForResponse(origin + "/api/v1/search"), setFilters(newScope)]);
-  assert.deepEqual(searches.at(-1), { query: "Мон", filters: newScope, limit: 10 });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: "Мон", filters: newScope, limit: 10 });
 });
 
 test("structured clarification clicks keep earlier answers and the original filters", async (t) => {
@@ -425,7 +427,7 @@ test("structured clarification clicks keep earlier answers and the original filt
   await page.getByRole("button", { name: "Мониторы", exact: true }).tap();
   await page.getByRole("heading", { name: "Подобранный монитор", exact: true }).waitFor();
   assert.equal(await input.inputValue(), query);
-  assert.deepEqual(searches.at(-1), { query, filters: scope, limit: 10, answer: "Без HDMI; Мониторы",
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query, filters: scope, limit: 10, answer: "Без HDMI; Мониторы",
     assist: false, previous_search_id: receipt });
 });
 
@@ -446,7 +448,7 @@ test("budgeted ambiguity searches the selected branch without asking again", asy
   await submit(query);
   await page.getByRole("button", { name: "Мониторы", exact: true }).tap();
   await page.getByRole("heading", { name: "Монитор", exact: true }).waitFor();
-  assert.deepEqual(searches.at(-1), { query: selected, filters: scope, limit: 10, clarification_selected: true });
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: selected, filters: scope, limit: 10, clarification_selected: true });
   assert.ok((await page.locator(".slw-request").first().textContent()).includes(query));
 });
 
