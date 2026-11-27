@@ -121,10 +121,19 @@ switch_proxy() {
     docker compose exec -T nginx sh -ec 'cat >/tmp/softline-switch.conf; nginx -t -c /tmp/softline-switch.conf' < "$next" || return 1
     cat "$next" > "$conf" && docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload
 }
-health() {
-    curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/health/ready |
+probe_public() {
+    curl -fsS --max-time 4 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/health/ready |
         python3 -c 'import sys,json; r=json.load(sys.stdin);assert r["semantic"] and r["offer_evidence"]' &&
-    check_home curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/
+    check_home curl -fsS --max-time 4 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/
+}
+health() {
+    # A graceful reload can accept one last connection on the old upstream.
+    local attempt
+    for attempt in {1..14}; do
+        if probe_public 2>/dev/null; then return 0; fi
+        sleep 1
+    done
+    probe_public
 }
 rollback_audience_is_safe() {
     [[ "$legacy_analytics" == 0 ]] || docker compose exec -T softline-preview python -c '
