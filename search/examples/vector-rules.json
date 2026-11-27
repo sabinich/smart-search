@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "fields": [
+    "title",
+    "vendor",
+    "category",
+    "license_type",
+    "duration",
+    "platform",
+    "param:Назначение",
+    "param:Тип устройства",
+    "param:Форм-фактор",
+    "param:Сертификаты и стандарты",
+    "description"
+  ]
+}

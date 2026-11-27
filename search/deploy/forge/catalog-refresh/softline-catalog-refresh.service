@@ -1,0 +1,13 @@
+[Unit]
+Description=Refresh the Softline search catalog
+Wants=network-online.target
+After=network-online.target docker.service
+ConditionPathExists=/opt/forge-infra/catalog-refresh/catalog-refresh.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/forge-infra/catalog-refresh/refresh_catalog_feed.py --scheduled
+StateDirectory=softline-catalog-refresh
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=4h

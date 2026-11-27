@@ -10,6 +10,10 @@ sha=${2:?supply source archive checksum}
 [[ "$rev" =~ ^[0-9a-f]{40}$ && "$sha" =~ ^[0-9a-f]{64}$ && -f "$release/active" ]]
 exec 8>"$release/.install.lock"
 flock 8
+if [[ ${3:-} == --refresh ]] && ! grep -Fqx "$rev $sha" "$release/storefront-revision"; then
+    echo 'Storefront revision changed; retry catalog reload with the current revision.' >&2
+    exit 1
+fi
 update="$release/updates/$rev"
 tag="softline-search:storefront-${rev:0:12}"
 standby="softline-standby-${rev:0:12}"
@@ -25,8 +29,8 @@ cp "$basefile" "$slot/before.service.yml"
 cp "$conf" "$slot/before.nginx"
 mkdir "$slot/context"
 tar -xzf "$update/source.tar.gz" -C "$slot/context"
-chmod -R a+rX "$slot/context/searchapp"
-printf '%s\n' 'FROM softline-search:preview-20261127' 'COPY searchapp/ /opt/smart-search/searchapp/' > "$slot/context/Dockerfile"
+chmod -R a+rX "$slot/context/searchapp" "$slot/context/migrations"
+printf '%s\n' 'FROM softline-search:preview-20261127' 'COPY searchapp/ /opt/smart-search/searchapp/' 'COPY migrations/ /opt/smart-search/migrations/' > "$slot/context/Dockerfile"
 docker build --network none --pull=false --tag "$tag" "$slot/context"
 python3 - "$slot" "$tag" "$standby" <<'PY'
 from pathlib import Path
@@ -87,6 +91,11 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+# Additive migrations run on the candidate while the previous release still serves traffic.
+# A failed migration rolls back before any upstream is changed.
+if [[ ${3:-} != --refresh ]]; then
+    "${temp[@]}" run --rm --no-deps -T -e "PGOPTIONS=-c lock_timeout=5s" "$standby" python -m searchapp.cli migrate
+fi
 "${temp[@]}" up -d --no-deps "$standby"
 ready "$standby"
 switch_proxy "$slot/before.nginx" "$slot/standby.nginx"

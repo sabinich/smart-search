@@ -1,0 +1,79 @@
+- name: Install the catalog update job
+  hosts: forge
+  gather_facts: false
+  vars:
+    root: /opt/forge-infra/catalog-refresh
+    assets: "{{ playbook_dir }}/../search"
+  tasks:
+    - name: Read the current Forge instructions
+      ansible.builtin.command: cat /opt/forge-infra/AGENTS.md /opt/forge-infra/ITERATIONS.md
+      changed_when: false
+      no_log: true
+    - name: Create operator directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0700'
+      loop: ["{{ root }}", "{{ root }}/incoming"]
+    - name: Install input readers
+      ansible.builtin.copy:
+        src: "{{ assets }}/scripts/{{ item }}"
+        dest: "{{ root }}/{{ item }}"
+        mode: '0700'
+      loop: [catalog_load.py, refresh_catalog_feed.py, catalog_formats.py]
+    - name: Install the unit, schedule and example operator configuration
+      ansible.builtin.copy:
+        src: "{{ assets }}/deploy/forge/catalog-refresh/{{ item }}"
+        dest: "{{ root }}/{{ item }}"
+        mode: '0644'
+      loop: [softline-catalog-refresh.service, softline-catalog-refresh.timer, catalog-refresh.example.json]
+    - name: Install operator instructions
+      ansible.builtin.copy:
+        src: "{{ assets }}/docs/catalog-refresh-forge.md"
+        dest: "{{ root }}/README.md"
+        mode: '0644'
+    - name: Install the rollback-only verification fixture
+      ansible.builtin.copy:
+        src: "{{ assets }}/examples/catalog.xml"
+        dest: "{{ root }}/example.xml"
+        mode: '0600'
+    - name: Initialize the local file drop configuration
+      ansible.builtin.copy:
+        content: "{{ (lookup('ansible.builtin.file', assets + '/deploy/forge/catalog-refresh/catalog-refresh.example.json') | from_json | combine({'enabled': true})) | to_nice_json }}"
+        dest: "{{ root }}/catalog-refresh.json"
+        mode: '0600'
+        force: false
+    - name: Register units from the infrastructure directory
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}"
+        src: "{{ root }}/{{ item }}"
+        state: link
+      loop: [softline-catalog-refresh.service, softline-catalog-refresh.timer]
+    - name: Validate registered units
+      ansible.builtin.command: systemd-analyze verify softline-catalog-refresh.service softline-catalog-refresh.timer
+      changed_when: false
+    - name: Activate the catalog schedule
+      ansible.builtin.systemd_service:
+        name: softline-catalog-refresh.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: Update the PM handoff
+      ansible.builtin.copy:
+        src: search-preview/pm-live.md
+        dest: /opt/forge-infra/releases/softline-preview-20261127/PM-LIVE.md
+        mode: '0644'
+    - name: Record the operator entry point
+      ansible.builtin.blockinfile:
+        path: /opt/forge-infra/AGENTS.md
+        marker: "<!-- {mark} CATALOG IMPORT -->"
+        block: |
+          ## Загрузка товарных данных
+          Частичная поставка добавляет и обновляет позиции в той же БД. Команда на хосте — /opt/forge-infra/catalog-refresh/catalog_load.py. Источник по умолчанию softline. Режим upsert сохраняет отсутствующие в файле позиции. Входящий полный снимок Mindbox обслуживает softline-catalog-refresh.timer. Правила и команды проверки приведены в /opt/forge-infra/catalog-refresh/README.md.
+    - name: Record the deployment
+      ansible.builtin.blockinfile:
+        path: /opt/forge-infra/ITERATIONS.md
+        marker: "<!-- {mark} CATALOG IMPORT -->"
+        block: |
+          ## 27 ноября, операторский импорт каталога
+          Установлены ручная загрузка из файла или по HTTPS и ежедневная задача обработки поставки Mindbox. Конфигурация и команды находятся в /opt/forge-infra/catalog-refresh. Плейбук ansible/catalog-refresh.yml устанавливает расписание и проверяет unit-файлы. Тестовые продажи и товары при установке не создаются.

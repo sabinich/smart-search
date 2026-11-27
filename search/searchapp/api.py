@@ -650,13 +650,13 @@ def create_app(settings: Settings):
                            o.license_type, o.platform, o.duration, o.price, o.currency, o.purchase_terms,
                            o.quality_status, o.quality_details,
                            jsonb_build_object(
-                               'url', o.url, 'snapshot_sha256', s.sha256, 'source_date', s.source_date,
+                               'url', o.url, 'source_key', o.source_key, 'local_offer_id', coalesce(o.local_offer_id,o.offer_id),
+                               'snapshot_sha256', s.sha256, 'source_date', s.source_date,
                                'description', o.description, 'raw_attributes', COALESCE(o.raw_attributes, o.attributes),
                                'attribute_units', o.attribute_units
                            ) AS source
                     FROM catalog_offers o JOIN catalog_categories c USING (category_id)
-                    LEFT JOIN (SELECT sha256, source_date FROM catalog_snapshots
-                               ORDER BY imported_at DESC, sha256 LIMIT 1) s ON true
+                    LEFT JOIN catalog_source_imports s ON s.import_id = o.origin_import_id
                     WHERE o.offer_id = %s
                 """, (offer_id,)).fetchone()
         except (DatabaseError, PoolTimeout) as error:
