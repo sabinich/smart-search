@@ -12,7 +12,7 @@ _SECTIONS = (
     ("1145", "473582"),  # Office
     ("86348", "119255"),  # Access points
     ("137938", "483311"),  # Video recorders
-    ("1033", None),  # Backup
+    ("1033", "527420"),  # Backup for workstations
 )
 
 _SHOWCASE = f"""
@@ -23,6 +23,7 @@ CROSS JOIN LATERAL (
     FROM catalog_offers o JOIN catalog_categories c USING (category_id)
     WHERE o.category_id = section.category_id AND o.available AND o.price > 0 AND o.currency = 'RUB'
       AND o.url IS NOT NULL
+      AND (section.category_id <> '1033' OR o.title_norm ~ 'backup|б[эе]кап|резервн[[:alpha:]]+ копир')
       AND NOT (coalesce(o.quality_details->'warnings','[]'::jsonb) @> '[{{"code":"accessory_or_kit"}}]'::jsonb)
       AND (o.kind='hardware' OR (coalesce(o.license_type,'') !~ 'обновлен|продлен|поддерж'
            AND o.title_norm !~ '\\m(upgrade|renewal|продлен[[:alpha:]]*|обновлен[[:alpha:]]*|техподдержка)\\M'))

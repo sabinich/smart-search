@@ -172,7 +172,8 @@ class PropertyGraph:
         return self.groups.get((vendor, cid), ()) if vendor else self.category_members.get(cid, ())
 
     def _narrative(self, query, model_code=None):
-        model_scopes = self.model_scopes.get(text_key(model_code), ()) if model_code else ()
+        codes = model_code if isinstance(model_code, tuple) else (model_code,) if model_code else ()
+        model_scopes = {scope for code in codes for scope in self.model_scopes.get(text_key(code), ())}
         model_cids = {cid for cid, _ in model_scopes}
         category_name = self.category_names[next(iter(model_cids))] if len(model_cids) == 1 else None
         plan = parse_narrative_constraints(query, category_name=category_name)

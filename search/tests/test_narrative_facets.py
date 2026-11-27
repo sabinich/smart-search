@@ -1,5 +1,6 @@
 import pytest
 
+from searchapp import narrative_facets
 from searchapp.narrative_facets import parse_narrative_constraints as parse
 from searchapp.structured_facets import requested_values
 
@@ -13,6 +14,11 @@ RAM = "Оперативная память"
 MONITORS = "Мониторы"
 PHONES = "IP-телефоны"
 TERMINALS = "Терминалы сбора данных"
+BOARDS = "Материнские платы"
+SWITCHES = "Коммутаторы"
+STRIPS = "Сетевые фильтры и стабилизаторы"
+HEADSETS = "Наушники и микрофоны"
+PRINTERS = "Принтеры и МФУ"
 
 
 def test_ssd_requires_both_capacity_and_interface_on_the_same_offer():
@@ -322,3 +328,165 @@ def test_remaining_query_preserves_unconsumed_source_across_shorthand_rewrites()
 ])
 def test_type_gate_prevents_unowned_or_unbound_facets(query):
     assert parse(query) is None
+
+
+def test_bare_monitor_diagonal_panel_and_unmarked_ports_are_one_offer_requirements():
+    plan = parse("Подберите монитор 27 IPS, нужны USB-C и сетевой RJ-45.")
+    attrs = {"Диагональ": ["27"], "Тип матрицы": ["TFT IPS"],
+             "Интерфейсы": ["Type-C", "Gigabit Ethernet RJ45"]}
+    assert plan.matches(attrs, category_name=MONITORS)
+    assert not plan.matches({**attrs, "Диагональ": ["23.8"]}, category_name=MONITORS)
+    assert not plan.matches({**attrs, "Интерфейсы": ["USB Type-C", "Gigabit Ethernet"]}, category_name=MONITORS)
+    assert not plan.matches({**attrs, "Интерфейсы": ["RJ-45"]}, category_name=MONITORS)
+    assert not plan.matches({**attrs, "Тип матрицы": ["TFT VA"]}, category_name=MONITORS)
+
+
+def test_network_rj45_distinguishes_ethernet_from_unqualified_or_mini_jacks():
+    plan = parse("Монитор 27 IPS с сетевым портом RJ45 и Type-C.")
+    attrs = {"Диагональ": ["27"], "Тип матрицы": ["TFT IPS"]}
+    assert plan.matches({**attrs, "Интерфейсы": ["Type-C", "2.5G Ethernet RJ45"]}, category_name=MONITORS)
+    for port in ("RJ45", "Mini RJ45"):
+        assert not plan.matches({**attrs, "Интерфейсы": ["Type-C", port]}, category_name=MONITORS)
+
+
+def test_bare_va_monitor_diagonal_keeps_an_explicit_complementary_hdmi_demand():
+    from searchapp.offer_retrieval import offer_demand
+
+    plan = parse("Монитор VA 27 с HDMI.")
+    assert plan.matches({"Диагональ": ["27"], "Тип матрицы": ["TFT VA"]}, category_name=MONITORS)
+    assert not plan.matches({"Диагональ": ["24"], "Тип матрицы": ["TFT VA"]}, category_name=MONITORS)
+    assert "27" not in plan.remaining_query
+    assert offer_demand(plan.remaining_query).interfaces == frozenset({"hdmi"})
+
+
+def test_bare_monitor_diagonal_does_not_consume_refresh_or_model_numbers():
+    plan = parse("Монитор 27 IPS, частота 60 Гц.")
+    assert plan.matches({"Диагональ": ["27"], "Тип матрицы": ["TFT IPS"]}, category_name=MONITORS)
+    assert "60 гц" in plan.remaining_query
+    model = parse("Монитор P2725HE IPS.")
+    assert "p2725he" in model.remaining_query
+    assert all(rule.key != "diagonal" for clause in model.conditions for rule in clause)
+
+
+def test_motherboard_requires_socket_and_memory_generation_from_owned_fields():
+    plan = parse("Ищу материнскую плату под LGA-1700 с DDR4.")
+    attrs = {"Сокет": ["LGA 1700"], "Тип памяти": ["DDR4"]}
+    assert plan.matches(attrs, category_name=BOARDS)
+    assert not plan.matches({**attrs, "Тип памяти": ["DDR5"]}, category_name=BOARDS)
+    assert not plan.matches({"Совместимые процессоры": ["LGA1700"], "Тип памяти": ["DDR4"]}, category_name=BOARDS)
+    assert not plan.matches({**attrs, "Warning": ["Сокет указан неверно"]}, category_name=BOARDS)
+    assert not plan.matches(attrs, category_name=RAM)
+
+
+def test_incompatible_socket_and_ddr_cannot_be_proved_by_a_bad_listing():
+    plan = parse("Нужна материнка с АМ5 и поддержкой планок DDR4.")
+    assert not plan.matches({"Сокет": ["Socket AM5"], "Тип памяти": ["DDR5"]}, category_name=BOARDS)
+    assert not plan.matches({"Сокет": ["Socket AM4"], "Тип памяти": ["DDR4"]}, category_name=BOARDS)
+    assert not plan.matches({"Сокет": ["Socket AM5"], "Тип памяти": ["DDR4"]}, category_name=BOARDS)
+
+
+def test_switch_requires_802_3bt_delivery_and_the_exact_physical_uplink():
+    plan = parse("Свитч с аплинком SFP+ и питанием по IEEE 802.3bt.")
+    assert plan.labels == ("Интерфейс uplink = SFP+", "Стандарт PoE = IEEE 802.3bt")
+    attrs = {"ПредоставлениеPoE": ["PoE (IEEE 802.3bt)"], "Интерфейсы Uplink": ["SFP+"]}
+    assert plan.matches(attrs, category_name=SWITCHES)
+    assert not plan.matches({**attrs, "ПредоставлениеPoE": ["PoE Plus (IEEE 802.3at)"]}, category_name=SWITCHES)
+    assert not plan.matches({**attrs, "Интерфейсы Uplink": ["SFP", "QSFP+"]}, category_name=SWITCHES)
+    assert not plan.matches({"ПредоставлениеPoE": ["PoE (IEEE 802.3bt)"], "Совместимые модули": ["SFP+"]},
+                            category_name=SWITCHES)
+    assert not plan.matches({"Стандарты связи": ["IEEE 802.3bt"], "Интерфейсы Uplink": ["SFP+"]},
+                            category_name=SWITCHES)
+
+
+def test_switch_keeps_a_module_compatibility_request_separate_from_uplink():
+    plan = parse("Коммутатор с PoE++, аплинк SFP, совместим с модулем SFP+.")
+    attrs = {"Предоставление PoE": ["IEEE 802.3bt"], "Интерфейс Uplink": ["SFP"]}
+    assert plan.matches(attrs, category_name=SWITCHES)
+    assert not plan.matches({**attrs, "Интерфейс Uplink": ["SFP+"]}, category_name=SWITCHES)
+    assert "совместим с модулем sfp+" in plan.remaining_query
+
+
+def test_surge_protector_ac_sockets_and_usb_count_are_independent():
+    plan = parse("Нужен сетевой фильтр с шестью гнёздами и двумя USB-портами.")
+    attrs = {"Тип стабилизатора": ["Сетевой фильтр"], "Количество розеток": ["6"],
+             "Количество USB-портов": ["2"]}
+    assert plan.matches(attrs, category_name=STRIPS)
+    assert not plan.matches({**attrs, "Количество розеток": ["4"]}, category_name=STRIPS)
+    assert not plan.matches({**attrs, "Количество USB-портов": ["3"]}, category_name=STRIPS)
+    assert not plan.matches({**attrs, "Тип стабилизатора": ["Стабилизатор напряжения"]}, category_name=STRIPS)
+    assert not plan.matches({k: v for k, v in attrs.items() if k != "Количество USB-портов"},
+                            category_name=STRIPS, title="Сетевой фильтр Test USB")
+
+
+def test_power_extension_usb_presence_still_needs_owned_evidence():
+    plan = parse("Сетевой удлинитель на 4 розетки с USB для зарядки.")
+    attrs = {"Тип стабилизатора": ["Сетевой удлинитель"], "Количество розеток": ["4"]}
+    assert plan.matches({**attrs, "Количество USB-портов": ["3"]}, category_name=STRIPS)
+    assert not plan.matches(attrs, category_name=STRIPS)
+
+
+def test_exact_type_f_ups_outlet_count_rejects_mixed_or_input_only_evidence():
+    plan = parse("Нужен упс ровно на две розетки Schuko, тип F.")
+    attrs = {"Количество выходов": ["2"], "Выходной разъем": ["розетка CEE 7/4 Shuko"]}
+    assert plan.matches(attrs, category_name=UPS)
+    assert not plan.matches({**attrs, "Количество выходов": ["4"]}, category_name=UPS)
+    assert not plan.matches({**attrs, "Выходной разъем": ["розетка CEE 7/4 Shuko", "IEC 60320 C13"]},
+                            category_name=UPS)
+    assert not plan.matches({**attrs, "Выходной разъем": ["розетка CEE 7/7 Shuko France"]}, category_name=UPS)
+    assert not plan.matches({"Количество выходов": ["2"], "Вход питания": ["вилка CEE 7/4 Schuko"]},
+                            category_name=UPS)
+
+
+def test_ups_can_request_a_total_count_and_schuko_presence_independently():
+    plan = parse("ИБП с четырьмя выходами, в том числе Schuko.")
+    assert plan.matches({"Количество выходов": ["4"], "Выходные разъемы": ["CEE 7/3", "IEC 60320 C13"]},
+                        category_name=UPS)
+
+
+def test_registered_ecc_module_capacity_needs_all_three_proof_fields():
+    plan = parse("Серверная оперативная память 64 ГБ, RDIMM ECC.")
+    attrs = {"Буферизация": ["Registered"], "Контроль ошибок": ["ECC"], "Ёмкость одного модуля": ["64"]}
+    assert plan.matches(attrs, category_name=RAM)
+    assert not plan.matches({**attrs, "Буферизация": ["Unbuffered"]}, category_name=RAM)
+    assert not plan.matches({**attrs, "Контроль ошибок": ["On-Die ECC"]}, category_name=RAM)
+    assert not plan.matches({**attrs, "Контроль ошибок": ["non-ECC"]}, category_name=RAM)
+    assert not plan.matches({**attrs, "Ёмкость одного модуля": ["32"], "Количество в комплекте": ["2"]},
+                            category_name=RAM)
+    assert not plan.matches({"Форм-фактор": ["DIMM 288-pin"], "Контроль ошибок": ["ECC"],
+                             "Ёмкость одного модуля": ["64"]}, category_name=RAM)
+
+
+def test_single_ear_wired_headset_needs_its_connector():
+    plan = parse("Для звонков нужна проводная гарнитура на одно ухо под USB-A.")
+    attrs = {"Тип": ["Гарнитура с 1 наушником"], "Подключение": ["Проводное"],
+             "Интерфейс подключения": ["USB 2.0 Type-A"]}
+    assert plan.matches(attrs, category_name=HEADSETS)
+    assert not plan.matches({**attrs, "Тип": ["Гарнитура с двумя наушниками"]}, category_name=HEADSETS)
+    assert not plan.matches({**attrs, "Тип": ["Микрофон"]}, category_name=HEADSETS)
+    assert not plan.matches({**attrs, "Подключение": ["Беспроводное"]}, category_name=HEADSETS)
+    assert not plan.matches({**attrs, "Интерфейс подключения": ["Type-C"]}, category_name=HEADSETS)
+    assert not plan.matches({k: v for k, v in attrs.items() if k != "Интерфейс подключения"},
+                            category_name=HEADSETS, title="Гарнитура Mono USB-C/A")
+
+
+def test_monochrome_laser_mfp_proves_fax_and_gigabit_ethernet_separately():
+    plan = parse("Подберите ч/б лазерное МФУ с факсом и гигабитной локальной сетью.")
+    attrs = {"Тип устройства": ["МФУ"], "Печать": ["Черно-белая"], "Тип принтера": ["Лазерный"],
+             "Состав МФУ": ["Печать", "Сканирование", "Факс"],
+             "Интерфейс подключения": ["USB 2.0", "Gigabit Ethernet"]}
+    assert plan.matches(attrs, category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Тип устройства": ["Принтер"]}, category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Печать": ["Цветная"]}, category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Тип принтера": ["Струйный"]}, category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Состав МФУ": ["Факс (опционально)"]}, category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Состав МФУ": ["Сканирование"],
+                             "Интерфейс подключения": ["телефонная линия", "Gigabit Ethernet"]},
+                            category_name=PRINTERS)
+    assert not plan.matches({**attrs, "Интерфейс подключения": ["Fast Ethernet", "RJ45"]}, category_name=PRINTERS)
+
+
+def test_registered_facets_have_both_proof_and_display_mappings():
+    facets = narrative_facets
+    keys = facets._NUMERIC.keys() | facets._CHOICES.keys() | facets._SPECIAL_LABELS.keys()
+    assert keys == facets._FIELDS.keys() == facets._DISPLAY_FIELDS.keys()
+    assert all(set(scoped) <= keys for scoped in facets._TYPE_FACETS.values())

@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 
 from searchapp.database import import_catalog, migrate
 from searchapp.normalize import interpret
-from searchapp.product_lookup import CatalogModels
+from searchapp.product_lookup import CatalogModels, requires_exact_part_number
 from searchapp.search import search
 from searchapp.software_choices import software_choice
 
@@ -164,3 +164,18 @@ def test_model_alias_is_backed_by_the_offers_and_the_chosen_color():
     assert models.find("Какая цена у Avalon Sble?").code == "avalon sable"
     assert models.find("XP Ergo Master 7S, синяя") is None
     assert models.find("Какая цена у Avalon Sble или другого?") is None
+
+
+def test_catalog_codes_work_for_software_skus_and_owned_hardware_names():
+    models = CatalogModels([
+        {"vendor_code":"XRA-BMG002-16", "vendor":"Nova Systems", "title":"Монитор Nova Systems N4425PW"},
+        {"vendor_code":"VT55X-1050", "vendor":"Nova Systems", "title":"Фотобарабан Nova Systems VT55X-1050"},
+    ], software=[{"vendor_code":"VFX-ESD-LIC-1Y"}, {"vendor_code":"511872255"}])
+    assert models.find("Ищем VFX-ESD-LIC-1Y на рабочую станцию").kind == "software"
+    assert models.find("Для счета нужна позиция 511872255, программа").code == "511872255"
+    assert models.find("Цена до 511872255 рублей") is None
+    assert models.find("Нова N4425PW монитор").code == "xra-bmg002-16"
+    drum = models.find("Тонер-картридж по артикулу VT55X-1050, барабан не подойдёт")
+    assert drum.code == "vt55x-1050" and "картридж" in drum.title_pattern
+    assert requires_exact_part_number("Именно XRA-BMG002-18 нужен, это точный артикул")
+    assert not requires_exact_part_number("Нужна док-станция для монитора с артикулом XRA-BMG002-16")

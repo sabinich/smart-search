@@ -21,7 +21,8 @@ def title_words(value):
 def correct_offer(card, expected):
     if expected["kind"] == "sku":
         return card["offer_id"] in expected["ids"]
-    if str(card["category_id"]) not in expected["categories"]:
+    if (str(card["category_id"]) not in expected["categories"]
+            and title_words(card.get("category") or "") not in expected["categories"]):
         return False
     if expected["kind"] == "category":
         return True
@@ -59,7 +60,7 @@ def read_cases(path, fingerprint):
         if expected["kind"] == "sku":
             expected["ids"] = {str(oid) for oid in expected["ids"]}
         elif expected["kind"] in {"category", "product"}:
-            expected["categories"] = {str(cid) for cid in expected["categories"]}
+            expected["categories"] = {title_words(str(category)) for category in expected["categories"]}
             if expected["kind"] == "product":
                 expected["title_any"] = [[title_words(token) for token in group] for group in expected["title_any"]]
         elif expected["kind"] != "negative":
@@ -98,6 +99,7 @@ def run(cases, connection, output):
             attempts.write(json.dumps({
                 "id": case["case_id"], "query": case["query"], "lane": case["lane"],
                 "status": status, "grade": marks, "ms": elapsed, "route": (result or {}).get("route"),
+                "search_status": (result or {}).get("status"),
                 "primary": (result or {}).get("primary", []),
             }, ensure_ascii=False) + "\n")
     latencies.sort()

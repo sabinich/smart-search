@@ -1,4 +1,4 @@
-from searchapp.catalog_names import CatalogNames
+from searchapp.catalog_names import CatalogNames, declared_software_identity
 
 
 def make_names():
@@ -55,3 +55,15 @@ def test_product_name_inside_purchase_keeps_the_edition_and_version():
         assert item and item.doc_key == key and item.anchors[-1] == last
     assert names.find_in_sentence("Для сервера нужна лицензия НордПечать CSP 7.0") is None
     assert names.find_in_sentence("Ищем аналог энискрин соло") is None
+
+
+def test_literal_license_query_requires_product_and_all_qualifiers():
+    name, proof = declared_software_identity("Kappa PDF Java нужна лицензия Developer OEM")
+    assert name == "kappa pdf java"
+    assert len(proof) == 2 and any("oem" in pattern for pattern in proof)
+    assert any("developer" in pattern for pattern in proof)
+    term, proof = declared_software_identity("Для команды на маках нужен AnyScreen Pro, бессрочный Team")
+    assert term == "anyscreen" and len(proof) == 4
+    assert declared_software_identity("Нужна лицензия для лечения вируса") is None
+    assert declared_software_identity("Нужна лицензия вместо Kappa PDF Java") is None
+    assert declared_software_identity("Kappa Advanced Text Recognition Studio лицензия на 12 мес.") is None

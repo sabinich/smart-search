@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 from operator import eq, ge, gt, le, lt
@@ -35,9 +35,19 @@ _PRODUCT_TYPES = (
     ("notebook", ("Ноутбуки",), r"ноутбук\w*|л[эе]птоп\w*|laptops?"),
     ("ram", ("Оперативная память", "ОЗУ"),
      r"оперативн\w+\s+памят\w*|оперативк\w*|озу|ram|модул\w+\s+памят\w*|"
-     r"(?:планк\w*|памят\w*)(?=\s+ddr[ -]?[1-5])"),
+     r"(?:планк\w*|памят\w*|модул\w*)(?=\s+(?:ddr[ -]?[1-5]|[lrut]dimm))"),
+    ("motherboard", ("Материнские платы",),
+     r"материнк\w*|(?:материнск|системн)\w+\s+плат\w*|motherboards?"),
+    ("switch", ("Коммутаторы", "Сетевые коммутаторы"),
+     r"коммутатор\w*|свитч\w*|(?:ethernet\s+)?switch(?:es)?"),
+    ("power_strip", ("Сетевые фильтры и стабилизаторы", "Сетевые фильтры", "Сетевые удлинители"),
+     r"сетев\w+\s+фильтр\w*|(?:сетев\w+\s+)?удлинител\w*|power\s+strips?|surge\s+protectors?"),
+    ("headset", ("Наушники и микрофоны", "Гарнитуры"),
+     r"гарнитур\w*|headsets?"),
+    ("printer", ("Принтеры и МФУ", "Принтеры"),
+     r"мфу|принтер\w*|многофункциональн\w+\s+устройств\w*|mfp|printers?"),
     ("ups", ("ИБП (Источники бесперебойного питания)", "ИБП"),
-     r"ибп|ups|бесперебойник\w*|источник\w*\s+бесперебойн\w+\s+питани\w*"),
+     r"ибп|упс|ups|бесперебойник\w*|источник\w*\s+бесперебойн\w+\s+питани\w*"),
     ("scale", ("Весы складские",), r"вес(?:ы|ов|ам|ами|ах)|(?:warehouse|bench)\s+scales?"),
     ("phone", ("IP-телефоны",),
      r"(?:ip|ип|sip|voip)[ -]?телефон(?:а|ов|ы|ом|у|ами|ах)?|"
@@ -66,7 +76,7 @@ _WORDS = {
     **SPOKEN_NUMBERS,
     "одну": 1, "две": 2, "двух": 2, "двумя": 2, "трех": 3, "тремя": 3,
     "четырех": 4, "четырьмя": 4, "пяти": 5, "пятью": 5, "шести": 6, "шестью": 6,
-    "семи": 7, "восьми": 8, "восемью": 8, "девяти": 9, "десяти": 10,
+    "семи": 7, "восьми": 8, "восемью": 8, "девяти": 9, "десяти": 10, "пара": 2, "пару": 2,
 }
 _DIGITS = r"\d{1,9}(?:[.,]\d{1,6})?"
 _NUMBER = rf"(?:{_DIGITS}|{'|'.join(sorted(_WORDS, key=len, reverse=True))})"
@@ -103,6 +113,7 @@ _NEGATIVE_VALUE = re.compile(
     r"\b(?:нет|без|no|without|not\s+supported|не\s+(?:поддерж\w*|реализ\w*)|отсутств\w*)\b"
 )
 _UNKNOWN_VALUE = re.compile(r"\b(?:нет\s+(?:данных|информаци\w*)|не\s+(?:указан\w*|извест\w*)|unknown)\b")
+_OPTIONAL_VALUE = re.compile(r"\b(?:опциональн\w*|optional|продает\w*\s+отдельно|sold\s+separately)\b")
 _FEED_SEPARATOR = re.compile(r"[,;|\n]+")
 _REQUIRED = re.compile(r"\s+не\s+(?:обойтись|обойдемся|подойдет)\b")
 
@@ -151,13 +162,17 @@ _SCALE_MINIMUM = r"(?:мин(?:имальн\w+|\.)?\s*вес\w*|нижн\w+\s+п
 _SIP = r"(?:sip[ -]?(?:аккаунт\w*|лини\w*|учетн\w+\s+запис\w*|учеток)|(?:лини\w*|аккаунт\w*|учетн\w+\s+запис\w*)\s+sip)"
 _BAY = (r"(?:(?:дисков\w+\s+)?(?:отсек\w*|корзин\w*)|(?:диск|накопител)(?:а|ов|ей|и|я|ах|ами)?"
         r"|bays?|мест\w*\s+под\s+диск\w*)")
+_AC_SOCKET = r"(?:сетев\w+\s+)?(?:розет\w*|гнезд\w*|ac\s+outlets?|outlets?)(?!\s+usb\b)"
+_UPS_OUTLET = rf"{_AC_SOCKET}|(?:силов\w+\s+)?выход(?:а|ов|ы|ами|ах)?"
+_STRIP_USB = r"usb(?:[ -]+(?:порт\w*|выход\w*|разъем\w*|гнезд\w*))?(?![ -]?(?:type[ -]?)?[abc]\b)"
+_USB_OUTLET = rf"{_STRIP_USB}|(?:порт\w*|выход\w*|разъем\w*|гнезд\w*)\s+{_STRIP_USB}"
 _NUMERIC = {
     "disk_capacity": _Numeric("емкость диска|емкость накопителя|объем диска|объем накопителя",
                               "storage", "гб", bare=True),
     "bay_count": _Numeric("количество отсеков|кол-во отсеков|количество отсеков для дисков|"
                           "макс. кол-во накопителей|количество накопителей|количество дисков", "", "", _BAY),
     "diagonal": _Numeric("диагональ|диагональ экрана|диагональ дисплея", "inches", "дюйм",
-                         r"диагонал\w*", bare=True, title_fallback=True),
+                         r"диагонал\w*", bare=True, unit_optional=True, title_fallback=True),
     "memory_rate": _Numeric("частота памяти|частота оперативной памяти|эффективная частота памяти",
                             "frequency", "мгц", r"частот\w*(?:\s+(?:памят\w*|озу|модул\w*))?",
                             bare=True, unit_optional=True, title_fallback=True),
@@ -173,6 +188,14 @@ _NUMERIC = {
                           "power", "вт", bare=True),
     "ups_va": _Numeric("выходная мощность|полная мощность|номинальная полная мощность",
                        "apparent_power", "ва", bare=True),
+    "ups_outlet_count": _Numeric("количество выходов|количество розеток|кол-во выходов|число выходных розеток",
+                                "", "", _UPS_OUTLET),
+    "ups_schuko_count": _Numeric("количество розеток schuko|количество выходов schuko|количество розеток типа f",
+                                "", ""),
+    "strip_outlet_count": _Numeric("количество розеток|кол-во розеток|число розеток|количество сетевых розеток",
+                                  "", "", _AC_SOCKET),
+    "strip_usb_count": _Numeric("количество usb-портов|количество usb|число usb-портов|количество usb-разъемов",
+                               "", "", _USB_OUTLET),
     "scale_max": _Numeric("макс.вес|максимальный вес|максимальный вес взвешивания|"
                           "максимальная нагрузка|предел взвешивания|наибольший предел взвешивания|нпв",
                           "mass", "кг", _SCALE_MAXIMUM, bare=True),
@@ -204,6 +227,45 @@ def _choice(labels, values, *, multiple=False, title_fallback=False):
 _SATA = r"(?:sata|serial\s+ata)"
 _SATA_RATE = r"(?:гбит\s*/\s*с|gb\s*/\s*s|gbps)"
 _DDR = r"ddr[ -]?"
+_SOCKETS = tuple(
+    (name, rf"(?:socket\s+|сокет\w*\s+)?{prefix}[ -]?{number}")
+    for prefix, canonical, numbers in (
+        ("(?:am|ам)", "am", (2, 3, 4, 5)),
+        ("lga", "lga", (1150, 1151, 1155, 1200, 1700, 1851, 2011, 2066, 3647, 4189, 4677, 4710, 7529)),
+        ("sp", "sp", (3, 5, 6)), ("s?tr", "tr", (4, 5)),
+    )
+    for number in numbers
+    for name in (f"{canonical}{number}",)
+)
+_POE_STANDARD = (r"(?:poe(?:[ -]plus|\+{1,2})?\s*(?:\(\s*|(?:по|стандарт\w*)\s+)?)?"
+                 r"(?:ieee\s*)?802\s*\.\s*3")
+_SFP_TYPES = (
+    ("qsfp28", r"qsfp28"), ("qsfp_plus", r"qsfp\s*\+"), ("sfp28", r"sfp28"),
+    ("sfp_plus", r"sfp\s*\+"), ("sfp", r"sfp(?!\s*\+)"),
+)
+_SCHUKO_NAME = r"(?:schuko|shuko|шуко)"
+_TYPE_F = r"(?:тип(?:а|ом)?|type)[ -]?[fф]"
+_SCHUKO_F = rf"(?:cee\s*7\s*/\s*[34](?:\s+{_SCHUKO_NAME})?|{_SCHUKO_NAME}(?!\s+france\b)|{_TYPE_F})"
+_ONLY_SCHUKO = re.compile(rf"(?:розетк\w*\s+)?{_SCHUKO_F}(?:\s*(?:,|\()\s*{_TYPE_F}\s*\)?)?")
+_USB_VERSION = r"(?:\s*[234](?:\.\d){0,2})?"
+_USB_FORMS = (
+    ("usb_c", rf"usb{_USB_VERSION}[ -]*(?:type[ -]*)?c|type[ -]?c"),
+    ("usb_a", rf"usb{_USB_VERSION}[ -]*(?:type[ -]*)?a|type[ -]?a"),
+)
+_RJ45 = r"(?<!mini[ -])(?<!мини[ -])rj[ -]?45"
+_LAN_RJ45 = (r"(?:(?:(?:\d+(?:\.\d+)?\s*g|fast|gigabit)\s+)?ethernet|gbe|lan|сетев\w+)"
+             rf"[\s(]+(?:(?:порт\w*|разъем\w*)\s+)?{_RJ45}\)?")
+_HDMI = r"(?<!mini-)(?<!micro-)hdmi(?![ -](?:mini|micro)\b)"
+_GIGABIT = (r"gigabit(?:\s+ethernet)?|gbe|1000base[ -]?t|10\s*/\s*100\s*/\s*1000(?:\s*base[ -]?t)?|"
+            r"(?:1\s*(?:гбит(?:\s*/\s*с)?|gbps|gbe)|1000\s*мбит(?:\s*/\s*с)?)|"
+            r"гигабитн\w*\s+(?:(?:локальн\w+)\s+)?(?:сет\w*|порт\w*|lan|ethernet)")
+_HEADSET_WORD = r"гарнитур\w*|headsets?"
+_ONE_EAR = (r"(?:1|одн(?:о|им|ого|у)|one|single)[ -]+(?:наушник\w*|ух(?:о|ом|а)|динамик\w*|ear(?:piece)?)|"
+            r"одноух\w*|моно[ -]?гарнитур\w*|монауральн\w*|monaural|mono")
+_TWO_EARS = r"(?:2|дв(?:а|умя|ух)|dual|two)[ -]+(?:наушник\w*|ух\w*|динамик\w*|ear(?:piece)?s?)|двухух\w*|dual"
+_MFP = r"мфу|mfp|многофункциональн\w+\s+устройств\w*"
+_FILTER = r"сетев\w+\s+фильтр\w*|surge\s+protectors?"
+_EXTENSION = r"(?:сетев\w+\s+)?удлинител\w*|extension\s+(?:cord|lead)s?"
 _CHOICES = {
     "disk_interface": _choice(
         "интерфейс|интерфейс подключения|интерфейс накопителя|шина подключения",
@@ -221,9 +283,82 @@ _CHOICES = {
     "panel": _choice("тип матрицы|тип панели|матрица|тип экрана|тип дисплея",
                      (("ips", r"ips"), ("va", r"(?:m|p|a?m)?va"), ("tn", r"tn"),
                       ("oled", r"oled|amoled")), title_fallback=True),
+    "monitor_port": _choice(
+        "интерфейсы|интерфейс подключения|видеоинтерфейсы|разъемы|порты|входы",
+        (*_USB_FORMS, ("lan_rj45", _LAN_RJ45), ("rj45", _RJ45), ("hdmi", _HDMI),
+         ("displayport", r"(?<!mini-)display[ -]?port|dp(?!\s*\d)"), ("vga", r"vga"), ("dvi", r"dvi")),
+        multiple=True,
+    ),
     "memory_type": _choice("тип памяти|тип оперативной памяти|стандарт памяти",
                            tuple((v, rf"{_DDR}{v[3:]}") for v in ("ddr3l", "ddr2", "ddr3", "ddr4", "ddr5")),
                            title_fallback=True),
+    "memory_buffer": _choice(
+        "буферизация|тип буферизации|тип модуля|форм-фактор|тип памяти",
+        (("registered", r"rdimm|registered|регистров\w*"),
+         ("unbuffered", r"udimm|unbuffered|нерегистров\w*|небуферизован\w*"),
+         ("load_reduced", r"lrdimm|load[ -]reduced")),
+    ),
+    "memory_ecc": _choice(
+        "контроль ошибок|коррекция ошибок|поддержка ecc|ecc|тип модуля|тип памяти",
+        (("on_die", r"on[ -]?die[ -]?ecc|встроенн\w+\s+ecc"),
+         ("non_ecc", r"non[ -]?ecc|без\s+ecc"),
+         ("ecc", r"ecc|коррекци\w+\s+ошиб\w*")),
+    ),
+    "board_socket": _choice("сокет|процессорный сокет|разъем процессора|socket", _SOCKETS),
+    "switch_poe": _choice(
+        "предоставление poe|стандарт poe|выход poe|poe out|poe output",
+        (("bt", rf"{_POE_STANDARD}bt(?:\s*\))?|poe\s*\+\+(?!\+)|4ppoe|poe[ -]+(?:type|тип)[ -]?[34]"),
+         ("at", rf"{_POE_STANDARD}at(?:\s*\))?|poe\s*(?:\+(?!\+)|plus)"),
+         ("af", rf"{_POE_STANDARD}af(?:\s*\))?"),
+         ("passive", r"(?:passive|пассивн\w+)\s+poe|poe\s+(?:passive|пассивн\w*)"),
+         ("poe", r"poe(?!\s*\+)")),
+        multiple=True,
+    ),
+    "switch_uplink": _choice(
+        "интерфейсы uplink|интерфейс uplink|порты uplink|uplink ports|uplink|интерфейс аплинка",
+        _SFP_TYPES, multiple=True,
+    ),
+    "strip_kind": _choice("тип стабилизатора|тип устройства|тип",
+                          (("filter", _FILTER), ("extension", _EXTENSION)), title_fallback=True),
+    "ups_output_type": _choice(
+        "выходной разъем|выходные разъемы|розетки|тип выходных розеток|тип розеток|выходные розетки",
+        (("hybrid_ef", rf"cee\s*7\s*/\s*7(?:\s+{_SCHUKO_NAME})?(?:\s+france)?|{_SCHUKO_NAME}\s+france"),
+         ("schuko_f", _SCHUKO_F), ("iec_c13", r"(?:iec(?:\s*60320)?\s*)?[cс]13"),
+         ("iec_c19", r"(?:iec(?:\s*60320)?\s*)?[cс]19")),
+        multiple=True,
+    ),
+    "headset_ear": _choice(
+        "тип|тип устройства|тип товара|тип гарнитуры|конфигурация гарнитуры",
+        (("single_ear", _ONE_EAR), ("two_ears", _TWO_EARS)), title_fallback=True,
+    ),
+    "headset_connection": _choice(
+        "подключение|тип подключения|способ подключения",
+        (("wired", r"проводн\w*|wired"), ("wireless", r"беспроводн\w*|wireless")),
+    ),
+    "headset_connector": _choice(
+        "интерфейс подключения|интерфейсы подключения|тип разъема|разъем|разъем подключения",
+        (*_USB_FORMS, ("usb", rf"usb{_USB_VERSION}(?![ -]?(?:type[ -]?)?[ac]\b)"),
+         ("jack35", r"(?:mini[ -]?jack\s*)?3[.,]5\s*(?:мм|mm)?|мини[ -]?джек"),
+         ("rj9", r"rj[ -]?9"), ("qd", r"qd|quick disconnect"),
+         ("bluetooth", r"bluetooth|блютуз")),
+        multiple=True,
+    ),
+    "printer_kind": _choice("тип устройства|тип аппарата|вид устройства",
+                            (("mfp", _MFP), ("printer", r"принтер\w*|printers?"),
+                             ("plotter", r"плоттер\w*|plotters?")), title_fallback=True),
+    "print_color": _choice("печать|цветность печати|режим печати",
+                           (("mono", r"черно[- ]?бел\w*|монохромн\w*|ч\s*/?\s*б|monochrome"),
+                            ("color", r"цветн\w*|colou?r"))),
+    "print_tech": _choice("тип принтера|технология печати|тип печати",
+                          (("laser", r"лазерн\w*|laser"), ("inkjet", r"струйн\w*|ink[ -]?jet"),
+                           ("led", r"светодиодн\w*|led"))),
+    "print_function": _choice("состав мфу|функции мфу|функции устройства|функциональность",
+                              (("fax", r"факс\w*|fax"), ("scan", r"сканировани\w*|scanning"),
+                               ("copy", r"копировани\w*|copying")), multiple=True),
+    "printer_network": _choice(
+        "интерфейс подключения|интерфейсы подключения|сетевой интерфейс|интерфейс lan|скорость lan|порты lan",
+        (("gigabit", _GIGABIT),), multiple=True,
+    ),
     "ups_topology": _choice("тип ибп|топология|топология ибп",
                             (("interactive", r"line[ -]?interactive|(?:линейно[ -]?)?интерактивн\w*"),
                              ("online", r"on[ -]?line|онлайн|(?:с\s+)?двойн\w+\s+преобразовани\w*"),
@@ -272,10 +407,15 @@ _SCANNER_TITLE = re.compile(_bounded(r"сканер\w*|barcode\s+scanner\w*"))
 _TYPE_FACETS = {
     **dict.fromkeys(_DISKS, ("disk_capacity", "disk_interface")),
     "nas": ("bay_count", "raid"),
-    "monitor": ("diagonal", "panel"),
+    "monitor": ("diagonal", "panel", "monitor_port"),
     "notebook": ("diagonal", "panel", "net_weight", "installed_ram", "installed_ssd"),
-    "ram": ("memory_rate", "memory_type", "module_capacity"),
-    "ups": ("ups_topology", "ups_power", "ups_va"),
+    "ram": ("memory_rate", "memory_type", "module_capacity", "memory_buffer", "memory_ecc"),
+    "motherboard": ("board_socket", "memory_type"),
+    "switch": ("switch_poe", "switch_uplink"),
+    "power_strip": ("strip_kind", "strip_outlet_count", "strip_usb_count"),
+    "headset": ("headset_ear", "headset_connection", "headset_connector"),
+    "printer": ("printer_kind", "print_color", "print_tech", "print_function", "printer_network"),
+    "ups": ("ups_topology", "ups_power", "ups_va", "ups_outlet_count", "ups_output_type"),
     "scale": ("scale_max", "scale_min", "tare"),
     "phone": ("sip_count", "provisioning"),
     "terminal": ("android", "ingress"),
@@ -363,7 +503,7 @@ def _polarity(text, start, end, operator):
     return operator
 
 
-def _numeric_hits(text, key):
+def _numeric_hits(text, key, *, bare_monitor=False):
     spec = _NUMERIC[key]
     forms, atom = _NUMERIC_PATTERNS[key]
     for i, form in enumerate(forms):
@@ -373,10 +513,12 @@ def _numeric_hits(text, key):
             units = [p.groupdict().get("unit") for p in parts]
             shared_unit = next((u for u in reversed(units) if u), "")
             if spec.dimension and not shared_unit and not (qualified and spec.unit_optional):
-                continue
+                if not (bare_monitor and _bare_monitor_diagonal(text, parts)):
+                    continue
             for j, (part, unit) in enumerate(zip(parts, units, strict=True)):
                 if not unit and _ANY_UNIT.match(text, part.end("value")):
-                    continue
+                    if not (bare_monitor and _VA_PANEL_AFTER.match(text, part.end("value"))):
+                        continue
                 amount = _measured(_number(part["value"]), spec.dimension, unit or shared_unit or spec.default_unit)
                 if amount is None:
                     continue
@@ -446,10 +588,60 @@ _SHORT_CHOICES = tuple(
 )
 
 
+_PANEL_LINK = re.compile(r"[\s,]*(?:(?:c|с|матриц\w*|панел\w*)\s+)*")
+_VA_PANEL_AFTER = re.compile(r"\s+va\b")
+_MONITOR_PORT_WITH = re.compile(r"\b(?:с|со|через)\s+(?:(?:порт\w*|разъем\w*|интерфейс\w*)\s+)?$")
+_COUNTED_PORT = re.compile(rf"{_QUANTITY_START}{_NUMBER}\s+(?:(?:порт\w*|разъем\w*|вход\w*)\s+)?$")
+_PORT_VERSION = re.compile(r"\s+(?:от\s+)?[1-4]\.\d\b")
+_SFP_REFERENCE = re.compile(
+    r"\b(?:совместим\w*\s+(?:со?|with)|подход\w*\s+к|для|под)\s+"
+    r"(?:(?:оптическ\w*|сменн\w*|модул\w*|трансивер\w*|адаптер\w*)\s+)*$"
+)
+_UPLINK_ATTACHMENT = re.compile(r"\b(?:uplink|[ау]плинк\w*|слот\w*|порт\w*)\s+(?:для|под)\s+$")
+_INPUT_CONNECTOR = re.compile(r"\b(?:вход\w*|input)\s*(?:(?:питани\w*|разъем\w*|connector)\s+)?[:=]?\s*$")
+_INPUT_AFTER = re.compile(r"\s+на\s+вход\w*\b")
+_GENERIC_USB = re.compile(_bounded(_USB_OUTLET))
+_OUTLET_LINK = re.compile(r"[\s-]*(?:(?:типа?|формат\w*)\s+)?")
+_ROLE_FACETS = frozenset({"strip_kind", "printer_kind"})
+_HEADSET_ROLE = re.compile(_bounded(_HEADSET_WORD))
+_HEADSET_ROLE_FIELDS = frozenset({"тип", "типустройства", "типтовара"})
+_SOCKET_WARNING = re.compile(r"сокет\w*\s+(?:указан\w*\s+)?(?:неверн\w*|некоррект\w*)")
+_BOARD_MEMORY = {
+    "am4": "ddr4", "am5": "ddr5", "lga1851": "ddr5", "lga2066": "ddr4",
+    "lga4677": "ddr5", "lga4710": "ddr5", "sp5": "ddr5",
+}
+
+
+def _bare_monitor_diagonal(text, parts):
+    if not all(part["value"][0].isdecimal() and 15 <= _number(part["value"]) <= 65 for part in parts):
+        return False
+    pattern = _CHOICES["panel"].pattern
+    start, end = parts[0].start(), parts[-1].end()
+    if (panel := pattern.search(text, end)) and _PANEL_LINK.fullmatch(text, end, panel.start()):
+        return True
+    return any(_PANEL_LINK.fullmatch(text, panel.end(), start) for panel in pattern.finditer(text, 0, start))
+
+
+def _monitor_port_matches(text, spec):
+    matches = tuple(spec.pattern.finditer(text))
+    for i, match in enumerate(matches):
+        if _COUNTED_PORT.search(text, 0, match.start()) or _PORT_VERSION.match(text, match.end()):
+            continue
+        has_alternative = (i > 0 and _OR_LINK.fullmatch(text, matches[i - 1].end(), match.start())
+                           or i + 1 < len(matches) and _OR_LINK.fullmatch(text, match.end(), matches[i + 1].start()))
+        # Preserve the usual explicit port demand for the existing offer checker.
+        value = spec.values[int(match.lastgroup[1:])]
+        if (value != "lan_rj45" and match[0] != "dp" and not has_alternative
+                and _MONITOR_PORT_WITH.search(text, 0, match.start())):
+            continue
+        yield match
+
+
 def _choice_hits(text, key):
     if key in _CHOICES:
         spec = _CHOICES[key]
-        values = ((m, spec.values[int(m.lastgroup[1:])], "eq") for m in spec.pattern.finditer(text))
+        matches = _monitor_port_matches(text, spec) if key == "monitor_port" else spec.pattern.finditer(text)
+        values = ((m, spec.values[int(m.lastgroup[1:])], "eq") for m in matches)
     elif key == "raid":
         values = ((m, m["value"], "eq") for m in _RAID_QUERY.finditer(text))
     elif key == "ingress":
@@ -462,6 +654,15 @@ def _choice_hits(text, key):
         if key == "ups_topology" and match[0] in {"online", "онлайн"}:
             if not (_ONLINE_SPEC_BEFORE.search(text[:match.start()]) or _ONLINE_SPEC_AFTER.match(text[match.end():])):
                 continue
+        if key == "switch_uplink" and _SFP_REFERENCE.search(text, 0, match.start()):
+            if not _UPLINK_ATTACHMENT.search(text, 0, match.start()):
+                continue
+        if key == "ups_output_type" and (
+            _INPUT_CONNECTOR.search(text, 0, match.start()) or _INPUT_AFTER.match(text, match.end())
+        ):
+            continue
+        if key == "printer_kind" and value != "mfp" and _polarity(text, *match.span(), op) == "eq":
+            continue
         yield _Hit(Condition(key, _polarity(text, *match.span(), op), value),
                    *match.span(), match.start())
 
@@ -537,6 +738,36 @@ def _remaining_query(source, positions, consumed):
     return "".join(remaining)
 
 
+def _add_usb_presence(text, hits):
+    counts = [hit for hit in hits.values() if hit.condition.key == "strip_usb_count"]
+    for match in _GENERIC_USB.finditer(text):
+        start, end = match.span()
+        if any(hit.start <= start < hit.end for hit in counts):
+            continue
+        excluded = _polarity(text, start, end, "eq") == "ne"
+        condition = Condition("strip_usb_count", "eq" if excluded else "ge", Decimal(0 if excluded else 1))
+        if excluded:
+            start, end = _consumed_hit(text, _Hit(Condition("strip_usb_count", "ne", 0), start, end, start))
+        hits.setdefault(match.start(), _Hit(condition, start, end, match.start()))
+
+
+def _couple_schuko_count(text, hits):
+    schuko = [hit for hit in hits.values() if hit.condition == Condition("ups_output_type", "eq", "schuko_f")]
+    if not schuko:
+        return
+    outlets = sorted((hit for hit in hits.values() if hit.condition.key == "ups_outlet_count"),
+                     key=lambda hit: hit.start)
+    group = []
+    for hit in outlets:
+        if not group or not _OR_LINK.fullmatch(text, group[-1].end, hit.start):
+            group = []
+        group.append(hit)
+        if any(_OUTLET_LINK.fullmatch(text, hit.end, connector.start)
+               or _OUTLET_LINK.fullmatch(text, connector.end, hit.start) for connector in schuko):
+            for member in group:
+                hits[member.anchor] = replace(member, condition=replace(member.condition, key="ups_schuko_count"))
+
+
 def _feed_choices(text, key):
     if key in _CHOICES:
         spec = _CHOICES[key]
@@ -564,7 +795,7 @@ def _feed_values(fields, units, key):
             for entry in _items(entries):
                 for part in _FEED_SEPARATOR.split(text_key(str(entry))):
                     text = part.strip()
-                    if _UNKNOWN_VALUE.search(text):
+                    if _UNKNOWN_VALUE.search(text) or _OPTIONAL_VALUE.search(text):
                         continue
                     if negation := _NEGATIVE_VALUE.search(text):
                         if negation.start() == 0 or negation.end() == len(text):
@@ -574,8 +805,22 @@ def _feed_values(fields, units, key):
     return positive, negative
 
 
+def _fields(by_label, key):
+    return [field for label in _FIELDS[key] for field in by_label.get(label, ())]
+
+
 def _offer_values(by_label, units, title, key):
-    fields = [field for label in _FIELDS[key] for field in by_label.get(label, ())]
+    fields = _fields(by_label, key)
+    if key == "ups_schuko_count" and not fields:
+        connectors = [value for _, entries in _fields(by_label, "ups_output_type") for value in _items(entries)]
+        if connectors and all(_ONLY_SCHUKO.fullmatch(text_key(str(connector))) for connector in connectors):
+            return _feed_values(_fields(by_label, "ups_outlet_count"), units, "ups_outlet_count")
+    if key == "ups_output_type":
+        positive, negative = _feed_values(fields, units, key)
+        counts, _ = _feed_values(_fields(by_label, "ups_schuko_count"), units, "ups_schuko_count")
+        if any(count > 0 for count in counts):
+            positive.add("schuko_f")
+        return positive, negative
     if not fields and title:
         return _title_values(title, key), set()
     return _feed_values(fields, units, key)
@@ -603,6 +848,12 @@ def _title_values(title, key):
 def _compare(key, op, actual, expected):
     if key == "disk_interface" and expected == "sata" and op == "eq":
         return actual in {"sata", "sata1", "sata2", "sata3"}
+    if key == "switch_poe" and expected == "poe" and op == "eq":
+        return actual in {"poe", "af", "at", "bt"}
+    if key == "headset_connector" and expected == "usb" and op == "eq":
+        return actual in {"usb", "usb_a", "usb_c"}
+    if key == "monitor_port" and expected == "rj45" and op == "eq":
+        return actual in {"rj45", "lan_rj45"}
     if key == "android":
         if expected == "android":
             return op == "eq"
@@ -648,6 +899,14 @@ _DISPLAY_FIELDS = {
     "provisioning": "Формат настроек", "android": "Операционная система", "ingress": "Класс защиты IP",
     "scanner_type": "Вид сканера", "barcode": "Штрих-коды", "channel_count": "Количество каналов",
     "codec": "Формат сжатия", "psu_power": "Мощность", "psu_cert": "Сертификат",
+    "monitor_port": "Интерфейс монитора", "board_socket": "Сокет", "switch_poe": "Стандарт PoE",
+    "switch_uplink": "Интерфейс uplink", "strip_kind": "Тип устройства",
+    "strip_outlet_count": "Количество сетевых розеток", "strip_usb_count": "Количество USB-портов",
+    "ups_outlet_count": "Количество выходов", "ups_output_type": "Тип выходной розетки",
+    "ups_schuko_count": "Количество розеток Schuko", "memory_buffer": "Буферизация", "memory_ecc": "Контроль ошибок",
+    "headset_ear": "Количество наушников", "headset_connection": "Подключение",
+    "headset_connector": "Разъём гарнитуры", "printer_kind": "Тип устройства", "print_color": "Цветность печати",
+    "print_tech": "Технология печати", "print_function": "Функция МФУ", "printer_network": "Сетевой интерфейс",
 }
 _DISPLAY_VALUES = {
     "sata1": "SATA I", "sata2": "SATA II", "sata3": "SATA III", "nvme": "NVMe", "pcie": "PCI Express",
@@ -655,6 +914,16 @@ _DISPLAY_VALUES = {
     "tare": "Учёт веса тары", "stationary": "Стационарный", "handheld": "Ручной",
     "embedded": "Встраиваемый", "ring": "Сканер-кольцо", "datamatrix": "DataMatrix", "pdf417": "PDF417",
     "h264": "H.264", "h265": "H.265",
+    "usb_c": "USB-C", "usb_a": "USB-A", "displayport": "DisplayPort", "rj45": "RJ-45", "lan_rj45": "Ethernet RJ-45",
+    "sfp_plus": "SFP+", "qsfp_plus": "QSFP+", "poe": "PoE", "af": "IEEE 802.3af", "at": "IEEE 802.3at",
+    "bt": "IEEE 802.3bt", "passive": "Passive PoE", "filter": "Сетевой фильтр", "extension": "Удлинитель",
+    "schuko_f": "Schuko (тип F)", "hybrid_ef": "CEE 7/7", "iec_c13": "IEC C13", "iec_c19": "IEC C19",
+    "registered": "Registered (RDIMM)", "unbuffered": "Unbuffered", "load_reduced": "LRDIMM",
+    "on_die": "On-Die ECC", "non_ecc": "Non-ECC", "single_ear": "1", "two_ears": "2",
+    "wired": "Проводное", "wireless": "Беспроводное", "jack35": "Mini-jack 3,5 мм", "rj9": "RJ-9",
+    "mfp": "МФУ", "printer": "Принтер", "plotter": "Плоттер", "mono": "Чёрно-белая", "color": "Цветная",
+    "laser": "Лазерная", "inkjet": "Струйная", "led": "Светодиодная", "fax": "Факс",
+    "scan": "Сканирование", "copy": "Копирование", "gigabit": "Gigabit Ethernet",
 }
 _DISPLAY_OPERATORS = {"eq": "=", "ge": "≥", "gt": ">", "le": "≤", "lt": "<", "ne": "≠"}
 _DISPLAY_UNITS = {"гб": "ГБ", "мгц": "МГц", "вт": "Вт", "ва": "В·А", "дюйм": "″", "кг": "кг", "г": "г"}
@@ -730,6 +999,11 @@ class NarrativeConstraints:
                    for _, values in by_label.get("типустройства", ()) for value in _items(values))
         ):
             return False
+        if self.product_type == "headset":
+            kinds = [text_key(str(value)) for label in _HEADSET_ROLE_FIELDS
+                     for _, values in by_label.get(label, ()) for value in _items(values)]
+            if not any(_HEADSET_ROLE.search(kind) for kind in kinds or [text_key(title)]):
+                return False
 
         units = attribute_units or {}
         evidence = {}
@@ -747,6 +1021,15 @@ class NarrativeConstraints:
             apparent, _ = evidence.get("ups_va") or _offer_values(by_label, units, "", "ups_va")
             if active and apparent and max(active) > max(apparent):
                 return False
+        if self.product_type == "motherboard" and "board_socket" in evidence:
+            warnings = [value for label in ("warning", "предупреждение") for _, values in by_label.get(label, ())
+                        for value in _items(values)]
+            if any(_SOCKET_WARNING.search(text_key(str(value))) for value in warnings):
+                return False
+            sockets, _ = evidence["board_socket"]
+            memory, _ = evidence.get("memory_type") or _offer_values(by_label, units, title, "memory_type")
+            if any(socket in _BOARD_MEMORY and memory - {_BOARD_MEMORY[socket]} for socket in sockets):
+                return False
         return True
 
 
@@ -759,7 +1042,11 @@ def parse_narrative_constraints(query: str, *, category_name: str | None = None)
     text, positions = _rewrite_query(source, facets)
     hits = {}
     for key in facets:
-        for hit in (_numeric_hits(text, key) if key in _NUMERIC else _choice_hits(text, key)):
+        if key in _NUMERIC:
+            found = _numeric_hits(text, key, bare_monitor=product_type == "monitor" and key == "diagonal")
+        else:
+            found = _choice_hits(text, key)
+        for hit in found:
             # Prefer a named minimum/maximum or capacity field when units are shared.
             previous = hits.get(hit.anchor)
             if previous is None or (hit.priority, hit.end - hit.start) > (
@@ -769,7 +1056,11 @@ def parse_narrative_constraints(query: str, *, category_name: str | None = None)
     if product_type == "ram":
         for hit in _ddr_rate_hits(text):
             hits.setdefault(hit.anchor, hit)
-    if not hits:
+    elif product_type == "power_strip":
+        _add_usb_presence(text, hits)
+    elif product_type == "ups":
+        _couple_schuko_count(text, hits)
+    if not any(hit.condition.key not in _ROLE_FACETS for hit in hits.values()):
         return None
     ordered = sorted(hits.values(), key=lambda hit: (hit.start, hit.anchor))
     conditions, blocked, consumed = _clauses(text, ordered)

@@ -85,3 +85,13 @@ def test_short_catalog_titles_do_not_hide_distinct_hardware_models():
     cards = _cards(diverse_browse_rows(rows, distinct=True), 4, "")
     assert [item["offer_id"] for item in cards] == ["0", "1", "2", "3"]
     assert "AB-NVR4216" in cards[0]["title"]
+
+
+def test_same_model_with_different_code_separators_occupies_one_card():
+    rows = [
+        {"kind": "hardware", "doc_key": "offer:" + str(index), "model_identity": code,
+         "offer_id": str(index), "title": "ИБП Nord " + code, "title_norm": "ибп nord " + code,
+         "vendor": "Nord", "category_id": "ups", "url": f"https://example.com/product/{index}"}
+        for index, code in enumerate(("rpt-1000a-euro", "rpt-1000a euro", "rpt-900a-uk", "rpt-1250a", "rpt-1600a"))
+    ]
+    assert [item["offer_id"] for item in engine._cards(rows, 4, "")] == ["0", "2", "3", "4"]

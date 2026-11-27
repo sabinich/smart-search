@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import analytics, configurator
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
+from .catalog_names import declared_software_identity
 from .category_overview import Overview
 from .cable_selection import CableSelection
 from .property_graph import PropertyMatch
@@ -51,7 +52,7 @@ from .normalize import interpret, structured_code, text_key
 from .offer_retrieval import OfferTaskIndex
 from .offers import OFFER_COLUMNS, category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
-from .product_lookup import stated_vendor
+from .product_lookup import requires_exact_part_number, stated_vendor
 from .promotions import offer_promotion
 from .search import (MAX_RESULTS, Semantic, _cards, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
                      named_family_parameters, search, search_parameters, supplementary_groups, top_four)
@@ -227,13 +228,15 @@ def product_dialog(conn, query, answer, filters, state=None):
     """Rebuild the same buyer-selected scope for search, pagination and variants."""
     offer_index = getattr(state, "offer_index", None)
     models = getattr(offer_index, "models", None)
-    if models and not answer and filters.get("kind") != "software" and models.find(query):
+    if not answer and ((models and models.find(query)) or requires_exact_part_number(query)):
         return None
     intent = interpret(query)
     if not answer and (classified := explicit_overview(query, intent, state)):
         return catalog_turn(conn, query, None, filters, intent, state, topic=classified)
     names = getattr(offer_index, "catalog_names", None)
-    if names and not answer and filters.get("kind") != "hardware" and names.find_in_sentence(query):
+    if names and not answer and filters.get("kind") != "hardware" and (
+        declared_software_identity(query) or names.find_in_sentence(query)
+    ):
         return None
     subject = answer if answer and is_unspecified_product_request(interpret(query)) else query if not answer else ""
     if filters.get("kind") != "software" and (cable := CableSelection.match(subject)):
@@ -861,11 +864,12 @@ def create_app(settings: Settings):
         models = getattr(index, "models", None)
         subject = payload.answer if payload.answer and is_unspecified_product_request(interpret(payload.query)) else (
             payload.query if not payload.answer else "")
-        if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
+        known = models.find(subject) if models and subject else None
+        if (properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code
+                and (not known or known.kind == "hardware") and (known or not requires_exact_part_number(subject))):
             matched = properties.match(subject)
             if not matched or not matched.named_fields:
-                known = models.find(subject) if models else None
-                matched = properties.narrative(subject, known.code if known else None) or matched
+                matched = properties.narrative(subject, (known.variants or known.code) if known else None) or matched
                 if matched and matched.ids and matched.remaining_query:
                     matched = replace(matched, ids=index.confirm(matched.ids, matched.remaining_query))
             if (not matched and planner and not payload.task and payload.assist is not False

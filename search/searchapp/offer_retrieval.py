@@ -237,7 +237,11 @@ class OfferTaskIndex:
 
         offer_values = {r.offer_id: r.values for r in records}
         selection = InventorySelection(rows, offer_values)
-        models = CatalogModels(rows)
+        software_codes = conn.execute("""
+            SELECT DISTINCT vendor_code FROM catalog_offers
+            WHERE kind='software' AND vendor_code_norm ~ '[0-9]'
+        """)
+        models = CatalogModels(rows, software_codes)
         selection.properties = PropertyGraph(rows, snapshot["sha256"])
         selection.evidence = EvidenceIndex(rows, selection, offer_values)
         software_names = conn.execute("""

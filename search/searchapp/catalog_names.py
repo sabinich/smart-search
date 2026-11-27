@@ -38,6 +38,78 @@ _LICENSE_ROLE = {
                     re.compile(r"\b(?:рабоч\w+ (?:станци\w*|мест\w*)|workstation)\b")),
 }
 _MIXED_VISUAL = str.maketrans("abekmhopctyx", "авекмнорстух")
+_TITLE_GLUE = frozenset("for of для из anti virus антивирус продукт программа software".split())
+_LICENSE_EXCEPTIONS = re.compile(r"\b(?:без (?:срока|подписки)|(?:или|либо) академическ\w*)\b")
+_FIND_LICENSE = re.compile(
+    r"\b(?:лицензи\w*|подписк\w*|сертифицир\w*|бессрочн\w*|фстэк|коммерческ\w*)\b"
+)
+_ADVANCED_LICENSE_PROOF = re.compile(
+    r"\b(?:oem|developer|team|фстэк|сертифицир\w*|скетчап|sketchup|linux client|"
+    r"вебинар\w*|на мак(?:и|ах|е)|для 1[сc]|(?:одно|1) ядро)\b"
+)
+_BASIC_LICENSE_TERM = re.compile(
+    r"\b(?:бессрочн\w*|на год|на \d+\s+(?:мес\w*|год\w*|лет))\b"
+)
+_SOFTWARE_NAME = re.compile(
+    r"(?<![\w./+#-])(?:[a-z][a-z0-9]*(?:[./+#-][a-z0-9]+)*|20[0-3]\d)"
+    r"(?:\s+(?:[a-z][a-z0-9]*(?:[./+#-][a-z0-9]+)*|20[0-3]\d)){0,7}(?![\w./+#-])"
+)
+_LICENSE_AND_CONNECTOR_WORDS = frozenset("from for of and in or version software license subscription oem team developer".split())
+_VARIANT_PROOF = (
+    (r"\b(?:на мак(?:ах|и|е)|для mac(?:os)?|for mac(?:os)?|под mac(?:os)?)\b", r"\mmac(?:os)?\M|\mos x\M"),
+    (r"\b(?:для|под|на)\s+linux\b|\blinux client\b", r"\mlinux\M"),
+    (r"\boem\b", r"\moem\M"),
+    (r"\bdeveloper\b", r"\mdeveloper\M"),
+    (r"\bteam\b", r"\mteam\M"),
+    (r"\bфстэк\b", r"\mфстэк\M"),
+    (r"\bсертифицир\w+\b", r"сертифицир"),
+    (r"\b(?:для|под|совместим\w+\s+с)\s+1[сc]\b", r"\m1[сc]\M"),
+    (r"\bвебинар\w*\b", r"вебинар|webinar"),
+    (r"\b(?:скетчап|sketchup)\b", r"\msketchup\M|\mскетчап\M"),
+    (r"\b(?:бессрочн\w+|без срока)\b", r"бессроч|perpetual"),
+    (r"\b(?:на )?(?:одно|1)\s+ядро\b", r"\m(?:одно|1)[- ]+ядро\M"),
+    (r"\b(?:x86[-_ ]64|amd64|x64)\b", r"\m(?:x86[-_ ]64|amd64|x64)\M"),
+)
+
+
+def variant_proof(query, role):
+    text = text_key(query)
+    patterns = [expected for requirement, expected in _VARIANT_PROOF if re.search(requirement, text)]
+    if role == "server":
+        patterns.append(r"серверн[[:alpha:]]+ (?:лицензи|редакци)|лицензи.*на сервер\M")
+    elif role == "workstation":
+        patterns.append(r"рабоч[[:alpha:]]+ (?:станци|мест)|workstation")
+    return patterns
+
+
+def declared_software_identity(query):
+    """Preserve a named product and literal license qualifiers on the same offer."""
+    text = text_key(query)
+    if not _FIND_LICENSE.search(text) or _RELATIONAL.search(_LICENSE_EXCEPTIONS.sub("", text)):
+        return None
+    variants = variant_proof(text, None)
+    names = []
+    for match in _SOFTWARE_NAME.finditer(text):
+        part = tuple(word for word in match[0].split()
+                     if word not in _LICENSE_AND_CONNECTOR_WORDS and (any(c.isalpha() for c in word) or word.isdecimal()))
+        if part and any(len(word) >= 3 and any(c.isalpha() for c in word) for word in part):
+            names.append(part)
+    if not names:
+        return None
+    name = max(names, key=lambda words: (len(words), sum(map(len, words))))
+    if not _ADVANCED_LICENSE_PROOF.search(text) and (len(name) < 4 or _BASIC_LICENSE_TERM.search(text)):
+        return None
+    if len(name) < 2 and (not variants or not any(len(word) >= 5 for word in name)):
+        return None
+    if "pro" in name:
+        variants.append(r"\m(?:professional|pro|проф[[:alpha:]]*)\M")
+        name = tuple(word for word in name if word != "pro")
+    return " ".join(name), variants
+
+
+def has_standard_license_term(query):
+    text = text_key(query)
+    return bool(_BASIC_LICENSE_TERM.search(text) and not _ADVANCED_LICENSE_PROOF.search(text))
 
 
 def _words(text):
@@ -184,7 +256,9 @@ class CatalogNames:
     @lru_cache(maxsize=256)
     def find_in_sentence(self, query):
         text = text_key(query)
-        if len(text) > 300 or not _BUYING.search(text) or _RELATIONAL.search(text):
+        if len(text) > 300 or _RELATIONAL.search(_LICENSE_EXCEPTIONS.sub("", text)):
+            return None
+        if not _BUYING.search(text) and not variant_proof(text, None):
             return None
         first = _NAME_CLAUSE.split(text, maxsplit=1)[0]
         spans = list(_WORD.finditer(first))
@@ -202,7 +276,7 @@ class CatalogNames:
                 docs_for_word = set()
                 for key in keys:
                     docs = self.mention_terms.get(key, ())
-                    if 0 < len(docs) <= 125:
+                    if 0 < len(docs) <= 400:
                         docs_for_word.update(docs)
                 hits.update(docs_for_word)
         candidates = [doc for doc, count in hits.most_common(100) if count >= 2]
@@ -223,14 +297,23 @@ class CatalogNames:
                 for j in range(len(label) - 1):
                     if words[i] != label[j] and not forms[i].intersection(normalized[j]):
                         continue
-                    width = 1
-                    while i + width < len(words) and j + width < len(label) and width < 8:
-                        typed, expected = words[i + width], label[j + width]
-                        if typed != expected and (any(c.isdigit() for c in typed + expected)
-                                                  or not forms[i + width].intersection(normalized[j + width])):
+                    width, end, indices, skips = 1, j + 1, [j], 0
+                    while i + width < len(words) and end < len(label) and width < 8:
+                        typed, expected = words[i + width], label[end]
+                        equivalent = typed == expected or (
+                            not any(c.isdigit() for c in typed + expected)
+                            and forms[i + width].intersection(normalized[end])
+                        )
+                        if not equivalent:
+                            if skips < 2 and expected in _TITLE_GLUE:
+                                skips += 1
+                                end += 1
+                                continue
                             break
+                        indices.append(end)
+                        end += 1
                         width += 1
-                    phrase = label[j:j + width]
+                    phrase = tuple(label[offset] for offset in indices)
                     anchors = sum(_mention_anchor(word) for word in phrase)
                     if width < 2 or not anchors or len("".join(phrase)) < 7:
                         continue

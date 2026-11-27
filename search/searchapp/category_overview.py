@@ -24,12 +24,21 @@ _ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
 _NAVIGATION_LEAD = re.compile(
     r"^(?:(?:а\s+)?где\s+(?:(?:у вас|в каталоге|собраны|находится|находятся)\s+)*"
     r"(?:(?:раздел|каталог|подборка)\s+)?"
-    r"|(?:покажите|откройте|хочу открыть)\s+(?:мне\s+)?(?:каталог|раздел|подборку)\s+"
+    r"|в каком разделе\s+(?:(?:найти|искать|посмотреть|смотреть)\s+)?"
+    r"|(?:покажите|откройте|(?:хочу\s+)?(?:открыть|посмотреть))\s+(?:мне\s+)?"
+    r"(?:каталог|раздел|подборку|ассортимент)\s+"
+    r"|ассортимент\s+(?:по\s+)?"
+    r"|что\s+(?:(?:у вас|в каталоге)\s+)?(?:есть|предлагаете)\s+(?:(?:у вас|в каталоге)\s+)?из\s+"
+    r"|какие\s+(?:у вас\s+)?есть\s+(?:у вас\s+)?"
     r"|[^?!;]{0,80}\b(?:из|в)\s+раздел[ае]\s+)"
 )
 _NAVIGATION_END = re.compile(
-    r"(?:\s*,\s*(?:(?:а )?где (?:раздел|каталог)(?: по ним)?|покажите раздел)"
+    r"(?:(?P<request>(?:\s*[, -]\s*)(?:(?:а )?где (?:раздел|каталог)(?: по ним)?"
+    r"|покажите (?:раздел|каталог|ассортимент)"
+    r"|(?:(?:надо|хочу)\s+)?посмотреть (?:каталог|ассортимент|варианты)"
+    r"|какие (?:у вас )?есть варианты))"
     r"|\s+для\s+(?:офиса|отдела|склада|закупки|предприятия)"
+    r"|\s+на\s+закупку"
     r"|\s+сразу\s+с\s+(?:двумя|тремя|несколькими)\s+условиями)$"
 )
 _NAVIGATION_CLAUSE = re.compile(r"[;!?]|\.(?=\s|$)")
@@ -53,8 +62,15 @@ def _words(text):
 
 def _section_word_key(text):
     text = re.sub(r"\b([23])д\b", r"\1d", text_key(text))
+    text = re.sub(r"\bюсб\b", "usb", text)
+    text = re.sub(r"\bбатарей\b", "батареи", text)
+    text = re.sub(r"^(?:программн\w+\s+обеспечени\w*|по(?=\s+(?:для|по)\b))\b", "программы", text)
+    text = re.sub(
+        r"^(?:российск|отечественн)\w*\s+(?:(?:решени|платформ)\w*\s+(?:(?:для|по)\s+)?)?(?=виртуализац)",
+        "российская ", text,
+    )
     text = re.sub(r"^(программ\w*|по)\s+по\s+", r"\1 для ", text)
-    if text.startswith(("программ", "по ")):
+    if text.startswith("программ"):
         text = re.sub(r"\b([а-я]{4,})([ыи])м\b", r"\1\2х", text)
     return tuple(sorted(_words(text)))
 
@@ -74,8 +90,15 @@ _SECTION_PRODUCTS = {
 _SECTION_EXCLUSIONS = {
     _words("Адаптеры Bluetooth"): ("logitech|910-005933",),
 }
+_SECTION_ALIASES = {
+    "аудиоредакторы": ("звуковые плагины", "аудиоплагины", "плагины для звука", "vst плагины"),
+    "брошюраторы": ("переплетчики", "брошюраторы для переплета", "брошюраторы для переплета документов"),
+    "сменные батареи для ибп": ("сменные аккумуляторы для ИБП", "аккумуляторы для ИБП", "батареи для ИБП"),
+}
 _NAVIGATION_OFFER_PATTERNS = {
     _words("Телефоны DECT"): r"^(?:(?:sip[ -])?dect[ -]+)?(?:радиотелефон|телефон|трубка)\M",
+    _words("Брошюраторы"): r"^(?:брошюратор|переплетчик)\M",
+    _words("Сменные батареи для ИБП"): r"^(?:сменн[[:alpha:]]+ )?(?:батаре[[:alpha:]]*|аккумулятор)\M",
 }
 
 
@@ -166,7 +189,8 @@ class CategoryOverview:
                    and (_OS.search(text_key(name)) or _OS_RELEASE_SECTION.match(text_key(name)))}
         for cid, name, kind in sorted(categories):
             heading = name.split("(", 1)[0].strip()
-            names = {heading, *re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name)}
+            names = {heading, *re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name),
+                     *_SECTION_ALIASES.get(text_key(heading), ())}
             for alias in names:
                 if words := _section_word_key(alias):
                     self.navigation[words].add((cid, name, kind))
@@ -243,27 +267,36 @@ class CategoryOverview:
             clause = re.sub(r"^покажите,\s+(?=где\s)", "", clause.strip())
             lead = _NAVIGATION_LEAD.match(clause)
             tail = _NAVIGATION_END.search(clause)
-            if lead or (tail and tail[0].lstrip().startswith(",")):
+            if lead or (tail and tail["request"]):
                 subject = clause[lead.end() if lead else 0:tail.start() if tail else None].strip(" :")
             elif license_conditions and (software := _SOFTWARE_SECTION.search(clause)):
                 subject = _SECTION_TERM.sub("", software["name"])
-                subject = re.sub(r"^по\b", "программы", subject)
             else:
                 continue
             if not 1 <= len(_WORD.findall(subject)) <= 8:
                 continue
-            exact = self.navigation.get(_section_word_key(subject), ())
-            if exact:
-                matches.update(exact)
-                continue
-            matches.update(self.navigation_folded.get(alias_key(subject), ()))
-            for proposal in layout_candidates(subject):
-                matches.update(self.navigation.get(_section_word_key(proposal.query), ()))
+            sections = self._navigation_matches(subject)
+            if not sections and " и " in subject:
+                parts = subject.split(" и ")
+                # Two class names may describe the assortment of one section.
+                # Require evidence for each name before choosing that section.
+                sections = set.intersection(*(self._navigation_matches(part) for part in parts))
+            matches.update(sections)
+        return self._navigation_topic(matches)
+
+    def _navigation_matches(self, subject):
+        if exact := self.navigation.get(_section_word_key(subject)):
+            return exact
+        matches = set(self.navigation_folded.get(alias_key(subject), ()))
+        for proposal in layout_candidates(subject):
+            matches.update(self.navigation.get(_section_word_key(proposal.query), ()))
+        return matches
+
+    @staticmethod
+    def _navigation_topic(matches):
         if len(matches) != 1:
             return None
-        cid, label, kind = matches.pop()
-        # An explicit catalog navigation request has no additional product prefix.
-        # All host and offer filters still apply to the selected section.
+        cid, label, kind = next(iter(matches))
         section = "^(?:" + re.escape(text_key(label)) + ")$"
         pattern = _NAVIGATION_OFFER_PATTERNS.get(_words(label), ".")
         return Overview(label, section, re.compile(""), pattern, kind, cid, (cid,))
@@ -373,6 +406,8 @@ class CategoryOverview:
                 if len(words) == 1 and label.isascii():
                     label = label.capitalize()
             spelling = literal, label
+        if not choices and words:
+            return self._navigation_topic(self.navigation.get(_section_word_key(literal), ()))
         if not choices or len({row[2] for row in choices}) != 1:
             return None
         kind = next(iter(choices))[2]
