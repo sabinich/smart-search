@@ -1,8 +1,10 @@
 fastapi==0.141.1
 lxml==6.0.2
+mcp==2.3.0
 psycopg[binary]==3.2.13
 psycopg-pool==3.2.8
 pydantic==2.12.5
 safetensors==0.8.0
 transformers==5.15.0
+typer==0.29.3
 uvicorn==0.41.0

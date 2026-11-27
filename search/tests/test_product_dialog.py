@@ -57,7 +57,7 @@ def test_ambiguous_request_then_positive_answer(storefront, query, answer, categ
     assert first["guidance"]["follow_up"]
     assert not seen
     second = submit(query, answer, previous=first["search_id"])
-    assert second["status"] == "ok" and "guidance" not in second
+    assert second["status"] == "ok" and not second.get("guidance")
     assert seen[-1][1]["category_id"] == category
 
 
@@ -78,8 +78,8 @@ def test_budget_then_branch_choice_keeps_original_brand_and_host_filters(storefr
     filters = {"available": True, "max_price": 9000}
     first = submit(query, filters=filters)
     second = submit(query, "до 6000 рублей", filters, first["search_id"])
-    assert second["status"] == "clarify"
-    choice = second["guidance"]["options"][0]
+    assert second["status"] == "no_match" and second["dialog_complete"]
+    choice = first["guidance"]["options"][0]
     assert choice["action"] == "answer"
     third = submit(query, "до 6000 рублей; " + choice["query"], filters, second["search_id"])
     assert third["status"] == "ok"
@@ -159,7 +159,7 @@ def test_missing_scoped_offer_does_not_reopen_the_product_question(storefront, m
     })
     result = submit("Какие есть колонки?", "Для компьютера", {"max_price": 1})
     assert result["status"] == "no_match"
-    assert not result["guidance"].get("follow_up")
+    assert result["dialog_complete"] and result["guidance"] is None
     assert result["suggestions"] == []
 
 

@@ -64,7 +64,6 @@
     clarify: "Уточните запрос",
     navigation: "Найдена страница каталога",
   };
-  const followUpLead = /^(?:Не нашли подходящих предложений|По заданным условиям нет подходящих предложений|Указанное предложение не найдено)\.\s*/u;
   const assistStatuses = {
     refined: "Помощник уточнил поиск.",
     clarify: "Помощник предложил уточнить запрос.",
@@ -552,13 +551,14 @@
     }
 
     const actions = node("div", "slw-card-actions");
-    const evidenceUrl = key === "complements" ? safeUrl(offer.evidence_url) : null;
+    const evidenceUrl = ["complements", "alternatives"].includes(key) ? safeUrl(offer.evidence_url) : null;
     if (evidenceUrl) {
-      const evidence = node("a", "slw-button slw-outline", "Источник связи");
+      const label = key === "alternatives" ? "У производителя" : "Источник связи";
+      const evidence = node("a", "slw-button slw-outline", label);
       evidence.href = evidenceUrl;
       evidence.target = "_blank";
       evidence.rel = "noopener noreferrer";
-      evidence.setAttribute("aria-label", "Источник связи: " + title + " (новая вкладка)");
+      evidence.setAttribute("aria-label", label + ": " + title + " (новая вкладка)");
       actions.append(evidence);
     }
     if (searchId && offer.offer_id !== undefined && offer.offer_id !== null && offer.offer_id !== "") {
@@ -930,8 +930,7 @@
   function showGuidance(summary, data, request, filters, limit) {
     const { guidance } = data;
     const followUp = guidance?.follow_up === true;
-    const suppliedQuestion = typeof guidance?.question === "string" ? guidance.question.trim() : "";
-    const question = followUp ? suppliedQuestion.replace(followUpLead, "") || "Что нужно подобрать?" : suppliedQuestion;
+    const question = typeof guidance?.question === "string" ? guidance.question.trim() : "";
     if (!question) return false;
     const section = node("div", "slw-guidance");
     const prompt = node("p", "slw-question", question);
@@ -1085,7 +1084,7 @@
   function render(data, request, filters, limit) {
     const searchId = data.event_tracking === false ? undefined : data.search_id;
     const followUp = data.guidance?.follow_up === true;
-    const outcome = data.related_only ? "Похожие решения" : followUp ? "Уточним задачу" : request.categoryId && data.status === "ok"
+    const outcome = data.dialog_complete ? "Подходящих предложений не найдено" : data.related_only ? "Похожие решения" : followUp ? "Уточним задачу" : request.categoryId && data.status === "ok"
       ? "Предложения раздела" : statuses[data.status];
     const fragment = document.createDocumentFragment();
     const summary = node("div", "slw-summary");
@@ -1094,6 +1093,7 @@
     summary.append(node("h2", "slw-outcome", outcome));
     const submitted = node("p", "slw-request");
     submitted.append(node("span", "", "Исходный запрос: "), node("bdi", "", request.original.query));
+    if (request.answer) submitted.append(" · Ваше уточнение: ", node("bdi", "", request.answer));
     summary.append(submitted);
     if (data.related_only) {
       summary.append(node("p", "slw-reason", "В точности такого продукта у нас нет, но, возможно, Вас заинтересуют похожие решения."));
@@ -1115,7 +1115,7 @@
       correction.append("Показаны результаты по запросу «", node("bdi", "", data.correction.query.trim()), "»");
       summary.append(correction);
     }
-    const guided = showGuidance(summary, data, request, filters, limit);
+    const guided = !data.dialog_complete && showGuidance(summary, data, request, filters, limit);
     if (data.guidance?.browse_catalog === true && !request.answer) {
       const categories = catalogSections(data.discovery, request);
       if (categories) summary.append(categories);
@@ -1126,7 +1126,7 @@
     }
     const actions = node("div", "slw-summary-actions");
     const assistance = data.assist;
-    if (Object.hasOwn(assistStatuses, assistance?.status)) {
+    if (!data.dialog_complete && Object.hasOwn(assistStatuses, assistance?.status)) {
       const feedback = node("p", "slw-assist-status", assistStatuses[assistance.status]);
       feedback.setAttribute("role", "status");
       const refinement = suggestionText(assistance.query);
@@ -1140,7 +1140,12 @@
       assist.addEventListener("click", () => { void search(request, { limit, assist: true, action: assist }); });
       actions.append(assist);
     }
-    if (!data.related_only && (data.status === "clarify" || data.status === "no_match") && !guided?.hasSearchChoice
+    if (data.dialog_complete) {
+      const edit = button("Изменить запрос", "slw-button slw-outline");
+      edit.addEventListener("click", () => { query.focus(); query.select(); });
+      actions.append(edit);
+    }
+    if (!data.dialog_complete && !data.related_only && (data.status === "clarify" || data.status === "no_match") && !guided?.hasSearchChoice
         && (!suggestions.length || data.reason === "too_short")) {
       const entry = button("Начать подбор по задаче", "slw-button slw-outline slw-guide-entry");
       entry.addEventListener("click", () => {

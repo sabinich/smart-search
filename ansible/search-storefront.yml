@@ -17,6 +17,17 @@
       delegate_to: localhost
       changed_when: false
       register: revision
+    - name: Identify the revision routing live traffic
+      ansible.builtin.command: cat {{ release }}/storefront-revision
+      changed_when: false
+      register: active
+    - name: Verify the release contains the active revision
+      ansible.builtin.command:
+        argv: [git, merge-base, --is-ancestor, "{{ active.stdout.split()[0] }}", "{{ revision.stdout }}"]
+      args:
+        chdir: "{{ repo }}"
+      delegate_to: localhost
+      changed_when: false
     - name: Reserve local archive
       ansible.builtin.tempfile:
         suffix: .tar.gz
@@ -50,7 +61,7 @@
             - {src: search-preview/roll-storefront.sh, name: roll-storefront.sh}
         - name: Roll through a healthy standby
           ansible.builtin.command:
-            argv: [bash, "{{ release }}/updates/{{ revision.stdout }}/roll-storefront.sh", "{{ revision.stdout }}", "{{ bundle.stat.checksum }}"]
+            argv: [bash, "{{ release }}/updates/{{ revision.stdout }}/roll-storefront.sh", "{{ revision.stdout }}", "{{ bundle.stat.checksum }}", --deploy, "{{ active.stdout.split()[0] }}"]
       always:
         - name: Release the local temporary archive
           ansible.builtin.file:

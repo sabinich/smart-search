@@ -33,6 +33,9 @@ def main():
     embed.add_argument("--batch-size", type=int, default=64)
     embed.add_argument("--limit", type=int)
     commands.add_parser("status")
+    mcp_serve = commands.add_parser("mcp-serve", help="Run the API with /mcp mounted")
+    mcp_serve.add_argument("--host", default="127.0.0.1")
+    mcp_serve.add_argument("--port", type=int, default=8955)
     graph_import = commands.add_parser("graph-import", help="Import a manually verified edge JSON array")
     graph_import.add_argument("file", type=Path)
     graph_import.add_argument("--check", action="store_true", help="Validate and report changes without writing edges")
@@ -49,6 +52,10 @@ def main():
     basket.add_argument("--holdout-k", type=int, default=4)
     basket.add_argument("--publish", action="store_true", help="Replace the active aggregate pair snapshot")
     args = parser.parse_args()
+    if args.command == "mcp-serve":
+        import uvicorn
+        uvicorn.run("searchapp.api:app_factory", factory=True, host=args.host, port=args.port, no_access_log=True)
+        return
     if args.command == "graph-import":
         try:
             reviewed = parse_reviewed_edges(json.loads(args.file.read_text(encoding="utf-8")))
