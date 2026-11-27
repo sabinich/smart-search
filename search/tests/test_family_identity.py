@@ -66,6 +66,7 @@ def test_catalog_bound_recovery_keeps_purchase_conditions_and_requires_a_unique_
     assert names.recover("Maril Studio") is None
     assert names.recover("артикул Maril Studio 12") is None
     assert names.recover("аналог Matrix Stdio") is None
+    assert names.recover("Matrix Stdio без подписки")[1].duration == "бессрочная"
 
 
 def test_family_can_be_found_without_a_release_and_keeps_an_explicit_version():
@@ -78,12 +79,28 @@ def test_family_can_be_found_without_a_release_and_keeps_an_explicit_version():
     assert names.match("Crystal Planner 2023") is None
 
 
+def test_a_version_between_the_name_and_edition_can_be_omitted():
+    names = FamilyNames([
+        dict(title="Acme Crystal Planner 2024 Retail (лицензия)", vendor="Acme", doc_key="family:2024"),
+        dict(title="Acme Crystal Planner 2025 Retail (лицензия)", vendor="Acme", doc_key="family:2025"),
+    ])
+    assert names.match("Crystal Planner Retail").docs == ("family:2024", "family:2025")
+    assert names.match("Crystal Planner 2024 Retail").docs == ("family:2024",)
+    assert names.match("Crystal Planner 2026 Retail") is None
+
+
 def test_two_different_seat_counts_or_explicit_versions_need_clarification():
     assert conflicting_purchases("Crystal Planer для 10 пользователей и 20 пользователей")
     assert conflicting_purchases("Crystal Planer, версия 2024, версия 2025")
     assert not conflicting_purchases("Crystal Planer для 10 пользователей и 10 рабочих мест")
     assert not conflicting_purchases("Crystal Planer для 10 пользователей или 20 пользователей")
     assert not conflicting_purchases("Лицензия на 10 пользователей для 20 устройств")
+    names = FamilyNames([
+        dict(title="Acme Crystal Planner 2024 (поставка)", vendor="Acme", doc_key="family:shared"),
+        dict(title="Acme Crystal Planner 2025 (поставка)", vendor="Acme", doc_key="family:shared"),
+    ])
+    query = "Crystal Planner 2024, версия 2025"
+    assert conflicting_purchases(query, names.match(query))
 
 
 def test_missing_duration_is_proved_by_an_explicit_perpetual_offer_title():
@@ -106,3 +123,26 @@ def test_missing_duration_is_proved_by_an_explicit_perpetual_offer_title():
         ]
     with psycopg.connect(dsn) as conn:
         assert conn.execute(sql, {"duration": ["бессрочная"]}).fetchall() == [("planner 2024, бессрочная",)]
+
+
+def test_seat_capacity_requires_users_or_workplaces():
+    import os
+    import psycopg
+    import pytest
+    from searchapp.offers import OFFER_FILTERS
+
+    dsn = os.getenv("GRAPH_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires local PostgreSQL")
+    sql = """SELECT o.title_norm FROM (VALUES
+        ('planner для 10 устройств', '{}'::jsonb),
+        ('planner для 10 пользователей', '{}'::jsonb),
+        ('planner на 12 рабочих мест', '{}'::jsonb),
+        ('planner, 5 пользователей', '{"К-во пользователей до":["20"]}'::jsonb)
+        ) AS o(title_norm, attributes) WHERE true """ + OFFER_FILTERS[
+            OFFER_FILTERS.index("AND (%(min_seats)"):OFFER_FILTERS.index("AND NOT EXISTS (SELECT 1 FROM unnest(%(releases)")
+        ]
+    with psycopg.connect(dsn) as conn:
+        assert {r[0] for r in conn.execute(sql, {"min_seats": 10})} == {
+            "planner для 10 пользователей", "planner на 12 рабочих мест", "planner, 5 пользователей",
+        }

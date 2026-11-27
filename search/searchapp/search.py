@@ -12,7 +12,7 @@ from psycopg.errors import QueryCanceled
 from .analogs import analogous_offers
 from .catalog_addons import catalog_addons
 from .catalog_intent import catalogue_topics, focused_terms, requested_text, requests_software
-from .family_identity import conflicting_purchases
+from .family_identity import conflicting_purchases, identity_releases
 from .encoder import vector_literal
 from .graph import recommend, recommend_bought_together
 from .guidance import dead_end_guidance, is_repeated_input, is_unspecified_product_request
@@ -966,9 +966,7 @@ def _inventory_guidance(conn, query, selected, selector, revision, params, filte
 
 def named_family_parameters(conn, intent, resolved, inventory, family, *, fixed_license=False):
     params = search_parameters(conn, replace(intent, kind="software"), resolved, inventory=inventory)
-    identity = " ".join(family.identity)
-    releases = [version for version in params["releases"]
-                if re.search(rf"\b{re.escape(version.replace('.', ' '))}\b", identity)]
+    releases = list(identity_releases(intent.literal, family.identity))
     if family.release and family.release not in releases:
         releases.append(family.release)
     params.update(family_docs=list(family.docs), kind="software", equipment=None,
@@ -1185,7 +1183,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         if family is None and (repair := names.recover(query)):
             repaired_name, family = repair
     if family:
-        if conflicting_purchases(query):
+        if conflicting_purchases(query, family):
             result.update(status="clarify", reason="conflicting_constraints", route="clarify")
             return finish()
         params = named_family_parameters(conn, intent, resolved, inventory, family, fixed_license="license_type" in filters)

@@ -38,8 +38,8 @@ OFFER_FILTERS = f"""
     AND (%(min_seats)s::int IS NULL OR coalesce(
          (SELECT max(CASE WHEN capacity.value ~ '^[0-9]{{1,6}}$' THEN capacity.value::int END)
           FROM jsonb_array_elements_text(o.attributes->'К-во пользователей до') capacity(value)),
-         substring(o.title_norm FROM '\\m(?:на|для) ([1-9][0-9]{{0,5}}) (?:пользовател|рабочих (?:мест|станци)|'
-                   'учетных запис|пк\\M|компьютер|устройств|узл)')::int
+         substring(o.title_norm FROM '\\m([1-9][0-9]{{0,5}})[- ]+(?:пользовател|рабоч[[:alpha:]]+ (?:мест|станци)|'
+                   'учетн[[:alpha:]]+ запис|сотрудник|разработчик|монтажер|человек|users?\\M)')::int
     ) >= %(min_seats)s)
     AND NOT EXISTS (SELECT 1 FROM unnest(%(releases)s::text[]) AS release(version)
         WHERE o.title_norm !~ ('(^|[^[:alnum:].])' || replace(release.version,'.','[.]') || '([^[:alnum:].]|$)'))

@@ -62,12 +62,14 @@ def test_compound_class_recovers_edits_without_consuming_the_specification():
         dict(category_id="a", name="Флешки USB", kind="hardware"),
         dict(category_id="b", name="Моноблоки", kind="hardware"),
         dict(category_id="c", name="Складские весы", kind="hardware"),
+        dict(category_id="d", name="Подставки для ноутбуков", kind="hardware"),
     ], {})
     for raw, category, corrected in (
         ("aktirb USB", "a", "флешки USB"),
         ("vjyj,kjrb", "b", "моноблоки"),
         ("складские всесы", "c", "складские весы"),
         ("флешкиusb", "a", "флешки usb"),
+        ("Подставки для noutbukov", "d", "Подставки для ноутбуков"),
     ):
         topic = index.match(raw)
         assert topic.category_ids == (category,)

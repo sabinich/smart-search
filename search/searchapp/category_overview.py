@@ -135,6 +135,10 @@ class CategoryOverview:
                     self.entries[words[-1:]].add(item)
                 for abbreviation in re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name):
                     self.entries[_words(abbreviation)].add(item)
+            label = text_key(name).split("(")[0].strip()
+            full, short = _words(label), _words(head)
+            if " для " in label and 2 <= len(full) <= 4 and short and _CLASS_QUERY.fullmatch(label):
+                self.entries[full].add((cid, name, kind, _prefix(head)))
         names = {cid: name for cid, name, _ in categories}
         for topic in topics.values():
             label = _words(topic.label)

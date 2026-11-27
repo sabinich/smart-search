@@ -1083,7 +1083,7 @@ def create_app(settings: Settings):
                     if family is None and (repair := names.recover(query)):
                         _, family = repair
                 if family:
-                    if conflicting_purchases(query) or f"family:{family_id}" not in family.docs:
+                    if conflicting_purchases(query, family) or f"family:{family_id}" not in family.docs:
                         return empty
                     params = named_family_parameters(conn, intent, resolved, payload.inventory, family,
                                                      fixed_license="license_type" in scope or "license_type" in refinements)

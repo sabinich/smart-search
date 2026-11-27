@@ -7,7 +7,9 @@ import re
 from .normalize import layout_candidates, one_edit, text_key, tokens
 from .procurement import alias_key
 
-_TRAILING_RELEASE = re.compile(r"\s+(?:(?:версия|version)\s+)?(?:20[12]\d|\d{1,2}(?:\.\d{1,3}){1,3})$")
+_RELEASE_MARKER = re.compile(
+    r"(?<![\w./-])(?:(?:версия|version)\s+)?(?P<release>20[12]\d|\d{1,2}(?:\.\d{1,3}){1,3})(?![\w./-])"
+)
 _REPAIR_PREFIX = re.compile(
     r"^(?:(?:ищу|ищем|купить|покажи(?:те)?|найди(?:те)?|нужен|нужна|нужно|нужны|лицензия на)\s+)+")
 _REPAIR_PROTECTED = re.compile(r"\b(?:артикул\w*|sku|вместо|аналог\w*|кроме|не|без|или|либо)\b")
@@ -63,7 +65,10 @@ def identity_words(title, vendor, *, omit_release=False, keep_subtitle=False):
     punctuation = r"[,;(]" if keep_subtitle else r"[,;(]|\s+[-–]\s+"
     head = re.split(punctuation + r"|\s+(?:\d+\s+)?(?:лицензи\w*|подписка)\b", title, maxsplit=1)[0]
     if omit_release:
-        head = _TRAILING_RELEASE.sub("", head.strip())
+        releases = list(_RELEASE_MARKER.finditer(head))
+        if len(releases) == 1 and re.search(r"[a-zа-я]", head[:releases[0].start()]):
+            release = releases[0]
+            head = head[:release.start()] + " " + head[release.end():]
     return tuple(tokens(head))
 
 
@@ -96,11 +101,21 @@ def count_unit(word):
     return "user"
 
 
-def conflicting_purchases(query):
+def identity_releases(query, identity):
+    return tuple(dict.fromkeys(
+        match["release"] for match in _RELEASE_MARKER.finditer(text_key(query))
+        if contains(identity, tuple(tokens(match["release"])))
+    ))
+
+
+def conflicting_purchases(query, family=None):
     text = numbers(query)
     if _CONTEXT.search(text):
         return False
-    if len(set(_EXPLICIT_RELEASE.findall(text))) > 1:
+    releases = set(_EXPLICIT_RELEASE.findall(text))
+    if family and releases:
+        releases.update(identity_releases(query, family.identity))
+    if len(releases) > 1:
         return True
     counts = defaultdict(set)
     for amount, unit in _COUNT.findall(text):
@@ -221,7 +236,7 @@ class FamilyNames:
     def recover(self, query):
         """Resolve a damaged leading name only against identifiers in the catalog."""
         text = text_key(query)
-        if _CONTEXT.search(text) or _REPAIR_PROTECTED.search(text):
+        if _CONTEXT.search(text) or _REPAIR_PROTECTED.search(_PERPETUAL.sub("", text)):
             return None
         prefix = _REPAIR_PREFIX.match(text)
         start = prefix.end() if prefix else 0
