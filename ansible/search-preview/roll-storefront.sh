@@ -26,8 +26,10 @@ cp "$conf" "$slot/before.nginx"
 mkdir "$slot/context"
 tar -xzf "$update/source.tar.gz" -C "$slot/context"
 chmod -R a+rX "$slot/context/searchapp"
-printf '%s\n' 'FROM softline-search:preview-20261127' 'COPY searchapp/ /opt/smart-search/searchapp/' > "$slot/context/Dockerfile"
-docker build --network none --pull=false --tag "$tag" "$slot/context"
+printf '%s\n' 'FROM softline-search:preview-20261127' \
+  'RUN pip install --no-cache-dir --disable-pip-version-check mcp==2.3.0' \
+  'COPY searchapp/ /opt/smart-search/searchapp/' > "$slot/context/Dockerfile"
+docker build --network edge --pull=false --tag "$tag" "$slot/context"
 python3 - "$slot" "$tag" "$standby" <<'PY'
 from pathlib import Path
 import re,sys
@@ -38,6 +40,8 @@ assert n==1
 if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
     assert source.count('    environment:\n')==1
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "1"\n')
+if 'SOFTLINE_MCP_HOST:' not in source:
+    source=source.replace('    environment:\n','    environment:\n      SOFTLINE_MCP_HOST: forge.sabini.ch\n')
 (work/'candidate.yml').write_text(source)
 (work/'standby.yml').write_text(f'services:\n  {standby}:\n    container_name: {standby}\n    extends:\n      file: {work}/candidate.yml\n      service: preview\n    networks: [app]\n')
 cfg=(work/'before.nginx').read_text(); original='server softline-preview:8955;'

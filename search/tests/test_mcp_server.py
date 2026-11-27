@@ -1,0 +1,168 @@
+import asyncio
+import json
+import re
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+from starlette.applications import Starlette
+from starlette.routing import Mount
+from starlette.testclient import TestClient
+
+from searchapp import mcp_server
+
+
+class FakeConn:
+    def __init__(self, row=None):
+        self.row = row
+        self.statements = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.statements.append((sql, params))
+        return self
+
+    def fetchone(self):
+        return self.row
+
+
+class FakePool:
+    def __init__(self, row=None):
+        self.conn = FakeConn(row)
+
+    def connection(self):
+        return self.conn
+
+
+def state(row=None):
+    return SimpleNamespace(pool=FakePool(row), semantic=None, settings=SimpleNamespace(),
+                           offer_index=None)
+
+
+def test_search_catalog_maps_ranked_cards(monkeypatch):
+    captured = {}
+
+    def fake_search(conn, query, filters, limit, mode, semantic, settings, *, offer_index=None):
+        captured.update(query=query, filters=filters, limit=limit, mode=mode, offer_index=offer_index)
+        return {
+            "query": query, "status": "ok", "reason": "catalog_match", "route": "lexical",
+            "primary": [{"offer_id": "demo-1", "title": "Клавиатура Пример К45", "vendor": "Пример",
+                         "category": "Клавиатуры", "price": 2400, "currency": "RUB",
+                         "availability": True, "license_type": None, "url": "https://store.softline.ru/",
+                         "score": 12.5}],
+            "alternatives": [],
+            "guidance": {"question": "Уточните модель?", "options": [{"label": "К45"}]},
+            "search_id": "abc",
+        }
+
+    monkeypatch.setattr(mcp_server, "search", fake_search)
+    answer = asyncio.run(mcp_server.search_catalog_impl(
+        state(), "клавиатура", limit=8, vendor="Пример", kind="hardware", available=True))
+
+    assert captured["filters"] == {"vendor": "пример", "kind": "hardware", "available": True}
+    assert captured["limit"] == 8
+    assert answer.status == "ok"
+    assert answer.cards[0].offer_id == "demo-1"
+    assert answer.cards[0].available is True
+    assert answer.cards[0].price == "2400"
+    assert answer.guidance.options == ["К45"]
+
+
+def test_get_offer_missing_and_found():
+    missing = asyncio.run(mcp_server.get_offer_impl(state(), "nope"))
+    assert missing.found is False
+
+    row = {"offer_id": "demo-1", "title": "Пример", "vendor": "Пример", "vendor_code": "K45",
+           "kind": "hardware", "price": 2400, "currency": "RUB", "available": True,
+           "license_type": None, "duration": None, "platform": None,
+           "url": "https://store.softline.ru/", "attributes": {"Бренд": ["Пример"]},
+           "category": "Клавиатуры"}
+    found = asyncio.run(mcp_server.get_offer_impl(state(row), "demo-1"))
+    assert found.found is True
+    assert found.attributes == {"Бренд": ["Пример"]}
+    assert found.price == "2400"
+
+
+def test_suggest_catalog(monkeypatch):
+    monkeypatch.setattr(mcp_server, "interpret", lambda value: SimpleNamespace(alternate=None, literal="астр"))
+    monkeypatch.setattr(mcp_server, "effective_filters", lambda intent, filters: {"kind": None})
+    monkeypatch.setattr(mcp_server, "search_parameters", lambda conn, intent, resolved: {})
+    monkeypatch.setattr(mcp_server, "complete", lambda conn, query, intent, params: [
+        {"title": "Astra Linux", "query": "Astra Linux", "kind": "software"}])
+
+    rows = asyncio.run(mcp_server.suggest_catalog_impl(state(), "астр"))
+    assert rows[0].query == "Astra Linux"
+
+
+def test_server_mount_contract():
+    server = mcp_server.create_mcp_server(lambda: None)
+    asgi = mcp_server.streamable_asgi(server, host="testserver")
+    assert asgi is not None
+    assert server.session_manager is not None
+
+
+def test_streamable_http_exposes_tools():
+    server = mcp_server.create_mcp_server(lambda: None)
+    asgi = mcp_server.streamable_asgi(server, host="testserver")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with server.session_manager.run():
+            yield
+
+    app = Starlette(routes=[Mount("/", app=asgi)], lifespan=lifespan)
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    with TestClient(app) as client:
+        init = client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "pytest", "version": "1"}},
+        })
+        assert init.status_code == 200
+        listing = client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
+        })
+        assert listing.status_code == 200
+        payload = json.loads(re.search(r"data: (\{.*\})", listing.text).group(1))
+        names = {tool["name"] for tool in payload["result"]["tools"]}
+        assert {"search_catalog", "get_offer", "suggest_catalog"} <= names
+
+        resources = client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 3, "method": "resources/list", "params": {},
+        })
+        resource_payload = json.loads(re.search(r"data: (\{.*\})", resources.text).group(1))
+        assert any(item["uri"] == "catalog://llms-full"
+                   for item in resource_payload["result"]["resources"])
+
+        reading = client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 4, "method": "resources/read",
+            "params": {"uri": "catalog://llms-full"},
+        })
+        read_payload = json.loads(re.search(r"data: (\{.*\})", reading.text).group(1))
+        assert "DEMO" in read_payload["result"]["contents"][0]["text"]
+
+
+def test_app_routes_are_registered_before_mcp_mount(monkeypatch):
+    from starlette.routing import Mount
+
+    from searchapp.api import create_app
+    from searchapp.config import Settings
+
+    monkeypatch.setenv("SOFTLINE_DSN", "postgresql://demo:demo@127.0.0.1:1/demo")
+    app = create_app(Settings.from_env())
+    mounts = [index for index, route in enumerate(app.routes) if isinstance(route, Mount)]
+    root_mounts = [index for index, route in enumerate(app.routes)
+                   if isinstance(route, Mount) and route.path in ("", "/")]
+    root_routes = [index for index, route in enumerate(app.routes)
+                   if getattr(route, "path", None) == "/" and not isinstance(route, Mount)]
+    assert mounts and root_mounts and root_routes
+    assert min(root_routes) < min(root_mounts)
+
+
+def test_llms_full_has_fifty_cards():
+    text = mcp_server.LLMS_FULL.read_text(encoding="utf-8")
+    assert len(re.findall(r"(?m)^## \d+\. ", text)) == 50
