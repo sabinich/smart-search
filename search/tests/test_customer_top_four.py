@@ -70,3 +70,28 @@ def test_quote_candidate_categories_count_the_matching_inventory_only():
     demand = OfferDemand(values=(Condition("bright", "ge", Decimal("400")),))
     assert [item.category_id for item in index.structured_topics(demand, None, None, "quote")] == ["quote"]
     assert [item.category_id for item in index.structured_topics(demand, None, True, "priced")] == ["paid"]
+
+
+def test_short_catalog_titles_do_not_hide_distinct_hardware_models():
+    from searchapp.search import _cards
+    from searchapp.suggestions import diverse_browse_rows
+
+    rows = [
+        {"kind": "hardware", "doc_key": "offer:" + code, "model_identity": code,
+         "offer_id": str(index), "title": "Регистратор Example Ab-NVR", "title_norm": "регистратор example ab-nvr",
+         "vendor": "Example", "category_id": "recorder", "url": f"https://example.com/product/{index}"}
+        for index, code in enumerate(("ab-nvr4216", "ab-nvr4108", "ab-nvr2104", "ab-nvr2108", "ab-nvr2108"))
+    ]
+    cards = _cards(diverse_browse_rows(rows, distinct=True), 4, "")
+    assert [item["offer_id"] for item in cards] == ["0", "1", "2", "3"]
+    assert "AB-NVR4216" in cards[0]["title"]
+
+
+def test_same_model_with_different_code_separators_occupies_one_card():
+    rows = [
+        {"kind": "hardware", "doc_key": "offer:" + str(index), "model_identity": code,
+         "offer_id": str(index), "title": "ИБП Nord " + code, "title_norm": "ибп nord " + code,
+         "vendor": "Nord", "category_id": "ups", "url": f"https://example.com/product/{index}"}
+        for index, code in enumerate(("rpt-1000a-euro", "rpt-1000a euro", "rpt-900a-uk", "rpt-1250a", "rpt-1600a"))
+    ]
+    assert [item["offer_id"] for item in engine._cards(rows, 4, "")] == ["0", "2", "3", "4"]

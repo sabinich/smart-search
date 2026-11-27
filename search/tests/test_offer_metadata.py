@@ -220,3 +220,12 @@ def test_typed_ingress_digits_without_a_prefix_override_text():
 ])
 def test_unpunctuated_codec_like_model_suffix_needs_a_property_label(title, key):
     assert key not in extract_offer_metadata(title, {}, '').values
+
+
+def test_plotter_keeps_the_paper_format_on_the_owned_sku():
+    from searchapp.offer_metadata import extract_offer_metadata
+
+    a1 = extract_offer_metadata("Плоттер Acme CX24", {"Максимальный формат": ["A1"]}, "", category="Плоттеры")
+    a0 = extract_offer_metadata("Плоттер Acme CX36", {"Максимальный формат": ["A0"]}, "", category="Плоттеры")
+    assert a1.values["paper_max"] == ("a1",)
+    assert a0.values["paper_max"] == ("a0",)

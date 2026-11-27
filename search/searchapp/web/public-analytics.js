@@ -1,4 +1,5 @@
 import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
+import { createHourlyActivity } from "./analytics-hourly.js";
 
 (() => {
   const get = id => document.getElementById(id);
@@ -11,8 +12,32 @@ import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
     day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
   });
   const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+  const hourly = createHourlyActivity();
+  const query = new URLSearchParams(location.search);
+  const demo = query.get("demo") === "1";
   let active;
   let commerceRankings;
+
+  if (demo) {
+    document.title = "Демо аналитики каталога — Softline";
+    get("analytics-live-link").removeAttribute("aria-current");
+    get("analytics-demo-link").setAttribute("aria-current", "page");
+    get("public-intro").hidden = true;
+    get("analytics-demo-note").hidden = false;
+    get("commerce-panel").hidden = true;
+    get("public-report-source").textContent = "Источник данных — учебные поисковые запросы, действия с карточками и связанные демо-заказы.";
+    get("ranked-note").textContent = "Демо-оплата связана с конкретной позицией выдачи. Конверсия предложения — доля поисков с оплатой среди поисков с этим предложением и известным статусом демо-заказа.";
+    for (const [key, id] of [["days", "days"], ["timezone", "hourly-timezone"], ["metric", "hourly-metric"]]) {
+      const control = get(id);
+      const saved = query.get(key);
+      if (Array.from(control.options).some(option => option.value === saved)) control.value = saved;
+      control.addEventListener("change", () => {
+        const url = new URL(location.href);
+        url.searchParams.set(key, control.value);
+        history.replaceState(history.state, "", url);
+      });
+    }
+  }
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -59,16 +84,25 @@ import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
     freshness.toggleAttribute("data-stale", Boolean(lastDay && lastDay < today));
     freshness.textContent = lastDay ? "Последний день с запросами — " + date.format(new Date(lastDay)) + " UTC" : "";
     get("public-empty").hidden = m.searches !== 0;
+    const paid = demo
+      ? ["Доля поисков с оплатой (демо)", share(m.paid_search_rate),
+        format(m.searches_with_linked_purchase) + " из " + format(m.searches) + " демо-запросов · "
+        + format(m.linked_purchases) + " оплат по позициям выдачи"]
+      : ["Связанные оплаченные заказы", format(m.linked_purchases), "Связанных заказов с известным статусом: " + format(m.linked_orders)];
     const cards = [
       ["Поисковые запросы", format(m.searches)],
+      ...(demo ? [paid] : []),
       ["Доля нулевых результатов", share(m.no_match_rate), m.no_match_rate == null ? "Нет запросов с исходом в выдаче" : format(m.no_match) + " из " + format(m.ok + m.no_match) + " поисков с результатом или без совпадений"],
-      ["Отказы", share(m.bounce_rate), m.bounce_rate == null ? "Нет данных об уходах: события ухода не зафиксированы" : format(m.bounces) + " из " + format(m.searches_with_exit ?? m.exits) + " поисков с зафиксированным уходом"],
+      ["Отказы", share(m.bounce_rate), m.bounce_rate == null ? "Нет зарегистрированных уходов" : format(m.bounces) + " из " + format(m.searches_with_exit) + " поисков с зафиксированным уходом"],
       ["Уточнения", format(m.clarify)],
       ["Видимые показы", format(m.impressions), "Выдано позиций: " + format(m.served_results)],
       ["Переходы", format(m.clicks), "Позиции, по которым перешли"],
-      ["CTR", share(m.ctr), m.ctr == null ? "Нет видимых показов" : format(m.rendered_clicks) + " из " + format(m.impressions) + " видимых показов"],
-      ["Интерес к КП", format(m.quote_requests)],
-      ["Связанные оплаченные заказы", format(m.linked_purchases), "Связанных заказов с известным статусом: " + format(m.linked_orders)],
+      ["CTR", share(m.ctr), m.ctr == null ? "Нет видимых показов" : "Переходы с тех же позиций — " + format(m.rendered_clicks)
+        + " из " + format(m.impressions) + " видимых показов"],
+      ["Интерес к КП", format(m.quote_requests), m.quote_search_rate == null ? "Позиции с нажатием на кнопку запроса КП"
+        : share(m.quote_search_rate) + " поисков с таким действием (" + format(m.searches_with_quote_requests)
+          + " из " + format(m.searches) + ")"],
+      ...(demo ? [] : [paid]),
       ["Медиана времени поиска (p50)", latency(m.p50_ms)],
       ["95-й процентиль (p95)", latency(m.p95_ms)],
     ];
@@ -83,9 +117,19 @@ import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
     }));
     renderAnalyticsChart(get("public-chart"), points, { metric: "Запросы", unit: "count", daily: true });
     table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]), "Запросы по дням");
-    table(get("ranked"), ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП", "Связанные оплаты"],
-      (products?.items ?? []).map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]),
-      "Товары в поиске", products ? "За период предложения не выдавались." : "Не удалось загрузить товары. Обновите отчёт.");
+    const headings = ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП"];
+    headings.push(...(demo ? ["Оплаты (демо)", "Конверсия в оплату (демо)"] : ["Связанные оплаты"]));
+    const rows = (products?.items ?? []).map(product => {
+      const row = [product.title || product.sku || product.offer_id,
+        ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(key => format(product[key]))];
+      if (demo) {
+        const sample = format(product.searches_with_linked_purchase) + " из " + format(product.searches_with_order_status);
+        row.push(share(product.paid_conversion) + " · " + sample);
+      }
+      return row;
+    });
+    table(get("ranked"), headings, rows, "Товары в поиске",
+      products ? "За период предложения не выдавались." : "Не удалось загрузить товары. Обновите отчёт.");
   }
 
   function renderCommerce(commerce) {
@@ -137,6 +181,7 @@ import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
 
   async function load() {
     active?.abort();
+    hourly.clear();
     const controller = new AbortController();
     active = controller;
     commerceRankings = undefined;
@@ -147,25 +192,33 @@ import { dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
     get("dashboard").hidden = true;
     get("status").textContent = "Загружаем отчёт…";
     try {
-      const summary = await report("dashboard", { days }, controller.signal);
+      const timezone = hourly.timezone;
+      const summary = await report(demo ? "demo" : "dashboard", demo ? { days, timezone } : { days }, controller.signal);
       if (active !== controller) return;
+      if (demo && summary.source !== "demo") throw new Error("Demo report unavailable");
       const period = { days, as_of: summary.period.to };
       const samePeriod = data => data?.period?.from === summary.period.from && data?.period?.to === summary.period.to;
       const section = (name, params) => report(name, params, controller.signal)
         .then(data => samePeriod(data) ? data : null).catch(() => null);
-      const [products, commerce, searchQueries] = await Promise.all([
+      const [products, commerce, searchQueries] = demo ? [summary.products, null, summary.search_queries] : await Promise.all([
         section("products", period),
         section("commerce", { ...period, sort }),
         section("search-queries", period),
       ]);
       if (active !== controller) return;
       renderSearch(summary, products);
-      renderCommerce(commerce);
+      if (!demo) renderCommerce(commerce);
       renderSearchQueries(searchQueries);
       get("dashboard").hidden = false;
       get("status").textContent = "";
+      hourly.setSource(async (timezone, signal) => {
+        const data = demo ? await report("demo", { days, timezone }, signal)
+          : await report("hourly", { ...period, timezone }, signal);
+        if (!samePeriod(data) || (demo && data.source !== "demo")) throw new Error("Unexpected activity snapshot");
+        return demo ? data.hourly : data;
+      }, demo ? summary.hourly : undefined);
 
-      if (!hasRanking(commerce, sort)) return;
+      if (demo || !hasRanking(commerce, sort)) return;
       const other = sort === "sales" ? "reviews" : "sales";
       const alternate = await section("commerce", { ...period, sort: other });
       if (active !== controller || controller.signal.aborted || !hasRanking(alternate, other)) return;

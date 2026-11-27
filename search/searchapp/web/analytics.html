@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Аналитика поиска — Softline</title>
+  <link rel="icon" href="../static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../static/site.css">
   <link rel="stylesheet" href="../static/analytics-chart.css">
   <script type="module" src="../static/analytics.js"></script>
@@ -76,6 +77,7 @@
       </section>
       <nav class="report-nav" aria-label="Разделы отчёта">
         <a href="#journey">Путь запроса</a>
+        <a href="#hourly-activity">Активность по часам</a>
         <a href="#diagnostics">Диагностика</a>
         <a href="#placement-panel">Карточки и допродажи</a>
         <a href="#commerce-panel">Продажи и отзывы</a>
@@ -113,6 +115,31 @@
           <div id="chart-content"></div>
         </section>
       </div>
+      <section id="hourly-activity" class="report-section panel" aria-labelledby="hourly-heading">
+        <div class="panel-heading">
+          <h2 id="hourly-heading">Активность по часам</h2>
+          <div class="panel-controls hourly-controls">
+            <div class="field"><label for="hourly-timezone">Часовой пояс</label>
+              <select id="hourly-timezone"><option value="UTC">UTC</option></select>
+            </div>
+            <div class="field"><label for="hourly-metric">Показатель активности</label>
+              <select id="hourly-metric"><option value="searches">Запросы</option><option value="clicks">Переходы</option><option value="quote_requests">Интерес к КП</option></select>
+            </div>
+          </div>
+        </div>
+        <p class="section-note">Запросы учитываются по времени регистрации. Переходы и интерес к КП — по времени первого события каждого типа на позиции этих запросов. Столбцы показывают число событий, доля считается от итога выбранного показателя за период.</p>
+        <p class="section-note">При переводе часов оба повторения часа суммируются, а в пропущенный час события не попадают. На границах периода могут учитываться части часов.</p>
+        <progress id="hourly-progress" aria-label="Загрузка активности по часам" hidden></progress>
+        <p id="hourly-status" class="section-note" role="status" aria-atomic="true"></p>
+        <div id="hourly-results" hidden>
+          <p id="hourly-period" class="section-note"></p>
+          <div id="hourly-chart"></div>
+          <details class="data-disclosure">
+            <summary>Значения по часам</summary>
+            <div id="hourly-table" class="table-scroll hourly-table-scroll" role="region" aria-labelledby="hourly-table-caption" tabindex="0"></div>
+          </details>
+        </div>
+      </section>
       <section id="diagnostics" class="report-section" aria-labelledby="diagnostics-heading">
         <h2 id="diagnostics-heading">Диагностика поиска</h2>
         <div class="report-columns">

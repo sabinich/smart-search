@@ -21,8 +21,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import analytics
+from . import analytics, configurator
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
+from .catalog_names import declared_software_identity
 from .category_overview import Overview
 from .cable_selection import CableSelection
 from .property_graph import PropertyMatch
@@ -32,6 +33,7 @@ from .purpose_recovery import PurposeRequest, model_purposes, select_purpose
 from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .family_identity import conflicting_purchases
+from .function_intent import function_topic
 from .config import Settings
 from .database import MIGRATIONS
 from .discovery import discover
@@ -50,10 +52,11 @@ from .normalize import interpret, structured_code, text_key
 from .offer_retrieval import OfferTaskIndex
 from .offers import OFFER_COLUMNS, category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
-from .product_lookup import stated_vendor
+from .product_lookup import requires_exact_part_number, stated_vendor
 from .promotions import offer_promotion
 from .search import (MAX_RESULTS, Semantic, _cards, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
                      named_family_parameters, search, search_parameters, supplementary_groups, top_four)
+from .showcase import catalog_showcase
 from .suggestions import BrowseCatalog, complete, diverse_browse_rows
 from .task_catalog import TaskCatalog, load_task_profiles
 from .task_match import task_frames
@@ -223,25 +226,37 @@ class SearchTurn(NamedTuple):
 
 def product_dialog(conn, query, answer, filters, state=None):
     """Rebuild the same buyer-selected scope for search, pagination and variants."""
+    offer_index = getattr(state, "offer_index", None)
+    models = getattr(offer_index, "models", None)
+    if not answer and ((models and models.find(query)) or requires_exact_part_number(query)):
+        return None
+    intent = interpret(query)
+    if not answer and (classified := explicit_overview(query, intent, state)):
+        return catalog_turn(conn, query, None, filters, intent, state, topic=classified)
+    names = getattr(offer_index, "catalog_names", None)
+    if names and not answer and filters.get("kind") != "hardware" and (
+        declared_software_identity(query) or names.find_in_sentence(query)
+    ):
+        return None
     subject = answer if answer and is_unspecified_product_request(interpret(query)) else query if not answer else ""
     if filters.get("kind") != "software" and (cable := CableSelection.match(subject)):
         scope = effective_filters(interpret(query), filters)
         if scope is not None:
             return SearchTurn(subject, {**scope, "kind": "hardware"}, topic=cable)
     if filters.get("kind") != "software":
-        intent = interpret(clarified_query(query, answer))
+        workload_intent = interpret(clarified_query(query, answer))
         scoped_notebooks = list_values(filters.get("category_id")) == ["70824"]
-        if not intent.explicit_code and (workload := NotebookWorkload.match(intent.lexical, scoped=scoped_notebooks)):
+        if not workload_intent.explicit_code and (workload := NotebookWorkload.match(workload_intent.lexical, scoped=scoped_notebooks)):
             index = getattr(state, "browse_catalog", None)
             vendors = index.brand(workload.remainder) if index else None
             if not vendors and re.search(r"[a-z]", workload.remainder):
                 vendors = stated_vendor(conn, workload.remainder)
-            resolved = scoped_brands(effective_filters(intent, filters), vendors)
+            resolved = scoped_brands(effective_filters(workload_intent, filters), vendors)
             if resolved is None:
                 return question_turn(filters, "Какие условия подбора ноутбука нужно применить?", [], True)
             if workload.unverified_terms(vendors):
                 return question_turn(filters, "Какие параметры ноутбука обязательны для вашей задачи?", [])
-            return SearchTurn(intent.literal, {**resolved, "kind": "hardware"}, topic=workload)
+            return SearchTurn(workload_intent.literal, {**resolved, "kind": "hardware"}, topic=workload)
     platform = desktop_platform(query, answer, filters)
     if platform:
         if platform.question:
@@ -249,7 +264,8 @@ def product_dialog(conn, query, answer, filters, state=None):
             return question_turn(filters, platform.question, options, platform.conflict)
         scope = {**filters, "kind": "software", "platform": list(platform.platforms)}
         return SearchTurn(platform.query, scope)
-    intent = interpret(query)
+    if not answer and (known_task := function_topic(query)) and filters.get("kind", known_task.kind) == known_task.kind:
+        return None
     opening = opening_question(conn, intent)
     if not opening:
         return catalog_turn(conn, query, answer, filters, intent, state)
@@ -353,13 +369,20 @@ def scoped_brands(filters, brand):
     return {**filters, "vendor": allowed[0] if len(allowed) == 1 else allowed}
 
 
-def catalog_turn(conn, original, answer, filters, intent, state):
+def explicit_overview(query, intent, state):
+    overview = getattr(getattr(state, "browse_catalog", None), "overview", None)
+    if overview and not intent.explicit_code and not structured_code(intent.exact_code):
+        return overview.explicit(query, license_conditions=bool(
+            {"license_type", "duration"}.intersection(intent.filters)))
+    return None
+
+
+def catalog_turn(conn, original, answer, filters, intent, state, *, topic=None):
     index = getattr(state, "browse_catalog", None)
     overview = getattr(index, "overview", None)
     class_query = intent.lexical if intent.filters.keys() <= {"min_price", "max_price", "available"} else original
-    topic = None
-    if overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code):
-        topic = overview.match(class_query)
+    if topic is None and overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code):
+        topic = overview.match(class_query) or explicit_overview(original, intent, state)
         if topic is None and filters.get("kind") != "software":
             specs = parse_requested_specs(class_query)
             if any(spec.field in {"native_resolution", "refresh_hz"} for spec in specs.constraints):
@@ -480,7 +503,7 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
     # For fully bound named fields, the graph has already checked the meaning of
     # each dimension. A mount's supported screen size is not the size of the mount.
-    parsed = interpret("") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
+    parsed = interpret(turn.topic.remaining_query or "") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
     params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
     if isinstance(turn.topic, NotebookWorkload):
@@ -724,6 +747,7 @@ def create_app(settings: Settings):
                            allow_methods=["GET", "POST"], allow_headers=["content-type"])
     app.add_middleware(MCPRateLimitMiddleware, limiter=MCPRateLimiter.from_env())
     app.include_router(analytics.router)
+    app.include_router(configurator.router)
     public_analytics = getattr(settings, "public_analytics", False)
     if public_analytics:
         app.include_router(analytics.public_router)
@@ -834,12 +858,20 @@ def create_app(settings: Settings):
         purpose, purpose_candidates, purpose_vector = None, (), None
         purpose_resolved = False
         graph_turn = None
-        selection = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
+        index = getattr(state, "offer_index", None)
+        selection = getattr(index, "inventory_selection", None)
         properties = getattr(selection, "properties", None)
+        models = getattr(index, "models", None)
         subject = payload.answer if payload.answer and is_unspecified_product_request(interpret(payload.query)) else (
             payload.query if not payload.answer else "")
-        if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
+        known = models.find(subject) if models and subject else None
+        if (properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code
+                and (not known or known.kind == "hardware") and (known or not requires_exact_part_number(subject))):
             matched = properties.match(subject)
+            if not matched or not matched.named_fields:
+                matched = properties.narrative(subject, (known.variants or known.code) if known else None) or matched
+                if matched and matched.ids and matched.remaining_query:
+                    matched = replace(matched, ids=index.confirm(matched.ids, matched.remaining_query))
             if (not matched and planner and not payload.task and payload.assist is not False
                     and not payload.clarification_selected
                     and not NotebookWorkload.match(interpret(subject).lexical)):
@@ -1057,6 +1089,17 @@ def create_app(settings: Settings):
     def search_catalog(payload: SearchInput, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         return run_search(payload, request.app.state, track=True)
+
+    @app.get("/api/v1/showcase", summary="Browse selected in-stock catalog offers")
+    def showcase(request: Request, response: Response):
+        try:
+            with request.app.state.pool.connection() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                result = catalog_showcase(conn)
+        except (DatabaseError, PoolTimeout):
+            raise HTTPException(503, "Catalog showcase temporarily unavailable") from None
+        response.headers["Cache-Control"] = "public, max-age=90"
+        return result
 
     @app.post("/api/v1/recommendations", summary="Get verified add-ons for selected offers")
     def product_recommendations(payload: RecommendationsInput, request: Request, response: Response):

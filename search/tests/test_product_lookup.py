@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 
 from searchapp.database import import_catalog, migrate
 from searchapp.normalize import interpret
+from searchapp.product_lookup import CatalogModels, requires_exact_part_number
 from searchapp.search import search
 from searchapp.software_choices import software_choice
 
@@ -131,3 +132,50 @@ def test_incompatible_exact_sizes_on_the_same_screen_request_clarification():
     query = "Ноутбук ровно 13 и ровно 15 дюймов по диагонали"
     answer = run(None, query)
     assert (answer["status"], answer["reason"], answer["top_four"]) == ("clarify", "conflicting_constraints", [])
+
+
+def test_purchase_codes_keep_digits_and_require_a_positive_identity():
+    models = CatalogModels([
+        {"vendor_code":"KV550-A03", "vendor":"Норд", "title":"Принтер Норд KV550-A03"},
+        {"vendor_code":"NS-FT680-15", "vendor":"Wayscan", "title":"Сканер WayScan FT680"},
+        {"vendor_code":"DK501", "vendor":"WayScan", "title":"Док-станция для сканера DK501"},
+        {"vendor_code":"WV12/X", "vendor":"Horizon", "title":"Монитор Horizon WV12/X"},
+    ])
+    for query, code in (
+        ("kv550a03 норд, позиция из ведомости", "kv550-a03"),
+        ("ns ft680 15, подскажите цену", "ns-ft680-15"),
+        ("нужен норд кv550-a03, срок поставки какой?", "kv550-a03"),
+        ("WV12/X можно заказать на нашу организацию?", "wv12/x"),
+    ):
+        assert models.find(query).code == code
+    for query in ("не KV550A03", "нужна док-станция для WayScan DK501", "NS-FT680-16",
+                  "Модуль, который совместим с NS FT680 15", "KV550A03 или NSFT68015"):
+        assert models.find(query) is None
+
+
+def test_model_alias_is_backed_by_the_offers_and_the_chosen_color():
+    models = CatalogModels([
+        {"vendor_code":"101111", "vendor":"XP", "title":"Мышь XP Ergo Master 7S 101111, цвет белый"},
+        {"vendor_code":"101112", "vendor":"XP", "title":"Мышь XP Ergo Master 7S 101112, цвет черный"},
+        {"vendor_code":"Avalon Sable", "vendor":"Avalon", "title":"Сканер Avalon Sable"},
+    ])
+    assert models.find("Есть чёрная XP Ergo Master 7S?").code == "101112"
+    assert models.find("XP Ergo Master 7S в белом цвете").code == "101111"
+    assert models.find("Какая цена у Avalon Sble?").code == "avalon sable"
+    assert models.find("XP Ergo Master 7S, синяя") is None
+    assert models.find("Какая цена у Avalon Sble или другого?") is None
+
+
+def test_catalog_codes_work_for_software_skus_and_owned_hardware_names():
+    models = CatalogModels([
+        {"vendor_code":"XRA-BMG002-16", "vendor":"Nova Systems", "title":"Монитор Nova Systems N4425PW"},
+        {"vendor_code":"VT55X-1050", "vendor":"Nova Systems", "title":"Фотобарабан Nova Systems VT55X-1050"},
+    ], software=[{"vendor_code":"VFX-ESD-LIC-1Y"}, {"vendor_code":"511872255"}])
+    assert models.find("Ищем VFX-ESD-LIC-1Y на рабочую станцию").kind == "software"
+    assert models.find("Для счета нужна позиция 511872255, программа").code == "511872255"
+    assert models.find("Цена до 511872255 рублей") is None
+    assert models.find("Нова N4425PW монитор").code == "xra-bmg002-16"
+    drum = models.find("Тонер-картридж по артикулу VT55X-1050, барабан не подойдёт")
+    assert drum.code == "vt55x-1050" and "картридж" in drum.title_pattern
+    assert requires_exact_part_number("Именно XRA-BMG002-18 нужен, это точный артикул")
+    assert not requires_exact_part_number("Нужна док-станция для монитора с артикулом XRA-BMG002-16")

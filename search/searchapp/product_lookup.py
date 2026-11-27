@@ -1,8 +1,11 @@
 """Evidence for purchase queries that name a model or a product line."""
 
 import re
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import lru_cache
 
-from .normalize import sku_key, tokens
+from .normalize import one_edit, sku_key, text_key, tokens
 
 
 _MODEL = re.compile(r"(?<![\w./+#-])[a-z0-9][a-z0-9_./+#-]{3,94}(?![\w./+#-])")
@@ -39,6 +42,198 @@ _CODE_LABEL = re.compile(r"\b(?:артикул(?:ом)?|sku|код(?:ом)? (?:�
 _PRICE_TAIL = re.compile(r"(?:цена|стоимость|в наличии|сколько стоит)\??$")
 _KEEP_MODEL = re.compile(r"\s+без\s+(?:подмены|замены)\s+на\b.*$")
 _REPLACEMENT_PREFIX = re.compile(r"^(?:комплект|оборудование) на замену[: ]+")
+_MODEL_TOKEN = re.compile(r"[a-zа-я0-9]+(?:[-./_+#][a-zа-я0-9]+)*")
+_CODE_WORD = re.compile(r"[a-zа-я0-9]+")
+_CONFUSABLES = str.maketrans("авекмнорстух", "abekmhopctyx")
+_NON_TARGET = re.compile(
+    r"\b(?:аналог\w*|вместо|кроме|исключ\w*|не(?!\s+(?:менее|более))|или|либо|сравн\w*)\b"
+)
+_HOST_CONTEXT = re.compile(
+    r"\b(?:для|под|к|от)\s+(?!(?:смет|закуп|замен|заказ|счет|офис|компани|организаци|отдел|фирм)\w*\b)"
+    r"|\b(?:совместим\w*|установ\w*|имеетс[яь]|стоит|стоят|аксессуар\w*\s+для)\b"
+)
+_PRICE_CONTEXT = re.compile(r"\b(?:цена|цену|стоимость|прайс)\s+(?:у|на|для)\s*$")
+_COLOR = re.compile(
+    r"\b(бел|черн|серебрист|син|голуб|красн|зелен|желт|оранжев|розов|сер)"
+    r"(?:ый|ая|ое|ые|ому|ым|ом|ой|ого|ых|ую|ем|яя|ее|ие|его|их|юю)\b"
+)
+_MODEL_CONDITION = re.compile(
+    r"\b(?:обязатель\w*|долж\w*|треб\w*|совместим\w*|ровно|не\s+(?:более|менее)|"
+    r"поддерж\w*|(?:встроенн\w+|отдельн\w+)\s+(?:ос|график\w*|видеокарт\w*)|"
+    r"без\s+(?!замены\b|подмены\b|доплат\w*\b)\w+|"
+    r"\d+\s*(?:гб|gb|тб|tb|мгц|ггц|дюйм\w*|вт|w|порт\w*|отсек\w*|сокет\w*))\b"
+)
+_PART_NUMBER_REQUEST = re.compile(
+    r"\b(?:артикул(?:ом|а|у)?|sku|(?:точн\w+\s+)?код(?:ом|у)?\s+(?:позици\w*|товар\w*|модел\w*|поставк\w*))\b"
+)
+_NUMBER_CONTEXT = re.compile(r"\b(?:позици\w*|артикул\w*|sku|код\w*)\s*[:№]?\s*$")
+_ALTERNATIVE = re.compile(r"\b(?:или|либо)\b")
+_NON_MODEL_TOKEN = re.compile(r"^(?:hdmi|usb|dp|sfp|qsfp|ddr|sata|nvme|m[.]?2|raid|poe|lga|am|ip|wifi|gddr|pcie)[-.]?\d*$")
+_PRODUCT_ROLES = (
+    (re.compile(r"\bтонер[ -]картридж\w*"), r"^(?:тонер[ -])?картридж\M"),
+    (re.compile(r"\bфотобарабан\w*"), r"^(?:фотобарабан|барабан|блок фотобарабана)\M"),
+)
+
+
+def _compact_code(text):
+    return "".join(_CODE_WORD.findall(text_key(text)))
+
+
+def requires_exact_part_number(query):
+    text = text_key(query)
+    if not _PART_NUMBER_REQUEST.search(text):
+        return False
+    for token in _MODEL_TOKEN.finditer(text):
+        value = token[0]
+        if (len(value) >= 6 and value.isascii() and any(c.isdigit() for c in value)
+                and any(c.isalpha() for c in value) and not _NON_MODEL_TOKEN.fullmatch(value)
+                and not _HOST_CONTEXT.search(text[:token.start()])):
+            return True
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogModel:
+    code: str
+    color: str | None
+    unverified_conditions: bool
+    kind: str = "hardware"
+    title_pattern: str = ""
+    variants: tuple[str, ...] = ()
+
+
+class CatalogModels:
+    """Join pasted part numbers and owned model names to actual catalog codes."""
+
+    def __init__(self, rows, software=()):
+        self.codes = defaultdict(set)
+        self.kinds = defaultdict(set)
+        self.owners = defaultdict(set)
+        self.names = defaultdict(set)
+        self.short_names = defaultdict(set)
+        self.neighbors = defaultdict(set)
+        self.colors = defaultdict(set)
+        for row in software:
+            code = sku_key(row["vendor_code"])
+            self._add_code(code, "software")
+        for row in rows:
+            code = sku_key(row["vendor_code"])
+            if not code:
+                continue
+            self._add_code(code, "hardware")
+            title = text_key(row["title"])
+            self.colors[code].update(_COLOR.findall(title))
+            vendor = text_key(row["vendor"])
+            if vendor:
+                self.owners[code].add(vendor)
+            if len(vendor) < 2 or _ACCESSORY.match(title):
+                continue
+            owner = re.search(r"(?<!\w)" + re.escape(vendor) + r"(?!\w)", title)
+            if not owner or _HOST_CONTEXT.search(title[:owner.start()]):
+                continue
+            name = re.split(r"[,;(:]|\s+(?:цвет|color|для|for)\s+", title[owner.start():], maxsplit=1)[0]
+            name = re.split(r"\s+" + re.escape(text_key(code)) + r"(?!\w)", name, maxsplit=1)[0]
+            words = tuple(tokens(name))
+            vendor_length = len(tokens(vendor))
+            for word in words[vendor_length:]:
+                if (len(word) >= 5 and word.isascii() and word.isalnum() and sum(char.isdigit() for char in word) >= 2
+                        and any(char.isalpha() for char in word) and not _NON_MODEL_TOKEN.fullmatch(word)):
+                    self.short_names[word].add(code)
+            if not vendor_length < len(words) <= 5:
+                continue
+            if not ((tuple(tokens(code)) == words and len(words) > 1)
+                    or any(any(c.isdigit() for c in word) for word in words[vendor_length:])):
+                continue
+            self.names[words].add(code)
+            if len(words[-1]) >= 5 and words[-1].isalpha():
+                self.neighbors[words[:-1]].add(words[-1])
+
+    def _add_code(self, code, kind):
+        key = _compact_code(code)
+        if (len(key) >= 6 and key.isdecimal()) or (
+            len(key) >= 4 and any(c.isalpha() for c in key) and any(c.isdigit() for c in key)
+        ):
+            self.codes[key].add(code)
+        self.kinds[code].add(kind)
+
+    @lru_cache(maxsize=256)
+    def find(self, query):
+        text = text_key(query)
+        if len(text) > 300 or not text:
+            return None
+        clauses = _CLAUSE.split(text, maxsplit=3)
+        for clause in clauses:
+            if model := self._clause_model(clause, text):
+                return model
+        return None
+
+    def _clause_model(self, clause, text):
+        if _ALTERNATIVE.search(clause):
+            return None
+        words = list(_MODEL_TOKEN.finditer(clause))
+        matches = []
+        for index, item in enumerate(words[:16]):
+            prefix = clause[:item.start()]
+            if (_SECONDARY.search(prefix) or _NON_TARGET.search(prefix)
+                    or (_HOST_CONTEXT.search(prefix) and not _PRICE_CONTEXT.search(prefix))):
+                continue
+            for end in range(index, min(index + 5, len(words))):
+                if end > index and not clause[words[end - 1].end():words[end].start()].isspace():
+                    break
+                raw = clause[item.start():words[end].end()]
+                compact = _compact_code(raw)
+                part_number = not compact.isdecimal() or (end == index and _NUMBER_CONTEXT.search(prefix))
+                values = self.codes.get(compact, ()) if part_number else ()
+                if not values and part_number and re.search(r"[a-z]", compact):
+                    values = self.codes.get(compact.translate(_CONFUSABLES), ())
+                if values:
+                    matches.append((end - index + 1, 3, index, end, values))
+                if end == index:
+                    if short := self.short_names.get(compact):
+                        matches.append((1, 1, index, end, short))
+                    continue
+                name = tuple(tokens(raw))
+                if exact := self.names.get(name):
+                    matches.append((end - index + 1, 2, index, end, exact))
+                elif name[-1].isalpha() and len(name[-1]) >= 4:
+                    words_before, last = name[:-1], name[-1]
+                    near = {code for alternative in self.neighbors.get(words_before, ())
+                            if one_edit(last, alternative) for code in self.names[(*words_before, alternative)]}
+                    if near:
+                        matches.append((end - index + 1, 1, index, end, near))
+        if not matches:
+            return None
+        width, weight, first, last, codes = max(matches, key=lambda row: (row[0], row[1], -row[2]))
+        # Prefer the most specific identity. A conflicting model mention in
+        # the purchase clause requires the shopper's choice.
+        if any((end < first or start > last) and not set(values).intersection(codes)
+               for _, _, start, end, values in matches):
+            return None
+        around = clause[:words[first].start()] + " " + clause[words[last].end():]
+        colors = set(_COLOR.findall(around))
+        if len(colors) > 1:
+            return None
+        color = next(iter(colors), None)
+        if color:
+            explicit = {code for code in codes if color in self.colors.get(code, ())}
+            if explicit:
+                codes = explicit
+            elif len(codes) > 1:
+                return None
+        if not codes or (len(codes) > 1 and (weight != 1 or len(codes) > 6)):
+            return None
+        ordered = tuple(sorted(codes))
+        code = ordered[0]
+        if len(ordered) > 1 and len(set().union(*(self.owners[part] for part in ordered))) != 1:
+            return None
+        kinds = set().union(*(self.kinds[part] for part in codes))
+        if len(kinds) != 1:
+            return None
+        kind = next(iter(kinds))
+        conditions = (around + " " + " ".join(part for part in _CLAUSE.split(text) if part != clause))
+        roles = [proof for pattern, proof in _PRODUCT_ROLES if pattern.search(clause[:words[first].start()])]
+        return CatalogModel(code, color, kind == "hardware" and bool(_MODEL_CONDITION.search(conditions)),
+                            kind, roles[0] if len(roles) == 1 else "", ordered if len(ordered) > 1 else ())
 
 
 def embedded_model(conn, query):

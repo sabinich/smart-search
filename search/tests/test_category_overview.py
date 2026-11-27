@@ -133,3 +133,61 @@ def test_noisy_purchase_frame_stays_in_desktop_os():
         assert "windows" in topic.correction(query).casefold()
         assert "windows server" not in topic.title_pattern.casefold()
     assert index.match("ноутбук под windows для пк") is None
+
+
+def test_conversational_catalog_navigation_resolves_actual_section():
+    index = CategoryOverview([
+        dict(category_id="plots", name="Плоттеры", kind="hardware"),
+        dict(category_id="bindings", name="Брошюраторы", kind="hardware"),
+        dict(category_id="scales", name="Весы складские", kind="hardware"),
+        dict(category_id="phones", name="Телефоны DECT", kind="hardware"),
+        dict(category_id="scan", name="3D Сканеры", kind="hardware"),
+        dict(category_id="gis", name="Геоинформационные системы (ГИС)", kind="software"),
+        dict(category_id="science", name="Программы для научных расчётов", kind="software"),
+    ], {})
+    for query, cid in [
+        ("Где у вас плоттеры? Нужно сравнить четыре модели.", "plots"),
+        ("Где раздел ,hji.hfnjhs для офиса?", "bindings"),
+        ("Складские весы, покажите раздел.", "scales"),
+        ("Откройте подборку телефонов DECT для офиса.", "phones"),
+        ("Хочу открыть каталог 3д-сканеров", "scan"),
+        ("Покажите, где собраны программы по научным расчётам", "science"),
+        ("Нужны позиции из раздела ГИС сразу с двумя условиями. Лицензия полная, срок бессрочный.", "gis"),
+    ]:
+        assert index.explicit(query).category_ids == (cid,)
+    for query in ("Плоттеры 24 дюйма", "Где каталог плоттеров 24 дюйма", "В каком разделе плоттеры без картриджей?",
+                  "Сравните брошюратор и плоттер", "Где каталог но вообще не весы?"):
+        assert index.explicit(query) is None
+
+
+def test_assortment_requests_and_natural_class_names_use_catalog_taxonomy():
+    categories = [
+        ("audio", "Аудиоредакторы", "software"),
+        ("backup", "Программное обеспечение для резервного копирования", "software"),
+        ("binders", "Брошюраторы", "hardware"),
+        ("network", "Сетевые карты", "hardware"),
+        ("ru", "Российская виртуализация (Импортозамещение)", "software"),
+        ("vm", "Программы для виртуализации", "software"),
+        ("usb", "Флешки USB", "hardware"),
+        ("batteries", "Сменные батареи для ИБП", "hardware"),
+    ]
+    index = CategoryOverview([dict(category_id=cid, name=name, kind=kind) for cid, name, kind in categories], {})
+    for query, cid in [
+        ("Что у вас есть из звуковых плагинов и аудиоредакторов?", "audio"),
+        ("Какие у вас есть сетевые карты?", "network"),
+        ("В каком разделе искать брошюраторы для переплёта?", "binders"),
+        ("Ассортимент отечественных платформ виртуализации", "ru"),
+        ("Флешки ЮСБ, хочу посмотреть ассортимент", "usb"),
+        ("Сменные аккумуляторы для ИБП — какие есть варианты?", "batteries"),
+    ]:
+        assert index.explicit(query).category_ids == (cid,)
+    for query, cid in [
+        ("Брошюраторы для переплёта документов", "binders"),
+        ("ПО для резервного копирования", "backup"),
+        ("Программы для резервного копирования", "backup"),
+    ]:
+        assert index.match(query).category_ids == (cid,)
+    for query in ("Какие есть флешки USB на 64 ГБ?", "Что есть из брошюраторов и сетевых карт?",
+                  "Флешки USB без крышки, покажите ассортимент", "Что есть из флешек USB Kingston?",
+                  "Где у вас сетевые карты 100 гигабит?", "Где сменные аккумуляторы для ноутбуков?"):
+        assert index.explicit(query) is None

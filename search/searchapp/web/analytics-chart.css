@@ -173,6 +173,51 @@
 
 .analytics-chart-step[aria-disabled="true"] { color: var(--muted); cursor: default; }
 
+.analytics-source-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-block-end: .75rem;
+}
+
+.analytics-source-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  color: var(--accent);
+  background: var(--paper);
+}
+
+.analytics-source-nav a[aria-current="page"] {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+  font-weight: 700;
+}
+
+.analytics-demo-note {
+  margin-block: 0 .85rem;
+  padding: .65rem .8rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--accent-tint);
+  color: var(--ink);
+}
+
+.hourly-controls { min-inline-size: 0; }
+.hourly-controls .field { max-inline-size: 100%; }
+.hourly-controls select { max-inline-size: 100%; }
+.hourly-table-scroll { max-block-size: min(65vh, 24rem); overflow: auto; }
+.hourly-table-scroll thead th { position: sticky; inset-block-start: 0; z-index: 1; }
+.hourly-table-scroll tbody th, .hourly-table-scroll tfoot th {
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--paper);
+  white-space: nowrap;
+}
+.hourly-table-scroll tfoot { font-weight: 700; }
+
 @media (forced-colors: active) {
   .analytics-chart-mark::before { background: CanvasText; forced-color-adjust: none; }
   .analytics-chart-mark[data-measure="missing"]::before { border-color: CanvasText; }

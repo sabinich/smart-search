@@ -84,14 +84,24 @@ _TERM_PREFIX = r"(?:на\s+|(?:срок|период)\s+(?:действия\s+)?
 YEAR_DURATION = re.compile(
     rf"\b{_TERM_PREFIX}(?P<term>(?:(?P<number>\d{{1,2}}|{_NUMBER_WORD})\s+(?:года?|лет)|полтора\s+года|год|полгода))\b"
 )
-PERPETUAL_LICENSE = re.compile(r"\b(?:(?:бессрочн\w*|постоянн\w*)\s+лицензи\w*|бессрочк\w*|бессрочно)\b")
+PERPETUAL_LICENSE = re.compile(
+    r"\b(?:(?:бессрочн\w*|постоянн\w*)\s+лицензи\w*|"
+    r"срок\s+(?:действия\s+)?(?:лицензии\s+)?бессрочн\w*|"
+    r"лицензи\w*\s+бессрочн\w*|бессрочк\w*|бессрочн(?:ая|ый|ое|о|ую))\b"
+)
 _FULL_LICENSE = re.compile(
     r"\b(?:полн(?:ая|ую|ой|ые|ых|ыми)\s+(?:нов\w+\s+)?(?:лицензи\w*|верси\w*)|"
-    r"полноценн\w+\s+(?:нов\w+\s+)?(?:поставк\w*|лицензи\w*)|лицензи\w*\s+(?:нужна\s+)?полн(?:ая|ую|ой))\b"
+    r"полноценн\w+\s+(?:нов\w+\s+)?(?:поставк\w*|лицензи\w*)|"
+    r"нов(?:ая|ую|ой|ые|ых)\s+лицензи\w*|"
+    r"лицензи\w*\s+(?:с нуля|(?:нужна\s+)?полн(?:ая|ую|ой)))\b"
 )
 _RENEWAL = re.compile(r"\b(?:продлени\w*|продлить|продлеваем|переподписать)\b")
 _EXCLUDED_LICENSE = re.compile(r"\b(?:не\s+(?:нуж\w*|подход\w*|рассматрива\w*|включа\w*|предлаг\w*)|исключ\w*)\b")
 SEATS = re.compile(r"\bна\s+(?:не\s+менее\s+)?([1-9]\d{0,5})\s+(?:пользовател\w*|рабочи\w+\s+мест\w*|учетн\w+\s+запис\w*)\b")
+_AUDIENCE = re.compile(
+    r"\b(?:на\s+)?(?P<count>[1-9]\d{0,2}(?: \d{3}){1,2}|[1-9]\d{0,5})"
+    r"(?P<thousands>\s+тыс(?:яч[аи]?)?\.?)?\s+(?:одновременн\w*\s+)?(?:зрител\w*|участник\w*)\b"
+)
 _PRICE_AMOUNT = r"(?P<amount>\d{1,3}(?: \d{3}){1,3}|\d{1,12})(?P<fraction>[.,]\d{1,2})?"
 _PRICE = re.compile(
     rf"(?P<caution>\b(?:бюджет\s*(?:до|:)?|не\s+дороже|дешевле|не\s+дешевле|дороже|не\s+больше|"
@@ -574,6 +584,10 @@ def interpret(value: str) -> Intent:
     if kind != "hardware" and (match := SEATS.search(lexical)):
         filters["min_seats"] = int(match[1])
         lexical = lexical[:match.start()] + " " + lexical[match.end():]
+    if kind != "hardware" and re.search(r"\b(?:вебинар|конференц|эфир|трансляци)\w*\b", query):
+        if audience := _AUDIENCE.search(lexical):
+            capacity = int(audience["count"].replace(" ", "")) * (1000 if audience["thousands"] else 1)
+            filters["min_seats"] = max(filters.get("min_seats", 0), capacity)
     if PERPETUAL_LICENSE.search(lexical) and not re.search(r"\bне\s+" + PERPETUAL_LICENSE.pattern, lexical):
         filters["duration"] = "бессрочная"
         lexical = PERPETUAL_LICENSE.sub(" ", lexical)

@@ -2,16 +2,21 @@
 
 import re
 import unicodedata
+from collections import Counter, defaultdict
 from datetime import datetime, time, timedelta, timezone
 from decimal import Decimal
 from math import isfinite
+from random import Random
 from secrets import compare_digest
-from typing import Annotated, Literal, get_args
+from statistics import median, quantiles
+from typing import Annotated, Literal, NamedTuple, get_args
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import Connection
+from psycopg.errors import InvalidParameterValue
 from psycopg.types.json import Jsonb
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -28,6 +33,7 @@ SearchRoute = Literal[
     "clarify", "navigation", "error", "other",
 ]
 ChartGroup = Literal["day", "route", "status"]
+HourlyTimezone = Annotated[str, Query(min_length=1, max_length=64)]
 JourneyStage = Literal["served_result", "impression", "click", "quote", "order", "paid"]
 FilterUse = Literal["with_filters", "without_filters"]
 ProductView = Literal["offer", "position"]
@@ -247,13 +253,13 @@ def record_search(
                 (search_id, route, status, reason, terms, has_filters, elapsed_ms, timings_ms, variant_scope,
                  previous_search_id, session_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
-                    (SELECT search_id FROM analytics_searches WHERE search_id=%s
+                    (SELECT search_id FROM analytics_searches WHERE search_id=%s AND session_id=%s
                      AND submitted_at > clock_timestamp() - interval '30 minutes'), %s)
             ON CONFLICT (search_id) DO NOTHING
             RETURNING search_id
             """,
             (search_id, route, status, reason, terms, has_filters, _duration(elapsed_ms), Jsonb(timings),
-             request.get("variant_scope"), request.get("previous_search_id"), session_id),
+             request.get("variant_scope"), request.get("previous_search_id"), session_id, session_id),
         ).fetchone()
         if inserted and results:
             with connection.cursor() as cursor:
@@ -441,7 +447,7 @@ def ingest_review(event: _ReviewEvent, request: Request) -> dict:
         return record_review(connection, event.model_dump())
 
 
-_PLACEMENTS = """
+_COHORT = """
 WITH cohort AS (
     SELECT *, (submitted_at AT TIME ZONE 'UTC')::date AS day
     FROM analytics_searches
@@ -449,15 +455,26 @@ WITH cohort AS (
       AND (%(route)s::text IS NULL OR route = %(route)s)
       AND (%(filter_use)s::text IS NULL OR has_filters = (%(filter_use)s = 'with_filters'))
       AND (%(search_id)s::uuid IS NULL OR search_id = %(search_id)s)
-), placement_activity AS (
+)
+"""
+
+_PLACEMENT_ACTIVITY = """
+, placement_activity AS (
     SELECT e.search_id, e.result_group, e.position,
            min(e.received_at) FILTER (WHERE e.event_type = 'impression') AS impressed_at,
            min(e.received_at) FILTER (WHERE e.event_type = 'click') AS clicked_at,
            min(e.received_at) FILTER (WHERE e.event_type = 'quote') AS quoted_at
-    FROM analytics_events e JOIN cohort c USING (search_id)
-    WHERE e.received_at < %(end)s AND (%(offer_id)s::text IS NULL OR e.offer_id = %(offer_id)s)
+    FROM analytics_events e
+    JOIN analytics_served_results r USING (search_id, result_group, position, offer_id)
+    JOIN cohort c USING (search_id)
+    WHERE e.received_at >= greatest(c.submitted_at, r.registered_at)
+      AND e.received_at < %(end)s AND (%(offer_id)s::text IS NULL OR e.offer_id = %(offer_id)s)
     GROUP BY e.search_id, e.result_group, e.position
-), latest_orders AS (
+)
+"""
+
+_PLACEMENTS = _COHORT + _PLACEMENT_ACTIVITY + """
+, latest_orders AS (
     SELECT link.search_id, link.result_group, link.position, link.source, link.order_id,
            latest.status, latest.occurred_at,
            CASE WHEN link.source = 'order' AND latest.status = 'paid' THEN latest.occurred_at
@@ -512,7 +529,7 @@ WITH cohort AS (
 _EXIT_ACTIVITY = """
 exit_activity AS (
     SELECT x.search_id, count(*) AS exits, sum(x.dwell_ms)::bigint AS dwell_sum,
-           bool_or(x.dwell_ms <= 15000) AND NOT EXISTS (
+           bool_and(x.dwell_ms <= 15000 AND NOT x.engaged) AND NOT EXISTS (
                SELECT 1 FROM analytics_events e
                WHERE e.search_id = x.search_id AND e.event_type IN ('click', 'quote')
                  AND e.received_at >= c.submitted_at AND e.received_at < %(end)s
@@ -548,7 +565,7 @@ _MEASUREMENTS = _PLACEMENTS + """
            count(*) FILTER (WHERE c.status = 'navigation') AS navigation,
            count(*) FILTER (WHERE c.status = 'error') AS errors,
            count(*) FILTER (WHERE c.has_filters) AS filtered_searches,
-           count(*) FILTER (WHERE c.previous_search_id IS NOT NULL) AS reformulations,
+           count(*) FILTER (WHERE previous.search_id IS NOT NULL) AS reformulations,
            count(*) FILTER (WHERE c.status='ok' AND previous.status IN ('no_match','clarify')) AS recovered_searches,
            count(*) FILTER (WHERE x.search_id IS NOT NULL) AS searches_with_exit,
            coalesce(sum(x.exits), 0)::bigint AS exits,
@@ -574,7 +591,9 @@ _MEASUREMENTS = _PLACEMENTS + """
     FROM cohort c
     LEFT JOIN engagement e USING (search_id)
     LEFT JOIN exit_activity x USING (search_id)
-    LEFT JOIN analytics_searches previous ON previous.search_id=c.previous_search_id
+    LEFT JOIN analytics_searches previous ON previous.search_id = c.previous_search_id
+        AND previous.session_id = c.session_id AND previous.submitted_at < c.submitted_at
+        AND previous.submitted_at > c.submitted_at - interval '30 minutes'
     GROUP BY GROUPING SETS ((c.day), (c.route), (c.status), ())
 )
 """
@@ -677,6 +696,22 @@ ORDER BY p.submitted_at DESC, p.search_id, p.result_group, p.position, l.source,
 LIMIT %(fetch_limit)s OFFSET %(offset)s
 """
 
+_HOURLY_ACTIVITY = _COHORT + _PLACEMENT_ACTIVITY + """
+SELECT extract(hour FROM activity_at AT TIME ZONE %(timezone)s)::integer AS hour,
+       count(*) FILTER (WHERE kind = 'searches') AS searches,
+       count(*) FILTER (WHERE kind = 'clicks') AS clicks,
+       count(*) FILTER (WHERE kind = 'quote_requests') AS quote_requests
+FROM (
+    SELECT submitted_at AS activity_at, 'searches' AS kind FROM cohort
+    UNION ALL
+    SELECT clicked_at, 'clicks' FROM placement_activity WHERE clicked_at IS NOT NULL
+    UNION ALL
+    SELECT quoted_at, 'quote_requests' FROM placement_activity WHERE quoted_at IS NOT NULL
+) activity
+GROUP BY 1
+"""
+_ACTIVITY_COUNTS = ("searches", "clicks", "quote_requests")
+
 _NULL_METRICS = frozenset({
     "p50_ms", "p95_ms", "linked_purchases", "searches_with_linked_purchase",
     "ctr", "no_match_rate", "impression_coverage", "search_ctr", "quote_search_rate", "paid_search_rate",
@@ -723,8 +758,6 @@ def _metrics(row: dict, *, include_search: bool = True) -> dict:
         metrics["search_ctr"] = _ratio(metrics["searches_with_rendered_clicks"], metrics["searches_with_impressions"])
         metrics["quote_search_rate"] = _ratio(metrics["searches_with_quote_requests"], metrics["searches"])
         metrics["paid_search_rate"] = _ratio(metrics["searches_with_linked_purchase"], metrics["searches"])
-        # Yandex-Metrica-style bounce analog: the visitor left right after the search
-        # (exit beacon within 15 seconds, dwell_ms <= 15000) without any engagement.
         metrics["bounce_rate"] = _ratio(metrics["bounces"], metrics["searches_with_exit"])
     else:
         metrics["paid_conversion"] = _ratio(metrics["searches_with_linked_purchase"], metrics["searches_with_order_status"])
@@ -959,25 +992,88 @@ def chart(
     }
 
 
+def _iana_timezone(name: str) -> ZoneInfo:
+    try:
+        # Regional names avoid PostgreSQL's fixed-offset abbreviations, such as CET.
+        if name != "UTC" and ("/" not in name or name.startswith(("posix/", "right/"))):
+            raise ValueError
+        return ZoneInfo(name)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise HTTPException(422, "Unknown IANA time zone") from None
+
+
+def _hourly_payload(period: dict, zone: ZoneInfo, counts: dict) -> dict:
+    hours = []
+    for hour in range(24):
+        bucket = counts.get(hour, {})
+        hours.append({"hour": hour, **{key: bucket.get(key, 0) for key in _ACTIVITY_COUNTS}})
+    return {
+        "period": period, "timezone": zone.key, "hours": hours,
+        "totals": {key: sum(row[key] for row in hours) for key in _ACTIVITY_COUNTS},
+    }
+
+
+def _hourly_report(request: Request, params: dict, period: dict, zone: ZoneInfo) -> dict:
+    try:
+        with request.app.state.pool.connection() as connection:
+            connection.execute("SET LOCAL statement_timeout = '4s'")
+            rows = connection.execute(_HOURLY_ACTIVITY, {**params, "timezone": zone.key}).fetchall()
+    except InvalidParameterValue:
+        # Python and PostgreSQL can have different tzdata versions.
+        raise HTTPException(422, "Time zone unavailable in the reporting database") from None
+    return _hourly_payload(period, zone, {row["hour"]: row for row in rows})
+
+
+@router.get("/analytics/hourly", dependencies=[Depends(_require_admin)])
+def hourly(
+    request: Request,
+    days: Annotated[int, Query(ge=1, le=90)] = 7,
+    route: SearchRoute | None = None,
+    filter_use: FilterUse | None = None,
+    as_of: Annotated[AwareDatetime | None, Query()] = None,
+    timezone: HourlyTimezone = "UTC",
+) -> dict:
+    zone = _iana_timezone(timezone)
+    params, period = _snapshot_window(days, route, as_of, filter_use)
+    return _hourly_report(request, params, period, zone)
+
+
 # Mounted only when explicitly enabled. The authenticated router above stays separate.
 public_router = APIRouter(prefix="/api/v1/analytics/public")
 _PublicDays = Annotated[int, Query(ge=1, le=90)]
 _PUBLIC_METRICS = (
     "searches", "ok", "no_match", "no_match_rate", "clarify", "served_results", "impressions",
-    "clicks", "rendered_clicks", "ctr", "quote_requests", "linked_orders", "linked_purchases", "p50_ms", "p95_ms",
+    "clicks", "rendered_clicks", "ctr", "quote_requests", "searches_with_quote_requests", "quote_search_rate",
+    "linked_orders", "linked_purchases", "p50_ms", "p95_ms",
     "bounces", "bounce_rate", "searches_with_exit", "exits",
 )
 
 
 def _public_window(days, as_of=None):
     params, period = _snapshot_window(days, None, as_of)
-    if days == 1:
+    return _public_period(params, period)
+
+
+def _public_period(params, period):
+    if period["days"] == 1:
         try:
             start = params["end"] - timedelta(hours=24)
         except OverflowError:
             raise HTTPException(422, "as_of is outside the supported datetime range") from None
         params["start"] = period["from"] = start
     return params, period
+
+
+@public_router.get("/hourly")
+def public_hourly(
+    request: Request, response: Response, days: _PublicDays = 7,
+    as_of: Annotated[AwareDatetime | None, Query()] = None, timezone: HourlyTimezone = "UTC",
+) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    zone = _iana_timezone(timezone)
+    params, period = _public_window(days, as_of)
+    return _hourly_report(request, params, period, zone)
+
 
 _PUBLIC_PRODUCTS = _PLACEMENTS + _PRODUCT_METRICS + """
 SELECT o.offer_id, o.title, o.vendor_code AS sku, p.served_results, p.impressions,
@@ -1140,3 +1236,172 @@ def public_search_queries(request: Request, response: Response, days: _PublicDay
         "coverage": {"exits_observed": exits_observed, "searches": searches,
                      "status": "observed" if exits_observed else "unavailable"},
     }
+
+
+_DEMO_END = datetime(2025, 11, 3, 16, tzinfo=timezone.utc)
+_DEMO_HOUR_WEIGHTS = (1, 1, 1, 2, 4, 8, 14, 15, 12, 8, 10, 13, 16, 14, 8, 5, 4, 3, 2, 2, 1, 1, 1, 1)
+_DEMO_CATALOG = {
+    "office": (("demo-office-standard", "Офисный пакет «Меридиан», стандарт"), ("demo-office-pro", "Офисный пакет «Меридиан», профи")),
+    "backup": (("demo-backup", "Резервное копирование «Контур», 10 узлов"), ("demo-backup-plus", "Резервное копирование «Контур», 50 узлов")),
+    "антивирус": (("demo-endpoint", "Антивирус «Вектор», до 25 устройств"), ("demo-endpoint-plus", "Антивирус «Вектор», до 100 устройств")),
+    "сервер": (("demo-server-1u", "Сервер «Модуль» 1U, 64 ГБ"), ("demo-server-2u", "Сервер «Модуль» 2U, 128 ГБ")),
+    "сапр": (("demo-cad", "САПР «Линия», 2D"), ("demo-cad-3d", "САПР «Линия», 3D")),
+}
+
+
+class _DemoPlacement(NamedTuple):
+    offer_id: str
+    title: str
+    impressed_at: datetime | None
+    clicked_at: datetime | None
+    quoted_at: datetime | None
+    ordered_at: datetime | None
+    paid_at: datetime | None
+
+
+def _demo_searches(day):
+    """Generate the same timestamped sample for a UTC date in every report."""
+    rng = Random(26_112_801 + day.toordinal())
+    orders_rng = Random(10_421_637 + day.toordinal())
+    midnight = datetime.combine(day, time.min, tzinfo=timezone.utc)
+    for _ in range(rng.randint(35, 60) if day.weekday() >= 5 else rng.randint(105, 165)):
+        hour = rng.choices(range(24), weights=_DEMO_HOUR_WEIGHTS)[0]
+        submitted = midnight + timedelta(hours=hour, seconds=rng.randrange(3600))
+        term = rng.choices(tuple(_DEMO_CATALOG), weights=(30, 20, 22, 15, 13))[0]
+        status = rng.choices(("ok", "no_match", "clarify"), weights=(79, 14, 7))[0]
+        placements = []
+        if status == "ok":
+            for index, (offer_id, title) in enumerate(_DEMO_CATALOG[term]):
+                visible = rng.random() < (0.89 if index == 0 else 0.58)
+                clicked = rng.random() < (0.36 if visible else 0.07)
+                quoted = rng.random() < (0.24 if clicked else 0.015)
+                impressed_at = submitted + timedelta(seconds=rng.randint(1, 5)) if visible else None
+                clicked_at = submitted + timedelta(seconds=rng.randint(6, 180)) if clicked else None
+                quoted_at = submitted + timedelta(seconds=rng.randint(181, 480)) if quoted else None
+                ordered_at = paid_at = None
+                action_at = quoted_at or clicked_at
+                if action_at and orders_rng.random() < (0.58 if quoted else 0.10):
+                    ordered_at = action_at + timedelta(minutes=orders_rng.randint(5, 150))
+                    if orders_rng.random() < 0.61:
+                        paid_at = ordered_at + timedelta(minutes=orders_rng.randint(15, 210))
+                placements.append(_DemoPlacement(offer_id, title, impressed_at, clicked_at, quoted_at, ordered_at, paid_at))
+        dwell_ms = None
+        if rng.random() < 0.65:
+            last_seen = max(
+                (p.quoted_at or p.clicked_at or p.impressed_at or submitted for p in placements), default=submitted,
+            )
+            dwell_ms = int((last_seen - submitted).total_seconds() * 1000) + rng.randint(2_000, 52_000)
+        yield submitted, term, status, round(rng.lognormvariate(4.65, 0.58), 2), placements, dwell_ms
+
+
+def _demo_metrics(counts, latencies):
+    p95 = quantiles(latencies, n=20, method="inclusive")[-1] if len(latencies) > 1 else next(iter(latencies), None)
+    return {
+        **dict.fromkeys(_PUBLIC_METRICS, 0), **counts,
+        "ctr": _ratio(counts["rendered_clicks"], counts["impressions"]),
+        "no_match_rate": _ratio(counts["no_match"], counts["ok"] + counts["no_match"]),
+        "bounce_rate": _ratio(counts["bounces"], counts["searches_with_exit"]),
+        "quote_search_rate": _ratio(counts["searches_with_quote_requests"], counts["searches"]),
+        "paid_search_rate": _ratio(counts["searches_with_linked_purchase"], counts["searches"]),
+        "searches_with_linked_purchase": counts["searches_with_linked_purchase"],
+        "searches_with_order_status": counts["searches_with_order_status"],
+        "p50_ms": median(latencies) if latencies else None,
+        "p95_ms": p95,
+    }
+
+
+def _demo_report(period, zone):
+    start, end = period["from"], period["to"]
+    activity = defaultdict(Counter)
+    products: dict[str, dict] = {}
+    misses = defaultdict(list)
+    exits = defaultdict(list)
+    overall = Counter()
+    all_latencies = []
+    series = []
+    for offset in range((end.date() - start.date()).days + 1):
+        day = start.date() + timedelta(days=offset)
+        counts = Counter()
+        latencies = []
+        for submitted, term, status, latency, placements, dwell_ms in _demo_searches(day):
+            if not start <= submitted < end:
+                continue
+            counts.update((status, "searches"))
+            latencies.append(latency)
+            activity[submitted.astimezone(zone).hour]["searches"] += 1
+            if status == "no_match":
+                misses[term].append(day)
+            any_click = any_quote = any_order = any_payment = False
+            for offer_id, title, impression, click, quote, order, payment in placements:
+                if offer_id not in products:
+                    products[offer_id] = {
+                        "offer_id": offer_id, "title": title, "served_results": 0, "impressions": 0,
+                        "clicks": 0, "quote_requests": 0, "linked_purchases": 0, "searches_with_order_status": 0,
+                    }
+                product = products[offer_id]
+                product["served_results"] += 1
+                counts["served_results"] += 1
+                impressed = impression is not None and impression < end
+                clicked = click is not None and click < end
+                quoted = quote is not None and quote < end
+                ordered = order is not None and order < end
+                paid = payment is not None and payment < end
+                counts["rendered_clicks"] += impressed and clicked
+                counts["linked_orders"] += ordered
+                counts["linked_purchases"] += paid
+                product["searches_with_order_status"] += ordered
+                product["linked_purchases"] += paid
+                any_click |= clicked
+                any_quote |= quoted
+                any_order |= ordered
+                any_payment |= paid
+                for name, occurred in (("impressions", impression), ("clicks", click), ("quote_requests", quote)):
+                    if occurred is not None and occurred < end:
+                        product[name] += 1
+                        counts[name] += 1
+                        if name != "impressions":
+                            activity[occurred.astimezone(zone).hour][name] += 1
+            counts["searches_with_quote_requests"] += any_quote
+            counts["searches_with_order_status"] += any_order
+            counts["searches_with_linked_purchase"] += any_payment
+            if dwell_ms is not None and submitted + timedelta(milliseconds=dwell_ms) < end:
+                bounced = dwell_ms <= 15_000 and not (any_click or any_quote)
+                counts["bounces"] += bounced
+                counts.update(("searches_with_exit", "exits"))
+                exits[term].append((day, dwell_ms, bounced))
+        overall.update(counts)
+        all_latencies.extend(latencies)
+        series.append({"date": day.isoformat(), **_demo_metrics(counts, latencies)})
+
+    no_match_queries = [
+        {"query": term, "searches": len(days), "last_at": max(days).isoformat() + "T00:00:00Z"}
+        for term, days in misses.items() if len(days) >= _PUBLIC_TERM_MIN_SEARCHES
+    ]
+    exit_queries = [
+        {"query": term, "searches": len(rows), "exits": len(rows), "bounces": sum(row[2] for row in rows),
+         "avg_dwell_ms": sum(row[1] for row in rows) / len(rows), "last_at": max(row[0] for row in rows).isoformat() + "T00:00:00Z"}
+        for term, rows in exits.items() if len(rows) >= _PUBLIC_TERM_MIN_SEARCHES
+    ]
+    for item in products.values():
+        # The sample has one placement per offer in a search and at most one order per placement.
+        item["searches_with_linked_purchase"] = item["linked_purchases"]
+        item["paid_conversion"] = _ratio(item["searches_with_linked_purchase"], item["searches_with_order_status"])
+    return {
+        "source": "demo", "period": period, "overview": _demo_metrics(overall, all_latencies), "series": series,
+        "hourly": _hourly_payload(period, zone, activity),
+        "products": {"items": sorted(products.values(), key=lambda row: (-row["impressions"], -row["clicks"], row["offer_id"]))},
+        "search_queries": {
+            "no_match_queries": sorted(no_match_queries, key=lambda row: (-row["searches"], row["query"])),
+            "exit_queries": sorted(exit_queries, key=lambda row: (-row["bounces"], -row["searches"], row["query"])),
+            "coverage": {"status": "observed" if overall["exits"] else "unavailable"},
+            "overview": {"exit_coverage": _ratio(overall["searches_with_exit"], overall["searches"])},
+        },
+    }
+
+
+@public_router.get("/demo")
+def public_demo(response: Response, days: _PublicDays = 7, timezone: HourlyTimezone = "UTC") -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    zone = _iana_timezone(timezone)
+    _, period = _public_period(*_window(days, None, _DEMO_END))
+    return _demo_report(period, zone)

@@ -11,12 +11,46 @@ from .topics import Topic
 
 
 _WORD = re.compile(r"[а-яa-z0-9]+")
-_CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}")
+_CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,7}")
 _OS = re.compile(r"операционные системы\b")
 _OS_RELEASE_SECTION = re.compile(r"^([a-z]{3,}) (\d{1,4}(?:\.\d+)?):\s*лицензи[ия]")
 _BASE = ("полная версия", "базовая", "full", "подписка", "oem", "esd", "дистрибутив")
 _GENERIC_HEADS = re.compile(r"^(?:аксессуар|систем|устройств|оборудован|комплект|расходн|проч|набор|товар|материал|средств)")
+_MIXED_ASSORTMENT = re.compile(
+    r"^(?:прочие аксессуары|аксессуары(?: |$)|расходные материалы|сумки и чехлы|"
+    r"опции к |серверные опции|шасси и платформы|источники питания для ноутбуков|"
+    r"3d расходники|чехлы для смартфонов|аккумуляторы и батареи для компьютерной техники)")
 _ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
+_NAVIGATION_LEAD = re.compile(
+    r"^(?:(?:а\s+)?где\s+(?:(?:у вас|в каталоге|собраны|находится|находятся)\s+)*"
+    r"(?:(?:раздел|каталог|подборка)\s+)?"
+    r"|в каком разделе\s+(?:(?:найти|искать|посмотреть|смотреть)\s+)?"
+    r"|(?:покажите|откройте|(?:хочу\s+)?(?:открыть|посмотреть))\s+(?:мне\s+)?"
+    r"(?:каталог|раздел|подборку|ассортимент)\s+"
+    r"|ассортимент\s+(?:по\s+)?"
+    r"|что\s+(?:(?:у вас|в каталоге)\s+)?(?:есть|предлагаете)\s+(?:(?:у вас|в каталоге)\s+)?из\s+"
+    r"|какие\s+(?:у вас\s+)?есть\s+(?:у вас\s+)?"
+    r"|[^?!;]{0,80}\b(?:из|в)\s+раздел[ае]\s+)"
+)
+_NAVIGATION_END = re.compile(
+    r"(?:(?P<request>(?:\s*[, -]\s*)(?:(?:а )?где (?:раздел|каталог)(?: по ним)?"
+    r"|покажите (?:раздел|каталог|ассортимент)"
+    r"|(?:(?:надо|хочу)\s+)?посмотреть (?:каталог|ассортимент|варианты)"
+    r"|какие (?:у вас )?есть варианты))"
+    r"|\s+для\s+(?:офиса|отдела|склада|закупки|предприятия)"
+    r"|\s+на\s+закупку"
+    r"|\s+сразу\s+с\s+(?:двумя|тремя|несколькими)\s+условиями)$"
+)
+_NAVIGATION_CLAUSE = re.compile(r"[;!?]|\.(?=\s|$)")
+_NAVIGATION_NEGATION = re.compile(r"\b(?:без|кроме|вместо|исключая|не|либо|или)\b")
+_SOFTWARE_SECTION = re.compile(
+    r"\b(?:нуж\w*|ищ\w*|выбира\w*|подбер\w*|покаж\w*)\s+"
+    r"(?P<name>(?:по|программ\w*)\s+(?:для|по)\s+[^?,;]+)"
+)
+_SECTION_TERM = re.compile(
+    r"\s+(?:на\s+(?:\d+\s+)?(?:год\w*|месяц\w*|лет)|"
+    r"с\s+(?:бессрочн\w*|полн\w*)\s+лицензи\w*|срок\s+действия.*)$"
+)
 
 _WORKSTATION_HOST = re.compile(r"\s+(?P<context>(?:для|на|под)\s+(?:пк|ноутбук(?:а)?|компьютер(?:а)?|рабоче[йю] станци[ию]))$")
 _PURCHASE_HEADS = ("нужна", "нужен", "нужно", "нужны", "хочу", "купить", "ищу", "подберите")
@@ -26,6 +60,21 @@ def _words(text):
     return tuple(stem(w) for w in _WORD.findall(text_key(text)))
 
 
+def _section_word_key(text):
+    text = re.sub(r"\b([23])д\b", r"\1d", text_key(text))
+    text = re.sub(r"\bюсб\b", "usb", text)
+    text = re.sub(r"\bбатарей\b", "батареи", text)
+    text = re.sub(r"^(?:программн\w+\s+обеспечени\w*|по(?=\s+(?:для|по)\b))\b", "программы", text)
+    text = re.sub(
+        r"^(?:российск|отечественн)\w*\s+(?:(?:решени|платформ)\w*\s+(?:(?:для|по)\s+)?)?(?=виртуализац)",
+        "российская ", text,
+    )
+    text = re.sub(r"^(программ\w*|по)\s+по\s+", r"\1 для ", text)
+    if text.startswith("программ"):
+        text = re.sub(r"\b([а-я]{4,})([ыи])м\b", r"\1\2х", text)
+    return tuple(sorted(_words(text)))
+
+
 # English type names also occur in titles from international manufacturers.
 _ENGLISH_TYPES = {
     "адаптер": "adapter", "монитор": "monitor", "проектор": "projector",
@@ -33,8 +82,23 @@ _ENGLISH_TYPES = {
 }
 # The retailer files this dedicated Unifying receiver in the Bluetooth section.
 # https://www.logitech.com/en-us/shop/p/unifying-receiver-usb.910-005235
+_SECTION_PRODUCTS = {
+    _words("Холодильники"): r"^(?:встраиваем[а-я]*|отдельностоящ[а-я]*) холодильник\M",
+    _words("Внешние аккумуляторы"): r"^(?:внешн[а-я]*|мобильн[а-я]*|портативн[а-я]*) аккумулятор|^power bank",
+    _words("Электропилы"): r"^(?:электропила|(?:цепная|циркулярная|сабельная|торцовочная) пила)\M",
+}
 _SECTION_EXCLUSIONS = {
     _words("Адаптеры Bluetooth"): ("logitech|910-005933",),
+}
+_SECTION_ALIASES = {
+    "аудиоредакторы": ("звуковые плагины", "аудиоплагины", "плагины для звука", "vst плагины"),
+    "брошюраторы": ("переплетчики", "брошюраторы для переплета", "брошюраторы для переплета документов"),
+    "сменные батареи для ибп": ("сменные аккумуляторы для ИБП", "аккумуляторы для ИБП", "батареи для ИБП"),
+}
+_NAVIGATION_OFFER_PATTERNS = {
+    _words("Телефоны DECT"): r"^(?:(?:sip[ -])?dect[ -]+)?(?:радиотелефон|телефон|трубка)\M",
+    _words("Брошюраторы"): r"^(?:брошюратор|переплетчик)\M",
+    _words("Сменные батареи для ИБП"): r"^(?:сменн[[:alpha:]]+ )?(?:батаре[[:alpha:]]*|аккумулятор)\M",
 }
 
 
@@ -77,6 +141,7 @@ class Overview(Topic):
         section = self.label if self.exact_section else ""
         params = {**params, "primary_pattern": params["topic_title"], "section_label": section,
                   "english_label": _english_label(section), "topic_title": "",
+                  "mixed_assortment": bool(_MIXED_ASSORTMENT.search(text_key(section))),
                   "excluded_products": list(_SECTION_EXCLUSIONS.get(_words(section), ()))}
         return conn.execute(f"""
             WITH representative AS (
@@ -84,18 +149,22 @@ class Overview(Topic):
                 FROM catalog_offers o JOIN catalog_categories c USING(category_id)
                 WHERE {ELIGIBLE}
                   AND NOT (concat_ws('|', lower(o.vendor), o.vendor_code_norm) = ANY(%(excluded_products)s::text[]))
-                  AND (o.title_norm ~* %(primary_pattern)s OR (
+                  AND (o.title_norm ~* %(primary_pattern)s OR %(mixed_assortment)s OR (
                     %(section_label)s <> '' AND o.kind='hardware'
                     AND o.title_norm !~* '^(аксессуар|опция|комплектующ|запчаст|чехол|ремкомплект|расходник)'
                     AND o.title_norm !~* '\\m(для|совместим[а-я]*|compatible|for)\\M'
-                    AND to_tsvector('pg_catalog.russian', concat_ws(' ', o.title_norm,
+                    AND (to_tsvector('pg_catalog.russian', concat_ws(' ', o.title_norm,
                         o.attributes->>'Тип устройства', o.attributes->>'Тип товара',
                         (regexp_split_to_array(left(o.index_description,180), '[•;]| для | for | совместим'))[1]))
                         @@ (plainto_tsquery('pg_catalog.russian', %(section_label)s)
                             || plainto_tsquery('pg_catalog.russian', %(english_label)s))
+                       OR (o.vendor_code_norm ~ '[0-9]'
+                           AND length(o.title_norm) <= 65
+                           AND position(split_part(o.vendor_code_norm,'/',1) in o.title_norm) > 0
+                           AND NOT o.title_norm ~* '\\m(?:чехол|корпус|сумка|кронштейн|запчасть|адаптер)\\M'))
                   ))
-                  AND NOT coalesce(o.quality_details->'warnings','[]'::jsonb)
-                          @> '[{{"code":"accessory_or_kit"}}]'::jsonb
+                  AND (%(mixed_assortment)s OR NOT coalesce(o.quality_details->'warnings','[]'::jsonb)
+                          @> '[{{"code":"accessory_or_kit"}}]'::jsonb)
                 ORDER BY o.doc_key,
                     CASE WHEN o.license_type IN ('полная версия','full','базовая','oem') THEN 0
                          WHEN o.license_type = 'подписка' THEN 1 ELSE 2 END,
@@ -114,9 +183,19 @@ class CategoryOverview:
     def __init__(self, rows, topics):
         categories = {(r["category_id"], r["name"], r["kind"]) for r in rows}
         self.entries = defaultdict(set)
+        self.navigation = defaultdict(set)
+        self.navigation_folded = defaultdict(set)
         systems = {cid: name for cid, name, kind in categories if kind == "software"
                    and (_OS.search(text_key(name)) or _OS_RELEASE_SECTION.match(text_key(name)))}
         for cid, name, kind in sorted(categories):
+            heading = name.split("(", 1)[0].strip()
+            names = {heading, *re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name),
+                     *_SECTION_ALIASES.get(text_key(heading), ())}
+            for alias in names:
+                if words := _section_word_key(alias):
+                    self.navigation[words].add((cid, name, kind))
+                    if len(alias) >= 5:
+                        self.navigation_folded[alias_key(alias)].add((cid, name, kind))
             if kind == "software":
                 if release := _OS_RELEASE_SECTION.match(text_key(name)):
                     platform, version = release.groups()
@@ -142,7 +221,7 @@ class CategoryOverview:
             head = re.split(r"\bдля\b", text_key(name))[0]
             for part in re.split(r"[,;]| и ", head.split("(")[0]):
                 words = _words(part)
-                if not 1 <= len(words) <= 4 or any(len(w) < 2 for w in words):
+                if not 1 <= len(words) <= 8 or any(len(w) < 2 and w != "и" for w in words):
                     continue
                 item = (cid, name, kind, _prefix(part))
                 self.entries[words].add(item)
@@ -153,8 +232,10 @@ class CategoryOverview:
                     self.entries[_words(abbreviation)].add(item)
             label = text_key(name).split("(")[0].strip()
             full, short = _words(label), _words(head)
-            if " для " in label and 2 <= len(full) <= 4 and short and _CLASS_QUERY.fullmatch(label):
+            if 2 <= len(full) <= 8 and short and _CLASS_QUERY.fullmatch(label):
                 self.entries[full].add((cid, name, kind, _prefix(head)))
+                if pattern := _SECTION_PRODUCTS.get(full):
+                    self.entries[full].add((cid, name, kind, pattern))
         names = {cid: name for cid, name, _ in categories}
         for topic in topics.values():
             label = _words(topic.label)
@@ -166,7 +247,7 @@ class CategoryOverview:
         self.folded = defaultdict(set)
         self.class_neighbors = defaultdict(set)
         for words, choices in self.entries.items():
-            if len(words) > 1 or all(len(word) >= 5 for word in words):
+            if len(words) > 1 or all(len(word) >= 4 for word in words):
                 surfaces = {words}
                 surfaces.update(tuple(_WORD.findall(text_key(name))) for _, name, _, _ in choices
                                 if _words(name) == words)
@@ -175,6 +256,50 @@ class CategoryOverview:
                     for i, word in enumerate(surface):
                         if len(word) >= 4 and word.isalpha():
                             self.class_neighbors[i, surface[:i], surface[i+1:]].add((word, words))
+
+    def explicit(self, query, *, license_conditions=False):
+        """Recognize a request for a section using the taxonomy's own labels."""
+        literal = text_key(query).strip()
+        if not literal or len(literal) > 300 or _NAVIGATION_NEGATION.search(literal):
+            return None
+        matches = set()
+        for clause in _NAVIGATION_CLAUSE.split(literal, maxsplit=3):
+            clause = re.sub(r"^покажите,\s+(?=где\s)", "", clause.strip())
+            lead = _NAVIGATION_LEAD.match(clause)
+            tail = _NAVIGATION_END.search(clause)
+            if lead or (tail and tail["request"]):
+                subject = clause[lead.end() if lead else 0:tail.start() if tail else None].strip(" :")
+            elif license_conditions and (software := _SOFTWARE_SECTION.search(clause)):
+                subject = _SECTION_TERM.sub("", software["name"])
+            else:
+                continue
+            if not 1 <= len(_WORD.findall(subject)) <= 8:
+                continue
+            sections = self._navigation_matches(subject)
+            if not sections and " и " in subject:
+                parts = subject.split(" и ")
+                # Two class names may describe the assortment of one section.
+                # Require evidence for each name before choosing that section.
+                sections = set.intersection(*(self._navigation_matches(part) for part in parts))
+            matches.update(sections)
+        return self._navigation_topic(matches)
+
+    def _navigation_matches(self, subject):
+        if exact := self.navigation.get(_section_word_key(subject)):
+            return exact
+        matches = set(self.navigation_folded.get(alias_key(subject), ()))
+        for proposal in layout_candidates(subject):
+            matches.update(self.navigation.get(_section_word_key(proposal.query), ()))
+        return matches
+
+    @staticmethod
+    def _navigation_topic(matches):
+        if len(matches) != 1:
+            return None
+        cid, label, kind = next(iter(matches))
+        section = "^(?:" + re.escape(text_key(label)) + ")$"
+        pattern = _NAVIGATION_OFFER_PATTERNS.get(_words(label), ".")
+        return Overview(label, section, re.compile(""), pattern, kind, cid, (cid,))
 
     def _recover_keyword(self, word):
         folded = alias_key(word)
@@ -203,15 +328,15 @@ class CategoryOverview:
         options = {_words(proposal.query) for proposal in layout_candidates(literal)
                    if _CLASS_QUERY.fullmatch(text_key(proposal.query))}
         surface = tuple(_WORD.findall(literal)) if words else ()
-        if 2 <= len(surface) <= 4:
+        if 2 <= len(surface) <= 8:
             for i, word in enumerate(surface):
                 options.update(_words(" ".join((*surface[:i], suggestion.query, *surface[i+1:])))
                                for suggestion in layout_candidates(word))
         folded = alias_key(literal)
-        if len(folded) >= 6 and _CLASS_QUERY.fullmatch(literal):
+        if len(folded) >= 5 and _CLASS_QUERY.fullmatch(literal):
             options.update(self.folded.get(folded, ()))
             options.update(self.folded.get(alias_key(" ".join(words)), ()))
-        if 2 <= len(surface) <= 4:
+        if 2 <= len(surface) <= 8:
             for form in {surface, words}:
                 for i, word in enumerate(form):
                     if len(word) >= 3 and word.isalpha():
@@ -281,6 +406,8 @@ class CategoryOverview:
                 if len(words) == 1 and label.isascii():
                     label = label.capitalize()
             spelling = literal, label
+        if not choices and words:
+            return self._navigation_topic(self.navigation.get(_section_word_key(literal), ()))
         if not choices or len({row[2] for row in choices}) != 1:
             return None
         kind = next(iter(choices))[2]

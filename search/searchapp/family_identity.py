@@ -17,7 +17,7 @@ _CONSTRAINT_WORDS = {"только", "строго", "лицензия", "под
 _CONTEXT = re.compile(r"\b(?:аналог\w*|вместо|кроме|совместим\w*|сравн\w*|либо|или|альтернатив\w*)\b")
 _GENERIC = set("программа программное обеспечение лицензия лицензии лицензий версия редакция комплект пакеты пакет "
                "система офис сервер рабочая станция офисный для на софт pro professional studio standard edition "
-               "enterprise team single business software server office windows linux android macos desktop plus cloud".split())
+               "enterprise team single business software server office windows linux android macos desktop plus cloud backup".split())
 _PERPETUAL = re.compile(r"\b(?:бессроч\w*|perpetual|без (?:подписки|ежегодного продления))\b")
 _RENEW = re.compile(r"\b(?:продлен\w*|обновлен\w*|upgrade|renewal|техподдержк\w*)\b")
 _NEW = re.compile(r"\b(?:впервые|(?:перв\w*|нов\w*|первоначальн\w*)\s+(?:покупк\w*|лицензи\w*))\b")
@@ -60,7 +60,11 @@ def identity_words(title, vendor, *, omit_release=False, keep_subtitle=False):
     title = text_key(title)
     vendor = text_key(vendor)
     if vendor and title.startswith(vendor + " "):
-        title = title[len(vendor):].strip()
+        remainder = title[len(vendor):].strip()
+        # An eponymous product can have a complete model name identical to
+        # its publisher. Keep that name if the tail begins with license details.
+        if not remainder.startswith(("(", ",")):
+            title = remainder
     title = re.sub(r"^лицензи[ия]\w*\s*[,:-]\s*", "", title)
     punctuation = r"[,;(]" if keep_subtitle else r"[,;(]|\s+[-–]\s+"
     head = re.split(punctuation + r"|\s+(?:\d+\s+)?(?:лицензи\w*|подписка)\b", title, maxsplit=1)[0]

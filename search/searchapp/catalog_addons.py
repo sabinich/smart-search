@@ -17,6 +17,7 @@ _CARTRIDGES = "Расходные материалы"
 _MONITOR = "Мониторы"
 _NOTEBOOK = "Ноутбуки"
 _SWITCH = "Коммутаторы"
+_ACCESS_POINTS = "Точки доступа"
 _GPU = "Видеокарты"
 _UPS = "ИБП (Источники бесперебойного питания)"
 _BATTERIES = "Сменные батареи для ИБП"
@@ -58,7 +59,10 @@ _TARGETS = f"""
              OR (c.name = ANY(%(cable_categories)s::text[])
                  AND o.title ~* '^[[:space:]]*(кабель|hdmi[ -]кабель)[[:space:]]'
                  AND o.title ~* '(hdmi.*hdmi|displayport.*displayport)')
-             OR (c.name = %(monitor_category)s AND o.attributes ?| %(video_fields)s::text[]))
+             OR (c.name = %(monitor_category)s AND o.attributes ?| %(video_fields)s::text[])
+             OR (c.name = %(ap_category)s AND lower(o.vendor) = 'tp-link'
+                 AND o.vendor_code_norm = ANY(%(ap_codes)s::text[]))
+             OR (c.name = %(switch_category)s AND o.attributes ?| %(poe_fields)s::text[]))
 """
 _TARGET_ORDER = " ORDER BY o.offer_id"
 
@@ -102,6 +106,22 @@ _BAD_CARTRIDGE_TITLE = re.compile(
 _MONITOR_TITLE = re.compile(r"^(?:(?:жк|lcd|led)[ -])?(?:монитор|monitor)\b")
 _SWITCH_TITLE = re.compile(r"^(?:(?:сетевой|управляемый) )?(?:коммутатор|switch)\b")
 _NOTEBOOK_TITLE = re.compile(r"^(?:ноутбук|notebook|laptop)\b")
+_AP_TITLE = re.compile(r"^(?:точка доступа|access point)\b")
+_POE_FIELDS = ("ПредоставлениеPoE", "Предоставление PoE")
+_POE_STANDARD = re.compile(r"\b802[.]3(af|at|bt)\b")
+_PASSIVE_OR_NEGATED = re.compile(r"\b(?:пассивн\w*|passive|нет|без|не|no|not|without)\b")
+_POE_LEVELS = {"af": ("af",), "at": ("af", "at"), "bt": ("af", "at", "bt")}
+_OMADA_POWER_GUIDE = "https://support.omadanetworks.com/kz/document/13093/"
+_CEILING_AP_SPECS = ("https://static.tp-link.com/upload/product-overview/2023/202307/20230703/"
+                     "EAP%20Datasheet%20%28full%20version%29.pdf")
+_AP_POWER = {
+    "eap115": ("af", _CEILING_AP_SPECS), "eap223": ("af", _CEILING_AP_SPECS),
+    "eap225-outdoor": ("af", "https://www.tp-link.com/de/compare/?productIds=26674%2C53413%2C54199&type=smb&typeId=5795"),
+    "eap610": ("at", _OMADA_POWER_GUIDE), "eap620 hd": ("at", _OMADA_POWER_GUIDE),
+    "eap650": ("at", _OMADA_POWER_GUIDE), "eap660 hd": ("at", _OMADA_POWER_GUIDE),
+    "eap650-wall": ("af", "https://www.tp-link.com/uk/business-networking/wall-plate-ap/eap650-wall/v1/"),
+    "eap650-outdoor": ("at", "https://www.tp-link.com/ca/business-networking/outdoor-ap/eap650-outdoor/v1/"),
+}
 _GPU_TITLE = re.compile(r"^(?:видеокарта|graphics card)\b")
 _DESKTOP_TITLE = re.compile(r"^(?:пк|мини[ -]?пк|компьютер|системный блок|неттоп|десктоп|desktop)\b")
 _UPS_TITLE = re.compile(r"^(?:ибп|источник бесперебойного питания|ups)\b")
@@ -328,6 +348,21 @@ def _port_count(row, connector, *names):
     return counts if counts and all(map(_PORT_COUNT.fullmatch, _values(counts))) else {}
 
 
+def _active_poe(fields):
+    reported = _values(fields)
+    if any(_PASSIVE_OR_NEGATED.search(item) for item in reported):
+        return set()
+    return {supported for item in reported for found in _POE_STANDARD.findall(item)
+            for supported in _POE_LEVELS[found]}
+
+
+def _access_point(row):
+    code = sku_key(row.get("vendor_code"))
+    if _vendor(row.get("vendor")) == "tp-link" and code in _AP_POWER and _AP_TITLE.search(text_key(row["title"])):
+        return _AP_POWER[code][0]
+    return None
+
+
 def _device_role(row):
     category, title = text_key(row["category"]), text_key(row["title"])
     if category == text_key(_MONITOR) and _MONITOR_TITLE.match(title):
@@ -442,7 +477,7 @@ def _card(source, target, relation, reason, rule, source_fields, target_fields):
 
 _DESKTOP_NAMES = frozenset(map(text_key, _DESKTOPS))
 _CABLE_NAMES = frozenset(map(text_key, _CABLES))
-_ANCHOR_CATEGORIES = (_PRINTER, _UPS, _MONITOR, _GPU, _NOTEBOOK, _SWITCH, *_DESKTOPS)
+_ANCHOR_CATEGORIES = (_PRINTER, _UPS, _MONITOR, _GPU, _NOTEBOOK, _SWITCH, _ACCESS_POINTS, *_DESKTOPS)
 
 
 def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4,
@@ -465,7 +500,7 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         _ANCHORS, {"categories": list(_ANCHOR_CATEGORIES), "offer_ids": ids}
     ).fetchall()}
     docs = {doc_key for _, doc_key in pins if doc_key} | {row["doc_key"] for row in sources.values()}
-    printers, ups_units, displays, networks, seen_sources = [], [], [], [], set()
+    printers, ups_units, displays, networks, points, power_switches, seen_sources = [], [], [], [], [], [], set()
     for oid, doc_key in pins:
         row = sources.get(oid)
         if (row is None or oid in seen_sources or (doc_key and row["doc_key"] != doc_key)
@@ -482,6 +517,12 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
             fields = _fields(row, "Интерфейсы Client", "Интерфейсы Uplink")
             if proof := _matching_ports(fields, _RJ45):
                 networks.append((row, proof))
+            poe = _fields(row, *_POE_FIELDS)
+            if active := _active_poe(poe):
+                power_switches.append((row, active, poe))
+        elif row["category"] == _ACCESS_POINTS:
+            if active := _access_point(row):
+                points.append((row, active))
         elif role := _device_role(row):
             direction, device = role
             for connector, fields in _video_ports(row, direction, device):
@@ -491,6 +532,10 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
                     networks.append((row, fields))
 
     categories = ([_CARTRIDGES] if printers else []) + ([_BATTERIES] if ups_units else [])
+    if points:
+        categories.append(_SWITCH)
+    if power_switches:
+        categories.append(_ACCESS_POINTS)
     if displays or networks:
         categories.extend(_CABLES)
     if any(device in {"ноутбука", "настольного компьютера"} for _, _, _, device in displays):
@@ -502,6 +547,8 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         **(scope or {}), "categories": categories, "excluded_ids": ids, "excluded_docs": sorted(docs),
         "battery_category": _BATTERIES, "cable_categories": list(_CABLES), "monitor_category": _MONITOR,
         "video_fields": ["Интерфейсы", "Входной интерфейс", "Входной разъём", "Входной разъем"],
+        "ap_category": _ACCESS_POINTS, "ap_codes": list(_AP_POWER),
+        "switch_category": _SWITCH, "poe_fields": list(_POE_FIELDS),
     }).fetchall() if (_eligible(row) and _positive_price(row.get("price"))
                     and row["doc_key"] not in docs and row["offer_id"] not in ids)]
     cartridges = [row for row in targets if row["category"] == _CARTRIDGES]
@@ -568,6 +615,35 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         for target, proof in batteries.get((vendor, code), ()):
             reason = f"По данным каталога, для этого ИБП указана сменная батарея {model}."
             emit(source, target, "compatible_with", reason, "ups_replacement_battery", fields, proof)
+
+    if points or power_switches:
+        price_key = lambda row: (row["currency"] != "RUB", row["price"], row["offer_id"])
+        target_points = sorted((row for row in targets if row["category"] == _ACCESS_POINTS), key=price_key)
+        target_switches = sorted((row for row in targets if row["category"] == _SWITCH), key=price_key)
+
+        def emit_power(switch, access, level, fields, *, reverse=False):
+            manufacturer = _AP_POWER[sku_key(access["vendor_code"])][1]
+            point_proof = {"Питание по спецификации TP-Link": ["IEEE 802.3" + level]}
+            source, target, left, right = ((access, switch, point_proof, fields) if reverse
+                                           else (switch, access, fields, point_proof))
+            emit(source, target, "compatible_with",
+                 f"Совместимы по IEEE 802.3{level} для питания одной точки. "
+                 "Для нескольких устройств учитывайте общий бюджет PoE.",
+                 "active_poe_link", left, right, manufacturer=manufacturer)
+
+        for source, supported, fields in power_switches:
+            for target in target_points:
+                if (level := _access_point(target)) in supported:
+                    emit_power(source, target, level, fields)
+        for source, level in points:
+            for target in target_switches:
+                if not _SWITCH_TITLE.match(text_key(target["title"])):
+                    continue
+                fields = _fields(target, *_POE_FIELDS)
+                if level in _active_poe(fields):
+                    emit_power(target, source, level, fields, reverse=True)
+                    if len(candidates["active_poe_link"]) >= 2 * limit:
+                        break
 
     for source, connector, fields, device in displays:
         for target, proof in video_cables[connector][:limit]:

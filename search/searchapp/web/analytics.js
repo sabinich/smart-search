@@ -1,4 +1,5 @@
 import { chartValue, dayPoint, renderAnalyticsChart } from "./analytics-chart.js";
+import { createHourlyActivity } from "./analytics-hourly.js";
 
 (() => {
   "use strict";
@@ -21,6 +22,7 @@ import { chartValue, dayPoint, renderAnalyticsChart } from "./analytics-chart.js
   const chart = get("chart");
   const chartGroup = get("chart-group");
   const chartContent = get("chart-content");
+  const hourly = createHourlyActivity();
   const segmentBy = get("segment-by");
   const productView = get("product-view");
   const productSort = get("product-sort");
@@ -981,6 +983,7 @@ import { chartValue, dayPoint, renderAnalyticsChart } from "./analytics-chart.js
   }
 
   function clearReport(preserveCommerceFilter = false) {
+    hourly.clear();
     activeRequest?.abort();
     orderRequest?.abort();
     productRequest?.abort();
@@ -1106,6 +1109,18 @@ import { chartValue, dayPoint, renderAnalyticsChart } from "./analytics-chart.js
       dashboard.hidden = false;
       closeReport.hidden = false;
       announce("Отчёт загружен.");
+      const snapshot = new URLSearchParams(reportParams);
+      hourly.setSource(async (timezone, signal) => {
+        const activityParams = new URLSearchParams(snapshot);
+        activityParams.set("timezone", timezone);
+        const response = await getReport("hourly", activityParams, bearer, signal);
+        if (signal.aborted || rejectAccess(response) || !response.ok) throw new Error("Hourly activity unavailable");
+        const activity = await response.json();
+        if (activity.period?.from !== data.period.from || activity.period?.to !== data.period.to) {
+          throw new Error("Unexpected activity snapshot");
+        }
+        return activity;
+      });
     } catch {
       if (activeRequest === controller) {
         announce(controller.signal.aborted ? "Загрузка заняла слишком много времени. Повторите попытку."

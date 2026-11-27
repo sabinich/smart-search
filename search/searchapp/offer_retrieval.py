@@ -161,10 +161,14 @@ class OfferRecord:
 class OfferTaskIndex:
     """Snapshot-bound catalog facts and scores, followed by live offer eligibility."""
 
-    def __init__(self, records, *, revision=None, memberships=None, categories=None, inventory_selection=None, family_names=None):
+    def __init__(self, records, *, revision=None, memberships=None, categories=None, inventory_selection=None,
+                 family_names=None, catalog_names=None, models=None):
         self.records = tuple(records)
+        self.by_offer_id = {record.offer_id: record for record in self.records}
         self.inventory_selection = inventory_selection
         self.family_names = family_names
+        self.catalog_names = catalog_names
+        self.models = models
         self.revision = revision
         self.memberships = memberships or {}
         self.categories = categories or {}
@@ -192,8 +196,10 @@ class OfferTaskIndex:
     def load(cls, conn, model_id, profiles):
         import numpy as np
 
+        from .catalog_names import CatalogNames
         from .offer_facts import extract_offer_facts
         from .offer_metadata import extract_offer_metadata
+        from .product_lookup import CatalogModels
 
         snapshot = conn.execute("""
             SELECT sha256 FROM catalog_snapshots ORDER BY imported_at DESC,sha256 DESC LIMIT 1
@@ -231,11 +237,16 @@ class OfferTaskIndex:
 
         offer_values = {r.offer_id: r.values for r in records}
         selection = InventorySelection(rows, offer_values)
+        software_codes = conn.execute("""
+            SELECT DISTINCT vendor_code FROM catalog_offers
+            WHERE kind='software' AND vendor_code_norm ~ '[0-9]'
+        """)
+        models = CatalogModels(rows, software_codes)
         selection.properties = PropertyGraph(rows, snapshot["sha256"])
         selection.evidence = EvidenceIndex(rows, selection, offer_values)
-        family_names = FamilyNames(conn.execute("""
+        software_names = conn.execute("""
             SELECT doc_key,title,vendor FROM search_documents WHERE kind='software' AND doc_key LIKE 'family:%'
-        """).fetchall())
+        """).fetchall()
         shapes = [p for p in profiles if p.title_pattern]
         members = {(p.category_id, p.title_pattern): set() for p in shapes}
         if shapes and records:
@@ -252,7 +263,9 @@ class OfferTaskIndex:
                   [p.category_id for p in shapes], [p.title_pattern for p in shapes])).fetchall()
             for row in rows:
                 members[row["cid"], row["pattern"]].add(row["record_id"])
-        return cls(records, revision=snapshot["sha256"], memberships=members, categories=categories, inventory_selection=selection, family_names=family_names)
+        return cls(records, revision=snapshot["sha256"], memberships=members,
+                   categories=categories, inventory_selection=selection,
+                   family_names=FamilyNames(software_names), catalog_names=CatalogNames(software_names), models=models)
 
     def supports(self, topic, demand, available, inventory=None):
         members = self.memberships.get((topic.category_id, topic.title_pattern),
@@ -260,6 +273,12 @@ class OfferTaskIndex:
         records = (self.records[index] for index in members)
         return any(record.in_inventory(available, inventory) and accepted(record, demand, {})
                    for record in records)
+
+    def confirm(self, ids, query):
+        demand = offer_demand(query)
+        if not demand.hard:
+            return ids
+        return tuple(oid for oid in ids if (record := self.by_offer_id.get(oid)) and accepted(record, demand, {}))
 
     def structured_topics(self, demand, scope, available=True, inventory=None):
         if not demand.values:

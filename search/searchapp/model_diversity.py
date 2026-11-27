@@ -35,3 +35,16 @@ def diversify(rows):
         selected.append(next_index)
         remaining.remove(next_index)
     return [rows[i] for i in selected + remaining]
+
+
+_GENERIC_CODE = re.compile(r"(?<![\w-])([a-z]{2,6}-[a-z]{2,10})\s*$")
+
+
+def model_code_for_generic_title(row):
+    """Split otherwise identical titles only on a manufacturer part number extending the title."""
+    code = row.get("model_identity") or ""
+    title = row.get("title_norm") or ""
+    ending = _GENERIC_CODE.search(title)
+    if ending and re.fullmatch(re.escape(ending[1]) + r"-?\d[a-z0-9.#+/-]{2,35}", code):
+        return code
+    return None

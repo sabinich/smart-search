@@ -75,3 +75,9 @@ def test_composed_variant_terms_keeps_exact_layout_and_correct_words():
         "фыекф дштгч", {"astra", "linux", "сервер"}
     ) == "astra linux"
     assert composed_variant_terms("astra linux", {"astra", "linux"}) == ""
+def test_required_webinar_capacity_and_new_licenses_remain_hard_filters():
+    from searchapp.normalize import interpret
+
+    assert interpret("Нужен вебинар на 10 тысяч зрителей, смотрим тарифы").filters["min_seats"] == 10000
+    assert interpret("Ищем платформу для конференции до 2 500 одновременных участников").filters["min_seats"] == 2500
+    assert interpret("Новая лицензия Soft Program, старая отсутствует").filters["license_type"] == "полная версия"

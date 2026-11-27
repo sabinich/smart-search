@@ -63,7 +63,9 @@ def event(selected, event_type="impression"):
     return {"event_id": str(uuid4()), "event_type": event_type, **selected}
 
 
-@pytest.mark.parametrize("path", ["/analytics/dashboard", "/analytics/chart", "/analytics/journeys", "/analytics/products"])
+@pytest.mark.parametrize("path", [
+    "/analytics/dashboard", "/analytics/chart", "/analytics/hourly", "/analytics/journeys", "/analytics/products",
+])
 def test_analytics_requires_a_configured_matching_bearer(path):
     denied = client().get(f"/api/v1{path}")
     assert denied.status_code == 401 and denied.headers["cache-control"] == "no-store"
@@ -101,6 +103,12 @@ def test_dashboard_rejects_unsupported_filters_before_reading_database(query):
 @pytest.mark.parametrize("query", ["metric=SUM(secret)", "group_by=offer_id"])
 def test_chart_rejects_unsupported_metric_or_grouping(query):
     assert client().get(f"/api/v1/analytics/chart?{query}", headers=AUTH).status_code == 422
+
+
+@pytest.mark.parametrize("zone", ["+08:00", "Europe/Invalid", "../UTC", "CET"])
+def test_hourly_requires_an_iana_timezone(zone):
+    response = client().get("/api/v1/analytics/hourly", params={"timezone": zone}, headers=AUTH)
+    assert response.status_code == 422
 
 
 def test_browser_events_cannot_report_sales_or_submit_extra_fields():
@@ -184,7 +192,7 @@ def test_search_record_stores_only_allowlisted_terms_and_session_id():
         {"route": "adaptive", "status": "ok", "reason": "catalog_match", "primary": []}, 1.0,
     )
     params = connection.writes[0]
-    assert params[10] is session
+    assert params[10:] == (session, session)
     assert params[4] == ["office"]
     assert "alice" not in repr(params).casefold() and "89123456789" not in repr(params)
 
@@ -193,7 +201,7 @@ def test_search_record_stores_only_allowlisted_terms_and_session_id():
         connection, uuid4(), {"query": "   ", "filters": {}},
         {"route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": []}, 1.0,
     )
-    assert connection.writes[0][4] == [] and connection.writes[0][10] is None
+    assert connection.writes[0][4] == [] and connection.writes[0][10:] == (None, None)
 
     long_query = "a" * 300
     connection = CaptureConnection()
@@ -391,6 +399,38 @@ def test_search_filter_and_snapshot_flow_through_placement_reports(postgres_pool
     assert (placement["search_id"], placement["result_group"]) == (str(filtered), "alternatives")
     chart = http.get("/api/v1/analytics/chart", headers=AUTH, params={**scope, "group_by": "route"}).json()
     assert chart["points"] == [{"key": "adaptive", "value": 1}]
+
+
+def test_reformulations_belong_to_the_same_recent_widget_session(postgres_pool):
+    http = client(postgres_pool)
+    session, other_session = uuid4(), uuid4()
+    response = {"route": "adaptive", "reason": "catalog_match"}
+    with postgres_pool.connection() as connection:
+        original, expired, legacy = (uuid4() for _ in range(3))
+        for search_id, session_id in ((original, session), (expired, session), (legacy, None)):
+            analytics.record_search(connection, search_id, {"session_id": session_id},
+                                    {**response, "status": "no_match"}, 1)
+        connection.execute("UPDATE analytics_searches SET submitted_at = now() - interval '31 minutes' WHERE search_id = %s",
+                           (expired,))
+        turns = {}
+        for name, previous, session_id in (
+            ("matched", original, session), ("cross_session", original, other_session),
+            ("expired", expired, session), ("legacy", legacy, None),
+        ):
+            turns[name] = uuid4()
+            analytics.record_search(connection, turns[name], {"session_id": session_id, "previous_search_id": previous},
+                                    {**response, "status": "ok"}, 1)
+        stored = connection.execute(
+            "SELECT search_id, previous_search_id FROM analytics_searches WHERE search_id = ANY(%s)", (list(turns.values()),),
+        ).fetchall()
+        assert {row["search_id"]: row["previous_search_id"] for row in stored} == {
+            turns["matched"]: original, turns["cross_session"]: None, turns["expired"]: None, turns["legacy"]: None,
+        }
+        # Older rows can still contain a link that was recorded without a session check.
+        connection.execute("UPDATE analytics_searches SET previous_search_id = %s WHERE search_id = %s",
+                           (original, turns["cross_session"]))
+    overview = http.get("/api/v1/analytics/dashboard", headers=AUTH).json()["overview"]
+    assert (overview["reformulations"], overview["recovered_searches"]) == (1, 1)
 
 
 def test_dashboard_counts_rendered_placements_and_scopes_utc_days(postgres_pool):
@@ -789,12 +829,12 @@ def test_analytics_public_opt_in_and_private_surface(monkeypatch, value):
     assert ('type="password"' not in page.text) == enabled
     assert ('src="static/public-analytics.js"' in page.text) == enabled
     assert 'type="password"' in http.get("/analytics/private").text
-    for name in ("dashboard", "products", "commerce"):
+    for name in ("dashboard", "products", "commerce", "hourly", "demo"):
         # Invalid days exercises validation without opening a DB connection.
         assert http.get(f"/api/v1/analytics/public/{name}?days=0").status_code == (422 if enabled else 404)
     for name in ("terms", "journeys", "orders", "order-lines", "reviews"):
         assert http.get(f"/api/v1/analytics/public/{name}").status_code == 404
-    for name in ("dashboard", "chart", "products", "commerce", "journeys"):
+    for name in ("dashboard", "chart", "products", "commerce", "journeys", "hourly"):
         for headers in ({}, ORDERS_AUTH):
             assert http.get(f"/api/v1/analytics/{name}", headers=headers).status_code == 401
     for name in ("orders", "order-lines", "reviews"):
@@ -837,6 +877,7 @@ def test_public_reports_use_catalog_metadata_and_aggregate_facts(monkeypatch, po
     assert set(dashboard) == {"overview", "series", "period"}
     assert dashboard["overview"] == dict(searches=1, ok=1, no_match=0, no_match_rate=0, clarify=0,
         served_results=1, impressions=1, clicks=0, rendered_clicks=0, ctr=0, quote_requests=0,
+        searches_with_quote_requests=0, quote_search_rate=0,
         linked_orders=1, linked_purchases=1, p50_ms=1, p95_ms=1,
         bounces=0, bounce_rate=None, searches_with_exit=0, exits=0)
     assert len(dashboard["series"]) == 7 and sum(row["searches"] for row in dashboard["series"]) == 1
@@ -867,9 +908,177 @@ def test_public_day_is_rolling_and_unknown_ratios_are_null(monkeypatch, postgres
     m = data["overview"]
     assert (m["searches"], m["no_match_rate"], m["clarify"], m["p50_ms"], m["p95_ms"]) == (3, 0.5, 1, 30, 48)
     assert sum(day["searches"] for day in data["series"]) == 3
-    for resource in ("products", "commerce"):
+    for resource in ("products", "commerce", "hourly"):
         r = http.get(f"/api/v1/analytics/public/{resource}", params={"days": 1, "as_of": period["to"]})
         assert r.json()["period"] == period
+
+
+def test_public_demo_generates_repeatable_search_activity_without_a_database(monkeypatch):
+    http = analytics_app(monkeypatch, "1")
+    path = "/api/v1/analytics/public/demo"
+
+    def report(days, zone="UTC"):
+        response = http.get(path, params={"days": days, "timezone": zone})
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        return response.json()
+
+    week, month, long_window, day = (report(days) for days in (7, 30, 90, 1))
+    assert week == report(7)
+    assert month["series"][-7:] == week["series"]
+    assert long_window["series"][-30:] == month["series"]
+    assert datetime.fromisoformat(day["period"]["to"]) - datetime.fromisoformat(day["period"]["from"]) == timedelta(days=1)
+    for sample in (week, month, long_window, day):
+        assert sample["source"] == "demo"
+        assert sum(row["searches"] for row in sample["series"]) == sample["overview"]["searches"] > 0
+        hours = sample["hourly"]["hours"]
+        assert [row["hour"] for row in hours] == list(range(24))
+        for name in ("searches", "clicks", "quote_requests"):
+            counts = [row[name] for row in hours]
+            assert sum(counts) == sample["hourly"]["totals"][name] == sample["overview"][name] > 0
+            assert max(counts) > min(counts)
+        assert sample["overview"]["ctr"] == sample["overview"]["rendered_clicks"] / sample["overview"]["impressions"]
+        assert sample["overview"]["quote_search_rate"] == (
+            sample["overview"]["searches_with_quote_requests"] / sample["overview"]["searches"]
+        )
+        overview = sample["overview"]
+        paid = overview["searches_with_linked_purchase"]
+        assert 0 < paid <= overview["searches_with_order_status"] <= overview["searches"]
+        assert paid <= overview["linked_purchases"] <= overview["linked_orders"]
+        assert overview["linked_orders"] <= overview["clicks"] + overview["quote_requests"]
+        assert sum(row["linked_purchases"] for row in sample["series"]) == overview["linked_purchases"]
+        assert overview["paid_search_rate"] == paid / overview["searches"]
+        products = sample["products"]["items"]
+        assert products and all(item["offer_id"].startswith("demo-") for item in products)
+        assert sum(item["linked_purchases"] for item in products) == overview["linked_purchases"]
+        assert sum(item["searches_with_order_status"] for item in products) == overview["linked_orders"]
+        for item in products:
+            ordered = item["searches_with_order_status"]
+            assert item["searches_with_linked_purchase"] == item["linked_purchases"] <= ordered
+            assert item["paid_conversion"] == (item["searches_with_linked_purchase"] / ordered if ordered else None)
+    assert week["search_queries"]["no_match_queries"] and week["search_queries"]["exit_queries"]
+    moscow = report(7, "Europe/Moscow")
+    assert moscow["overview"] == week["overview"]
+    for row in week["hourly"]["hours"]:
+        moved = moscow["hourly"]["hours"][(row["hour"] + 3) % 24]
+        assert all(moved[key] == row[key] for key in ("searches", "clicks", "quote_requests"))
+
+
+def test_hourly_uses_local_event_hours_and_a_fixed_search_cohort(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    fall = datetime(2025, 11, 2, tzinfo=timezone.utc)
+    with postgres_pool.connection() as connection:
+        receipts = [record(connection, route=route) for route in ("adaptive", "adaptive", "lexical", "adaptive")]
+        times = (fall.replace(hour=5, minute=15), fall.replace(hour=6, minute=10), fall.replace(hour=7, minute=15),
+                 fall.replace(hour=8))
+        for search_id, submitted in zip(receipts, times):
+            connection.execute("UPDATE analytics_searches SET submitted_at = %s WHERE search_id = %s", (submitted, search_id))
+            connection.execute("UPDATE analytics_served_results SET registered_at = %s WHERE search_id = %s", (submitted, search_id))
+    logged = []
+    for kind, occurrence in (
+        ("click", fall.replace(hour=5)),  # before the receipt
+        ("impression", fall.replace(hour=5, minute=24)),
+        ("click", fall.replace(hour=6, minute=25)),
+        ("click", fall.replace(hour=7, minute=25)),  # same placement, later click
+        ("quote", fall.replace(hour=7, minute=30)),
+        ("quote", fall.replace(hour=8)),  # exclusive cutoff, independent placement
+    ):
+        data = event(selection(receipts[1 if occurrence.hour == 8 else 0]), kind)
+        assert http.post("/api/v1/events", json=data).is_success
+        logged.append((occurrence, data["event_id"]))
+    with postgres_pool.connection() as connection:
+        for occurrence, event_id in logged:
+            connection.execute("UPDATE analytics_events SET received_at = %s WHERE event_id = %s", (occurrence, event_id))
+
+    options = {"days": 1, "as_of": fall.replace(hour=8).isoformat(), "timezone": "America/New_York"}
+    public = http.get("/api/v1/analytics/public/hourly", params=options).json()
+    assert public["totals"] == {"searches": 3, "clicks": 1, "quote_requests": 1}
+    assert public["timezone"] == "America/New_York"
+    assert public["period"]["timezone"] == "UTC"
+    hours = public["hours"]
+    assert len(hours) == 24
+    assert hours[1] == {"hour": 1, "searches": 2, "clicks": 1, "quote_requests": 0}
+    assert hours[2] == {"hour": 2, "searches": 1, "clicks": 0, "quote_requests": 1}
+    assert hours[3] == {"hour": 3, "searches": 0, "clicks": 0, "quote_requests": 0}
+
+    private = http.get("/api/v1/analytics/hourly", headers=AUTH, params={
+        **options, "route": "adaptive", "filter_use": "with_filters", "timezone": "Asia/Kolkata",
+    }).json()
+    assert private["totals"] == {"searches": 2, "clicks": 1, "quote_requests": 1}
+    assert private["hours"][10]["searches"] == 1
+    assert private["hours"][11]["searches"] == 1 and private["hours"][11]["clicks"] == 1
+    assert private["hours"][13]["quote_requests"] == 1
+    journeys = http.get("/api/v1/analytics/journeys", headers=AUTH, params={
+        "days": 1, "as_of": options["as_of"], "stage": "click",
+    }).json()["items"]
+    trace, = journeys
+    assert datetime.fromisoformat(trace["clicked_at"]) == fall.replace(hour=6, minute=25)
+
+
+def test_hourly_spring_gap_keeps_all_24_bins(postgres_pool):
+    http = client(postgres_pool)
+    spring = datetime(2025, 3, 9, 6, 55, tzinfo=timezone.utc)
+    with postgres_pool.connection() as connection:
+        for instant in (spring, spring + timedelta(minutes=10)):
+            search_id = record(connection)
+            connection.execute("UPDATE analytics_searches SET submitted_at = %s WHERE search_id = %s", (instant, search_id))
+    data = http.get("/api/v1/analytics/hourly", headers=AUTH, params={
+        "days": 1, "as_of": (spring + timedelta(hours=1)).isoformat(), "timezone": "America/New_York",
+    }).json()
+    assert [row["hour"] for row in data["hours"]] == list(range(24))
+    assert [row["searches"] for row in data["hours"][1:4]] == [1, 0, 1]
+    assert data["totals"] == {"searches": 2, "clicks": 0, "quote_requests": 0}
+
+
+def test_public_demo_cannot_affect_reports_or_analytics_ingestion(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    with postgres_pool.connection() as connection:
+        search_id = record(connection)
+    chosen = selection(search_id)
+    for kind in ("impression", "click", "quote"):
+        assert http.post("/api/v1/events", json=event(chosen, kind)).is_success
+    assert http.post("/api/v1/events", json=event(selection(search_id, group="alternatives"), "quote")).is_success
+    order_id = uuid4()
+    paid_at = datetime.now(timezone.utc).isoformat()
+    assert http.post("/api/v1/analytics/orders", headers=ORDERS_AUTH, json={
+        **chosen, "event_id": str(uuid4()), "source": "order", "order_id": str(order_id),
+        "status": "paid", "occurred_at": paid_at,
+    }).is_success
+    assert http.post("/api/v1/analytics/order-lines", headers=ORDERS_AUTH, json={
+        "event_id": str(uuid4()), "source": "test-store", "order_id": str(order_id), "line_id": str(uuid4()),
+        "offer_id": "12", "paid_at": paid_at, "occurred_at": paid_at, "status": "paid", "currency": "RUB",
+        "net_units": 1, "net_revenue": "19.25",
+    }).is_success
+
+    summary = http.get("/api/v1/analytics/public/dashboard").json()
+    public_api = "/api/v1/analytics/public/"
+    params = {"as_of": summary["period"]["to"]}
+
+    def live_reports():
+        return {name: http.get(public_api + name, params=params).json()
+                for name in ("hourly", "products", "commerce", "search-queries")}
+
+    before = live_reports()
+    assert before["hourly"]["totals"] == {"searches": 1, "clicks": 1, "quote_requests": 2}
+    assert summary["overview"]["searches_with_quote_requests"] == 1
+    assert summary["overview"]["quote_search_rate"] == 1
+    assert before["products"]["items"][0]["linked_purchases"] == 1
+    assert before["commerce"]["items"][0]["sales"]["paid_orders"] == 1
+    sample = http.get(public_api + "demo").json()
+    assert sample["source"] == "demo" and sample["overview"]["searches"] > 1
+    assert sample["overview"]["linked_purchases"] > before["products"]["items"][0]["linked_purchases"]
+    assert sample["overview"]["paid_search_rate"] > 0
+    assert live_reports() == before
+    assert http.get(public_api + "dashboard").json()["overview"] == summary["overview"]
+    assert http.post(public_api + "demo").status_code == 405
+    with postgres_pool.connection() as connection:
+        counts = connection.execute("""
+            SELECT (SELECT count(*) FROM analytics_searches) AS searches,
+                   (SELECT count(*) FROM analytics_events) AS events,
+                   (SELECT count(*) FROM analytics_order_statuses) AS orders,
+                   (SELECT count(*) FROM analytics_sales_line_events) AS sales,
+                   (SELECT count(*) FROM analytics_review_events) AS reviews
+        """).fetchone()
+        assert counts == {"searches": 1, "events": 4, "orders": 1, "sales": 1, "reviews": 0}
 
 
 def exit_payload(search_id, session_id, *, dwell_ms=4000, engaged=False, exit_id=None):
@@ -914,28 +1123,31 @@ def test_dashboard_and_public_reports_include_exit_bounce_metrics(monkeypatch, p
     with postgres_pool.connection() as connection:
         bounced = uuid4()
         engaged = uuid4()
-        for search_id in (bounced, engaged):
+        browser_engaged = uuid4()
+        long_dwell = uuid4()
+        for search_id in (bounced, engaged, browser_engaged, long_dwell):
             analytics.record_search(connection, search_id, {"query": "office", "filters": {}, "session_id": session}, {
                 "route": "adaptive", "status": "ok", "reason": "catalog_match",
                 "primary": [{"offer_id": "12", "title": "Office"}],
             }, 1.0)
-        assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=5000, engaged=True)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=6000)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=7000)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=5000)).is_success
-        assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=20000, engaged=True)).is_success
         assert http.post("/api/v1/events", json=event(selection(engaged), "click")).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(browser_engaged, session, engaged=True)).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(long_dwell, session, dwell_ms=5000)).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(long_dwell, session, dwell_ms=20000)).is_success
 
     dashboard = http.get("/api/v1/analytics/dashboard", headers=AUTH).json()
     overview = dashboard["overview"]
-    assert (overview["exits"], overview["bounces"], overview["searches_with_exit"]) == (5, 1, 2)
-    assert overview["bounce_rate"] == 0.5
+    assert (overview["exits"], overview["bounces"], overview["searches_with_exit"]) == (6, 1, 4)
+    assert overview["bounce_rate"] == 0.25
     for series in (dashboard["series"], dashboard["routes"], dashboard["statuses"]):
         for row in series:
             assert "exits" in row and "bounces" in row and "searches_with_exit" in row and "bounce_rate" in row
 
     public = http.get("/api/v1/analytics/public/dashboard").json()
-    assert (public["overview"]["exits"], public["overview"]["bounces"], public["overview"]["bounce_rate"]) == (5, 1, 0.5)
+    assert (public["overview"]["exits"], public["overview"]["bounces"], public["overview"]["bounce_rate"]) == (6, 1, 0.25)
     assert all(name in public["overview"] for name in ("bounces", "bounce_rate", "exits"))
     assert all(name in day for day in public["series"] for name in ("bounces", "bounce_rate", "exits"))
 

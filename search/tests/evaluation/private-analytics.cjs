@@ -31,7 +31,8 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     await page.route("**/*", async request => {
       const parsed = new URL(request.request().url());
       if (parsed.pathname === "/analytics/private") return request.fulfill({ path: path.join(web, "analytics.html") });
-      if (["/static/site.css", "/static/analytics.js", "/static/analytics-chart.js", "/static/analytics-chart.css"].includes(parsed.pathname)) {
+      if (["/static/site.css", "/static/analytics.js", "/static/analytics-chart.js", "/static/analytics-hourly.js",
+        "/static/analytics-chart.css", "/static/favicon.svg"].includes(parsed.pathname)) {
         return request.fulfill({ path: path.join(web, path.basename(parsed.pathname)) });
       }
       const name = parsed.pathname.split("/").at(-1);
@@ -63,6 +64,13 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
         case "products":
           return request.fulfill({ json: { period, view: params.view, sort: params.sort,
             low_sample_threshold: 10, items: [params.view === "position" ? offer : { ...offer, result_group: null, position: null }] } });
+        case "hourly":
+          return request.fulfill({ json: { period: { ...period, days: +params.days }, timezone: params.timezone,
+            totals: { searches: 5, clicks: 2, quote_requests: 0 },
+            hours: Array.from({ length: 24 }, (_, hour) => ({
+              hour, searches: hour === 16 ? 5 : 0, clicks: hour === 17 ? 2 : 0, quote_requests: 0,
+            })),
+          } });
         case "commerce":
           return request.fulfill({ status: 503 });
         case "journeys":
@@ -74,6 +82,7 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     });
 
     await page.goto(url);
+    assert.equal(await page.locator('link[rel="icon"]').evaluate(node => new URL(node.href).pathname), "/static/favicon.svg");
     assert.equal(requests.length, 0);
     await page.locator("#route").selectOption("hybrid");
     await page.locator("#filter-use").selectOption("with_filters");
@@ -95,6 +104,14 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     assert.match(await page.locator("#report-period").textContent(), /UTC.*Гибридный поиск.*С фильтрами/);
     assert.match(await page.locator("#freshness").textContent(), /Более суток/);
     assert.deepEqual(await page.locator(".loss-list strong").allTextContents(), ["1", "2", "1", "1"]);
+    await page.locator("#hourly-timezone").selectOption("Asia/Irkutsk");
+    await page.locator("#hourly-period").getByText(/Asia\/Irkutsk/).waitFor();
+    const hourly = requests.findLast(entry => entry.name === "hourly");
+    assert.equal(hourly.auth, "Bearer " + token);
+    assert.deepEqual(hourly.params, {
+      days: "7", route: "hybrid", filter_use: "with_filters", as_of: period.to, timezone: "Asia/Irkutsk",
+    });
+    assert.equal(await page.locator("#hourly-chart").getByRole("radio").nth(16).isChecked(), true);
     const graph = page.locator("#private-chart");
     const mark = graph.locator(".analytics-chart-mark");
     const points = graph.getByRole("radio");
@@ -195,6 +212,7 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     await page.getByText("Доступ отклонён.", { exact: false }).waitFor();
     assert.equal(await page.locator("#dashboard").isVisible(), false);
     assert.equal(await page.locator("#overview").textContent(), "");
+    assert.equal(await page.locator("#hourly-chart").textContent(), "");
     assert.equal(await page.locator("#token").inputValue(), "");
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
     assert.equal(page.url(), url);

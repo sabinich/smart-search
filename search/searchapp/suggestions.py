@@ -9,6 +9,7 @@ from .category_overview import CategoryOverview
 from .inventory_selection import stem
 from .topics import Topic
 from .guidance import is_repeated_input
+from .model_diversity import model_code_for_generic_title
 from .normalize import one_edit, known_name_prefixes, layout_candidates, recovery_candidates, text_key
 from .offers import CATALOG_FAMILY_TITLES, ELIGIBLE
 
@@ -352,7 +353,7 @@ def diverse_browse_rows(rows, *, distinct=False):
         code = _COLOR_CODE.search(title)
         if code and len(codes[row["vendor"], row["category_id"], code[1]]) >= 3:
             title = title[:code.start(2)] + title[code.end(2):]
-        model = (row["vendor"], row["category_id"], title)
+        model = (row["vendor"], row["category_id"], model_code_for_generic_title(row) or title)
         if row["kind"] == "hardware" and model in models:
             variants.append(row)
         else:
