@@ -8,6 +8,7 @@ from math import log1p
 from .normalize import text_key
 from .family_identity import FamilyNames
 from .inventory_selection import InventorySelection
+from .property_graph import PropertyGraph
 from .offer_evidence_index import EvidenceIndex
 from .offer_attributes import requested_capabilities
 from .structured_facets import Condition, conflicting_values, eligible_values, requested_values
@@ -202,6 +203,8 @@ class OfferTaskIndex:
         rows = conn.execute("""
             SELECT o.offer_id,o.category_id,coalesce(o.quality_details->>'search_title',o.title) AS title,
                    o.vendor,o.vendor_code,o.attributes,o.quality_status,o.quality_details,
+                   (SELECT jsonb_object_agg(a.key,a.value) FROM jsonb_each(o.attribute_units) a
+                    WHERE o.raw_attributes IS NULL OR o.raw_attributes->a.key = o.attributes->a.key) AS attribute_units,
                    CASE WHEN o.quality_status IS NULL THEN o.description ELSE o.index_description END AS description,
                    o.available,c.name AS category_name,
                    coalesce(o.price > 0, false) AS priced,
@@ -228,6 +231,7 @@ class OfferTaskIndex:
 
         offer_values = {r.offer_id: r.values for r in records}
         selection = InventorySelection(rows, offer_values)
+        selection.properties = PropertyGraph(rows, snapshot["sha256"])
         selection.evidence = EvidenceIndex(rows, selection, offer_values)
         family_names = FamilyNames(conn.execute("""
             SELECT doc_key,title,vendor FROM search_documents WHERE kind='software' AND doc_key LIKE 'family:%'

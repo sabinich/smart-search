@@ -32,6 +32,9 @@ class Settings:
     assistant_key: str | None = None
     assistant_auto: bool = False
     public_analytics: bool = False
+    property_planner_url: str | None = None
+    property_planner_model: str = ""
+    property_planner_timeout: float = 5.0
 
     @classmethod
     def from_env(cls):
@@ -66,6 +69,9 @@ class Settings:
             db_pool_size=max(2, int(os.getenv("SOFTLINE_DB_POOL_SIZE", "5"))),
             allowed_origins=tuple(origin.strip() for origin in os.getenv("SOFTLINE_ALLOWED_ORIGINS", "").split(",") if origin.strip()),
             glossary=glossary,
+            property_planner_url=os.getenv("SOFTLINE_PROPERTY_PLANNER_URL"),
+            property_planner_model=os.getenv("SOFTLINE_PROPERTY_PLANNER_MODEL", ""),
+            property_planner_timeout=max(0.25, min(10, float(os.getenv("SOFTLINE_PROPERTY_PLANNER_TIMEOUT", "5")))),
             assistant_url=os.getenv("SOFTLINE_ASSIST_URL"),
             assistant_timeout=max(0.25, min(15.0, float(os.getenv("SOFTLINE_ASSIST_TIMEOUT", "8")))),
             assistant_key=secret("SOFTLINE_ASSIST_KEY"),
