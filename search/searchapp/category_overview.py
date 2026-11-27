@@ -11,11 +11,15 @@ from .topics import Topic
 
 
 _WORD = re.compile(r"[а-яa-z0-9]+")
-_CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}")
+_CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,7}")
 _OS = re.compile(r"операционные системы\b")
 _OS_RELEASE_SECTION = re.compile(r"^([a-z]{3,}) (\d{1,4}(?:\.\d+)?):\s*лицензи[ия]")
 _BASE = ("полная версия", "базовая", "full", "подписка", "oem", "esd", "дистрибутив")
 _GENERIC_HEADS = re.compile(r"^(?:аксессуар|систем|устройств|оборудован|комплект|расходн|проч|набор|товар|материал|средств)")
+_MIXED_ASSORTMENT = re.compile(
+    r"^(?:прочие аксессуары|аксессуары(?: |$)|расходные материалы|сумки и чехлы|"
+    r"опции к |серверные опции|шасси и платформы|источники питания для ноутбуков|"
+    r"3d расходники|чехлы для смартфонов|аккумуляторы и батареи для компьютерной техники)")
 _ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
 
 _WORKSTATION_HOST = re.compile(r"\s+(?P<context>(?:для|на|под)\s+(?:пк|ноутбук(?:а)?|компьютер(?:а)?|рабоче[йю] станци[ию]))$")
@@ -33,6 +37,11 @@ _ENGLISH_TYPES = {
 }
 # The retailer files this dedicated Unifying receiver in the Bluetooth section.
 # https://www.logitech.com/en-us/shop/p/unifying-receiver-usb.910-005235
+_SECTION_PRODUCTS = {
+    _words("Холодильники"): r"^(?:встраиваем[а-я]*|отдельностоящ[а-я]*) холодильник\M",
+    _words("Внешние аккумуляторы"): r"^(?:внешн[а-я]*|мобильн[а-я]*|портативн[а-я]*) аккумулятор|^power bank",
+    _words("Электропилы"): r"^(?:электропила|(?:цепная|циркулярная|сабельная|торцовочная) пила)\M",
+}
 _SECTION_EXCLUSIONS = {
     _words("Адаптеры Bluetooth"): ("logitech|910-005933",),
 }
@@ -77,6 +86,7 @@ class Overview(Topic):
         section = self.label if self.exact_section else ""
         params = {**params, "primary_pattern": params["topic_title"], "section_label": section,
                   "english_label": _english_label(section), "topic_title": "",
+                  "mixed_assortment": bool(_MIXED_ASSORTMENT.search(text_key(section))),
                   "excluded_products": list(_SECTION_EXCLUSIONS.get(_words(section), ()))}
         return conn.execute(f"""
             WITH representative AS (
@@ -84,18 +94,22 @@ class Overview(Topic):
                 FROM catalog_offers o JOIN catalog_categories c USING(category_id)
                 WHERE {ELIGIBLE}
                   AND NOT (concat_ws('|', lower(o.vendor), o.vendor_code_norm) = ANY(%(excluded_products)s::text[]))
-                  AND (o.title_norm ~* %(primary_pattern)s OR (
+                  AND (o.title_norm ~* %(primary_pattern)s OR %(mixed_assortment)s OR (
                     %(section_label)s <> '' AND o.kind='hardware'
                     AND o.title_norm !~* '^(аксессуар|опция|комплектующ|запчаст|чехол|ремкомплект|расходник)'
                     AND o.title_norm !~* '\\m(для|совместим[а-я]*|compatible|for)\\M'
-                    AND to_tsvector('pg_catalog.russian', concat_ws(' ', o.title_norm,
+                    AND (to_tsvector('pg_catalog.russian', concat_ws(' ', o.title_norm,
                         o.attributes->>'Тип устройства', o.attributes->>'Тип товара',
                         (regexp_split_to_array(left(o.index_description,180), '[•;]| для | for | совместим'))[1]))
                         @@ (plainto_tsquery('pg_catalog.russian', %(section_label)s)
                             || plainto_tsquery('pg_catalog.russian', %(english_label)s))
+                       OR (o.vendor_code_norm ~ '[0-9]'
+                           AND length(o.title_norm) <= 65
+                           AND position(split_part(o.vendor_code_norm,'/',1) in o.title_norm) > 0
+                           AND NOT o.title_norm ~* '\\m(?:чехол|корпус|сумка|кронштейн|запчасть|адаптер)\\M'))
                   ))
-                  AND NOT coalesce(o.quality_details->'warnings','[]'::jsonb)
-                          @> '[{{"code":"accessory_or_kit"}}]'::jsonb
+                  AND (%(mixed_assortment)s OR NOT coalesce(o.quality_details->'warnings','[]'::jsonb)
+                          @> '[{{"code":"accessory_or_kit"}}]'::jsonb)
                 ORDER BY o.doc_key,
                     CASE WHEN o.license_type IN ('полная версия','full','базовая','oem') THEN 0
                          WHEN o.license_type = 'подписка' THEN 1 ELSE 2 END,
@@ -142,7 +156,7 @@ class CategoryOverview:
             head = re.split(r"\bдля\b", text_key(name))[0]
             for part in re.split(r"[,;]| и ", head.split("(")[0]):
                 words = _words(part)
-                if not 1 <= len(words) <= 4 or any(len(w) < 2 for w in words):
+                if not 1 <= len(words) <= 8 or any(len(w) < 2 and w != "и" for w in words):
                     continue
                 item = (cid, name, kind, _prefix(part))
                 self.entries[words].add(item)
@@ -153,8 +167,10 @@ class CategoryOverview:
                     self.entries[_words(abbreviation)].add(item)
             label = text_key(name).split("(")[0].strip()
             full, short = _words(label), _words(head)
-            if " для " in label and 2 <= len(full) <= 4 and short and _CLASS_QUERY.fullmatch(label):
+            if 2 <= len(full) <= 8 and short and _CLASS_QUERY.fullmatch(label):
                 self.entries[full].add((cid, name, kind, _prefix(head)))
+                if pattern := _SECTION_PRODUCTS.get(full):
+                    self.entries[full].add((cid, name, kind, pattern))
         names = {cid: name for cid, name, _ in categories}
         for topic in topics.values():
             label = _words(topic.label)
@@ -166,7 +182,7 @@ class CategoryOverview:
         self.folded = defaultdict(set)
         self.class_neighbors = defaultdict(set)
         for words, choices in self.entries.items():
-            if len(words) > 1 or all(len(word) >= 5 for word in words):
+            if len(words) > 1 or all(len(word) >= 4 for word in words):
                 surfaces = {words}
                 surfaces.update(tuple(_WORD.findall(text_key(name))) for _, name, _, _ in choices
                                 if _words(name) == words)
@@ -203,15 +219,15 @@ class CategoryOverview:
         options = {_words(proposal.query) for proposal in layout_candidates(literal)
                    if _CLASS_QUERY.fullmatch(text_key(proposal.query))}
         surface = tuple(_WORD.findall(literal)) if words else ()
-        if 2 <= len(surface) <= 4:
+        if 2 <= len(surface) <= 8:
             for i, word in enumerate(surface):
                 options.update(_words(" ".join((*surface[:i], suggestion.query, *surface[i+1:])))
                                for suggestion in layout_candidates(word))
         folded = alias_key(literal)
-        if len(folded) >= 6 and _CLASS_QUERY.fullmatch(literal):
+        if len(folded) >= 5 and _CLASS_QUERY.fullmatch(literal):
             options.update(self.folded.get(folded, ()))
             options.update(self.folded.get(alias_key(" ".join(words)), ()))
-        if 2 <= len(surface) <= 4:
+        if 2 <= len(surface) <= 8:
             for form in {surface, words}:
                 for i, word in enumerate(form):
                     if len(word) >= 3 and word.isalpha():

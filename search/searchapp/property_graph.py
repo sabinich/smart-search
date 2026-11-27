@@ -26,7 +26,11 @@ _FILLER = set(
     "на замену замена старому старой раздел раздела подбора "
     "если где продаже такими параметрами подходят доступны доступные критерии заказа".split()
 )
-_SKIP = set("тип продукта|тип поставки|артикул|быстрый выбор|примечания|комплект поставки".split("|"))
+_SKIP = set("тип продукта|тип поставки|артикул|быстрый выбор|примечания|комплект поставки|warning".split("|"))
+_HEADINGS = ("условия", "требования", "параметры", "характеристики", "спецификация")
+_HEADING = re.compile(r"(?:[.;]\s*|\n|,\s+)([а-я]{5,17})\s*[:—]\s*")
+_CONJUNCTION = re.compile(r";|,\s+|\b(?:и|а также|при этом)\b")
+_PURCHASE = ("нужны", "нужен", "нужна", "нужно", "ищу", "ищем", "купить", "подберите", "выбрать")
 _IDENTIFIER_FIELD = re.compile(
     r"\b(?:интерфейс\w*|протокол\w*|стандарт\w*|раз[ъь]ем\w*|совместим\w*|"
     r"модел\w*|артикул\w*|партномер\w*|платформ\w*|сокет\w*)\b"
@@ -71,7 +75,7 @@ def _single_word_typo(words, phrase):
 
 
 def _quantity(tokens):
-    if len(tokens) not in (1, 2) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", tokens[0]):
+    if not 1 <= len(tokens) <= 6 or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", tokens[0]):
         return None
     if len(tokens) == 1:
         return "", Decimal(tokens[0])
@@ -185,6 +189,12 @@ class PropertyGraph:
         # Short product names, single facets and disjunctions retain their usual search route.
         if len(tokens) < 6 or "или" in tokens or "кроме" in tokens or "вместо" in tokens:
             return None
+        heading = next((m for m in _HEADING.finditer(text_key(query))
+                        if any(m[1] == word or one_edit(m[1], word) for word in _HEADINGS)), None)
+        if heading:
+            text = text_key(query)
+            if explicit := self._explicit_match(_tokens(text[:heading.start()]), text[heading.end():]):
+                return explicit
         words = _words(tokens)
         brands = [
             (i, phrase, v)
@@ -247,6 +257,89 @@ class PropertyGraph:
             if bound is not None:
                 found.append(bound)
         return found[0] if len(found) == 1 else None
+
+    def _explicit_match(self, lead, body):
+        """Bind fields in a labeled list without treating values as new fields or brands."""
+        if not lead:
+            return None
+        if any(lead[0] == word or (len(lead[0]) >= 4 and one_edit(lead[0], word)) for word in _PURCHASE):
+            lead = lead[1:]
+        body_words = _tokens(body)
+        if not lead or not body_words or not 1 <= len(lead) <= 8:
+            return None
+        lead_words = _words(lead)
+        scopes = []
+        for cid, label in self.categories.items():
+            if len(label) > len(lead):
+                continue
+            for at in range(len(lead) - len(label) + 1):
+                phrase = lead_words[at:at + len(label)]
+                if phrase != label and not _single_word_typo(lead[at:at + len(label)], _tokens(self.category_names[cid])):
+                    continue
+                remainder = lead[:at] + lead[at + len(label):]
+                vendors = self.brands.get(remainder) if remainder else (None,)
+                for vendor in vendors or ():
+                    if self.members(vendor, cid):
+                        scopes.append((phrase == label, cid, vendor))
+        exact = {(cid, vendor) for direct, cid, vendor in scopes if direct}
+        choices = exact or {(cid, vendor) for _, cid, vendor in scopes}
+        if len(choices) != 1:
+            return None
+        cid, vendor = next(iter(choices))
+        fields = self.fields(vendor, cid)
+        field_names = {key: _tokens(key) for key in fields}
+        ends = [(sep.start(), sep.end()) for sep in _CONJUNCTION.finditer(body)][-20:]
+
+        @lru_cache(maxsize=None)
+        def read(position):
+            prefix = _tokens(body[position:])
+            exact_fields, repaired_fields = [], []
+            for key, name in field_names.items():
+                if len(prefix) <= len(name):
+                    continue
+                presented = prefix[:len(name)]
+                if _words(presented) == _words(name):
+                    exact_fields.append((key, len(name)))
+                elif _single_word_typo(presented, name):
+                    repaired_fields.append((key, len(name)))
+            matches = exact_fields or repaired_fields
+            if not matches:
+                return ()
+            width = max(size for _, size in matches)
+            if sum(size == width for _, size in matches) != 1:
+                return ()
+            key = next(key for key, size in matches if size == width)
+            readings = []
+            for end, after in [*(pair for pair in ends if pair[0] > position), (len(body), None)]:
+                value = _tokens(body[position:end])[width:]
+                if not value:
+                    continue
+                bound = self._bind(value, fields[key], identifier=bool(_IDENTIFIER_FIELD.search(text_key(key))))
+                if bound is None:
+                    if set(value) & {"не", "без", "кроме"}:
+                        continue
+                    # The buyer provided a real field and an unseen value.
+                    # Return an empty intersection instead of dropping the field.
+                    bound = set(), range(len(value))
+                ids, used = bound
+                if any(w not in {"-", "/"} for i, w in enumerate(value) if i not in used):
+                    continue
+                for tail in read(after) if after is not None else ((),):
+                    if not any(key == rest[0] for rest in tail):
+                        readings.append(((key, frozenset(ids), " ".join(value)), *tail))
+            if not readings:
+                return ()
+            most_fields = max(map(len, readings))
+            return tuple(reading for reading in readings if len(reading) == most_fields)[:2]
+
+        parses = read(0)
+        if len(parses) != 1 or len(parses[0]) < 2:
+            return None
+        parsed = parses[0]
+        offers = tuple(sorted(set.intersection(*(set(ids) for _, ids, _ in parsed))))
+        labels = tuple(key for key, _, _ in parsed)
+        return PropertyMatch(cid, vendor, offers, labels, self.revision,
+                             named_fields=True, category_name=self.category_names[cid])
 
     def _match_category(self, query, tokens, words, brands, brand, ci, label, cid, *, allow_implicit):
         used = set(range(ci, ci + len(label)))
@@ -325,6 +418,15 @@ class PropertyGraph:
     @staticmethod
     def _bind(segment, values, *, identifier=False):
         bare = tuple(w for w in segment if w != "-")
+        # An observed literal value can express an absence (e.g. no mount).
+        # Unseen negatives still fail closed below.
+        first, last = 0, len(segment)
+        while first < last and segment[first] in _FILLER:
+            first += 1
+        while last > first and segment[last-1] in _FILLER:
+            last -= 1
+        if segment[first:last] in values:
+            return values[segment[first:last]], range(first, last)
         if identifier:
             if "не" in bare or "без" in bare:
                 return None
@@ -341,10 +443,10 @@ class PropertyGraph:
                 continue
             i = indices[0]
             start = i + len(op.split())
-            for width in (2, 1):
+            for width in (5, 4, 3, 2, 1):
                 seq = segment[start : start + width]
                 value = _quantity(seq)
-                if value is None or (len(seq) == 2 and seq[-1] in _FILLER):
+                if value is None or (len(seq) > 1 and seq[-1] in _FILLER):
                     continue
                 comparable = [
                     (num[1], ids)
@@ -381,7 +483,7 @@ class PropertyGraph:
                               if (known := _quantity(terms)) and known[0] == quantity[0]]
                 if comparable:
                     return set().union(*(ids for known, ids in comparable if known == quantity)), positions
-            elif all(re.fullmatch(r"[а-я]+", word) for word in value_tokens):
+            elif any(word.isalpha() and len(word) >= 4 for word in value_tokens):
                 recovered = [ids for terms, ids in values.items() if _single_word_typo(value_tokens, terms)]
                 if len(recovered) == 1:
                     return recovered[0], positions

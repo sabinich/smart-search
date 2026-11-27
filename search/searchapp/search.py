@@ -13,13 +13,14 @@ from .analogs import analogous_offers
 from .catalog_addons import catalog_addons
 from .catalog_intent import catalogue_topics, focused_terms, requested_text, requests_software
 from .family_identity import conflicting_purchases, identity_releases
+from .function_intent import function_requirements, function_topic
 from .encoder import vector_literal
 from .graph import recommend, recommend_bought_together
 from .guidance import dead_end_guidance, is_repeated_input, is_unspecified_product_request
 from .hardware_purposes import purpose_topics
 from .hardware_specs import conflicting_screen_sizes, parse_requested_specs
 from .hardware_topics import HARDWARE_TOPICS, hardware_request, hardware_subject, typed_purchase_topic
-from .model_diversity import diversify
+from .model_diversity import diversify, model_code_for_generic_title
 from .normalize import Recovery, compact_query, composed_variant_terms, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, structured_code, text_key, tokens
 from .offer_retrieval import OfferDemand, demand_topic, offer_demand
 from .offers import ELIGIBLE as _ELIGIBLE, OFFER_COLUMNS as _OFFER_COLUMNS
@@ -144,6 +145,14 @@ WHERE o.doc_key = ANY(%(family_docs)s) AND {OFFER_FILTERS}
 ORDER BY o.doc_key, CASE WHEN o.license_type IN ('полная версия','базовая','full') THEN 0 ELSE 1 END,
 CASE WHEN o.title_norm ~ '\\m(?:education|educational|академическая|mobile server|upgrade|обновление|продление|модуль|техподдержка)\\M' THEN 1 ELSE 0 END,
 length(o.title_norm), o.available DESC, o.price ASC NULLS LAST, o.offer_id
+"""
+_VERBATIM_OFFER = f"""
+SELECT {_OFFER_COLUMNS}
+FROM catalog_offers o JOIN catalog_categories c USING(category_id)
+WHERE o.doc_key = %(named_doc)s AND {OFFER_FILTERS}
+  AND btrim(regexp_replace(o.title_norm, '[^[:alnum:]]+', ' ', 'g')) = %(name_signature)s
+ORDER BY o.available DESC, o.price ASC NULLS LAST, o.offer_id
+LIMIT 1
 """
 _SUPPLIER_TITLES = f"""
 WITH hit AS MATERIALIZED (
@@ -373,8 +382,12 @@ def _cards(rows, limit, reason):
     result = []
     seen = set()
     for row in rows:
+        display = row
         if row["kind"] == "hardware":
-            keys = {("title", row["title_norm"]), ("url", row["url"])}
+            model = model_code_for_generic_title(row)
+            keys = {("title", model or row["title_norm"]), ("url", row["url"])}
+            if model:
+                display = {**row, "title": f'{row["title"]} · {model.upper()}'}
             if code := row.get("model_identity"):
                 keys.add(("sku", text_key(row["vendor"]), code))
         else:
@@ -383,7 +396,7 @@ def _cards(rows, limit, reason):
         seen.update(keys)
         if repeated:
             continue
-        result.append(mark_promotion({**public_offer(row), "reason": reason}))
+        result.append(mark_promotion({**public_offer(display), "reason": reason}))
         if len(result) == limit:
             break
     return result
@@ -1066,9 +1079,25 @@ def supplementary_groups(conn, primary, alternatives, filters, query="", limit=4
         return groups
     target_scope = search_parameters(conn, interpret(""), filters, inventory="priced") if filters else None
     supplemental = _supplemental_offers(conn, primary, target_scope, query=query)
-    supplemental.sort(key=lambda item: offer_promotion(item) is None)
     sources = {item["offer_id"]: item for item in primary}
+    # Fill an actual dependency before an optional cable. An active campaign
+    # breaks ties between eligible options; catalog price alone is not margin.
+    supplemental.sort(key=lambda item: (
+        item.get("relation") not in {"compatible_with", "bought_together"},
+        offer_promotion(item) is None,
+    ))
     occupied = {item["doc_key"] for item in chain(primary, alternatives)}
+    purposes = {section: set() for section in groups}
+    first, postponed = [], []
+    for item in supplemental:
+        purpose = (item.get("evidence_detail") or {}).get("rule") or item.get("category_id")
+        section = "bought_together" if item.get("relation") == "bought_together" else "complements"
+        if purpose and purpose in purposes[section]:
+            postponed.append(item)
+        else:
+            first.append(item)
+            purposes[section].add(purpose)
+    supplemental = [*first, *postponed]
     for item in supplemental:
         source = sources.get(item["source_offer_id"])
         if source is None or not item.get("offer_id") or item["doc_key"] in occupied:
@@ -1230,6 +1259,28 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
     if incompatible_factory_os(intent.literal) or conflicting_screen_sizes(intent.literal):
         result.update(status="clarify", reason="conflicting_constraints", route="clarify")
         return finish()
+    catalog_names = getattr(offer_index, "catalog_names", None)
+    if (catalog_names and filters.get("kind") != "hardware" and not intent.explicit_code
+            and not structured_code(intent.exact_code) and (named := catalog_names.find(query))):
+        scope = effective_filters(interpret(""), {**filters, "kind": "software"},
+                                  {key: value for key, value in intent.filters.items()
+                                   if key in {"min_price", "max_price", "available"}})
+        if scope is not None:
+            params = search_parameters(conn, interpret(""), scope, inventory=inventory)
+            rows = conn.execute(_VERBATIM_OFFER, {
+                **params, "named_doc": named.doc_key,
+                "name_signature": " ".join(re.findall(r"[^\W_]+", text_key(named.title))),
+            }).fetchall()
+            if rows:
+                result.update(status="ok", reason="catalog_match", route="catalog_title", primary_total=len(rows))
+                result["primary"] = _primary_page(result, rows, limit, "Название и условия совпадают с карточкой")
+                result["facets"] = _facet_values(result["primary"])
+                if named.corrected:
+                    result["correction"] = {"query": named.title, "label": named.title}
+                # Pagination of other offers in this family needs the original
+                # query to be resolved and checked, like any other family search.
+                add_supplements(conn, result, filters, intent.literal)
+                return finish()
     if (intent.kind == "software" and not intent.filters and "kind" not in filters
             and not intent.explicit_code):
         purchase = requested_text(task_frames(intent.literal).goal)
@@ -1281,6 +1332,35 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         else:
             result.update(reason="no_eligible_offers", route="clarify")
         return finish()
+    if (not intent.explicit_code and not structured_code(intent.exact_code)
+            and not (procurement.get("supplier") or procurement.get("quoted"))
+            and (function := function_topic(query)) and filters.get("kind", function.kind) == function.kind):
+        # Merely mentioning the current server or scanner does not make the
+        # requested software an equipment purchase.
+        scope = {**resolved, "kind": function.kind}
+        params = search_parameters(conn, replace(intent, kind=function.kind, equipment_only=False), scope,
+                                   inventory=inventory)
+        params.update(equipment=None)
+        deadline = started + settings.query_budget_ms / 1000
+        conditions = function_requirements(function, query)
+        demand = offer_demand(query) if function.kind == "hardware" else OfferDemand()
+        if conditions:
+            demand = replace(demand, values=(*demand.values, *conditions))
+        if demand.hard:
+            rows, proven = (_fact_offers(conn, params, function, False, offer_index, query, None, demand,
+                                        deadline=deadline) if offer_index is not None else ([], params))
+            if not rows:
+                result.update(reason="no_eligible_offers", route="clarify")
+                return finish()
+        else:
+            rows, proven = _topic_offers(conn, params, function, False, deadline=deadline, allow_outside_scope=False)
+        if rows:
+            result["primary"] = _primary_page(result, rows, limit, function.label)
+            result.update(status="ok", reason="catalog_match", route="catalog_capability",
+                          facets=_facet_values(result["primary"]))
+            family_counts(conn, result["primary"], proven)
+            add_supplements(conn, result, filters, intent.literal)
+            return finish()
     selector = getattr(offer_index, "inventory_selection", None)
     if selector and not intent.explicit_code and resolved.get("kind") != "software":
         # The snapshot proves the offer-level conjunction. Live SQL rechecks price,

@@ -293,7 +293,8 @@ def test_exact_compatible_match_through_postgresql_queries():
     fixture = json.dumps(records, default=str)
     source_relation = """
         WITH catalog_offers AS (
-            SELECT * FROM jsonb_to_recordset(%(fixture)s::jsonb) AS offer(
+            SELECT offer.*, lower(vendor_code) AS vendor_code_norm
+            FROM jsonb_to_recordset(%(fixture)s::jsonb) AS offer(
                 offer_id text, doc_key text, family_id text, title text, vendor text, vendor_code text,
                 category_id text, kind text, available bool, price numeric, currency text, url text,
                 image_url text, attributes jsonb, license_type text, duration text, searchable bool
@@ -404,3 +405,16 @@ def test_input_mini_hdmi_never_proves_a_full_size_output_and_contradictory_rj45_
         "Тип входного разъема": ["штекер"], "Тип выходного разъема": ["штекер"],
     })
     assert catalog_addons(Catalog([switch], [patch]), [{"offer_id": "switch"}]) == []
+
+
+def test_active_power_renegotiates_standard_and_rejects_passive_or_underpowered_switch():
+    from searchapp.catalog_addons import _active_poe, _access_point
+
+    assert _active_poe({"ПредоставлениеPoE": ["PoE (IEEE 802.3af)"]}) == {"af"}
+    assert _active_poe({"Предоставление PoE": ["PoE+ (802.3at)"]}) == {"af", "at"}
+    assert not _active_poe({"Предоставление PoE": ["Passive PoE 24 V"]})
+    assert not _active_poe({"Предоставление PoE": ["Без 802.3at"]})
+    assert _access_point({"vendor": "TP-LINK", "vendor_code": "EAP115", "title": "Точка доступа TP-LINK EAP115"}) == "af"
+    assert _access_point({"vendor": "TP-LINK", "vendor_code": "EAP660 HD", "title": "Точка доступа TP-LINK EAP660"}) == "at"
+    assert not _access_point({"vendor": "TP-LINK", "vendor_code": "EAP110", "title": "Точка доступа TP-LINK EAP110"})
+    assert not _access_point({"vendor": "TP-LINK", "vendor_code": "EAP115", "title": "Инжектор для точки доступа EAP115"})

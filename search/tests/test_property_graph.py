@@ -262,3 +262,27 @@ def test_category_name_inside_field_is_not_a_second_purchase_without_vendor():
     match = index.match("Щупы, если нужны тип монитора LCD и материал медь")
     assert match is not None and match.ids == ("lead",)
     assert index.match("Щупы и мониторы, тип монитора LCD и материал медь") is None
+
+
+def test_explicit_property_list_keeps_brands_and_field_words_inside_values():
+    rows = [device(oid, material="медь", length="1", unit="м", color="черный") for oid in ("a", "b")]
+    rows[0].update(category_id="rack", category_name="Rack-серверы", attributes={
+        "Контроллер дисков": ["LSI MegaRAID 9361-24i"],
+        "Интерфейсы": ["Тревожный интерфейс"],
+        "Крепление": ["Без крепления"],
+    })
+    rows[1].update(category_id="controllers", category_name="Контроллеры", vendor="LSI", attributes={})
+    index = PropertyGraph(rows, "snapshot-1")
+    match = index.match("Нжуны Rack-серверы. Требованя: Контроллер дисков LSI MegaRAID 9361-24i и "
+                        "Интерфейсы тревожный интерфейс и Крепление без крепления")
+    assert match.ids == ("a",)
+    assert match.vendor is None
+    absent = index.match("Нужны Rack-серверы. Параметры: Контроллер дисков LSI MegaRAID 9361-16i и "
+                         "Интерфейсы тревожный интерфейс")
+    assert absent.ids == ()
+
+
+def test_explicit_unit_is_not_inferred_from_a_bare_number():
+    index = graph()
+    assert index.match("Щупы. Параметры: длина 100 см; цвет черный").ids == ("c",)
+    assert index.match("Щупы. Параметры: длина 80 см; цвет черный").ids == ("b",)
