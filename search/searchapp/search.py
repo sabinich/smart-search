@@ -774,7 +774,8 @@ def _recover(conn, query, intent, params, filters, *, missing, deadline):
         if term in seen:
             continue
         seen.add(term)
-        repaired["term"] = term
+        if term != repaired["term"]:
+            repaired = _with_layout(conn, repaired, term)
         rows = conn.execute(_LEXICAL, repaired).fetchall()
         best = _matching_names(rows, _product_term(term, repaired)) or _version_candidates(conn, repaired)
         if best:
@@ -822,6 +823,8 @@ def _with_layout(conn, params, term):
 
 def _layout_term(conn, term):
     """Build an OR alternative from words that are wrong-layout catalogue terms."""
+    if conn is None:
+        return term
     probes = {word for word in tokens(term) if len(word) >= 4 and word.isalpha()}
     for word in tuple(probes):
         for candidate in layout_candidates(word):
