@@ -10,6 +10,12 @@
     - name: restart nginx
       ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
   tasks:
+    - name: Check whether the search preview serves the root route
+      ansible.builtin.stat:
+        path: "{{ forge_root }}/releases/softline-preview-20261127/active"
+      register: search_preview
+      tags: always
+
     - name: Ensure infrastructure directories exist
       ansible.builtin.file:
         path: "{{ item }}"

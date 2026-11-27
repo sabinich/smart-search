@@ -72,3 +72,5 @@ ssh root@forge.sabini.ch 'docker compose version; fail2ban-client status sshd'
 ```
 
 Ansible подключается как `root` по ключу. Секреты в плейбуке не хранятся.
+
+[Поставка поискового каталога на Forge](search-preview/README.md)

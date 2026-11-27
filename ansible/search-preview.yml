@@ -1,0 +1,48 @@
+- name: Stage Softline search on Forge
+  hosts: forge
+  gather_facts: false
+  vars:
+    infra: /opt/forge-infra
+    release: /opt/forge-infra/releases/softline-preview-20261127
+  tasks:
+    - name: Read current operator instructions and iteration journal
+      ansible.builtin.shell: cat AGENTS.md ITERATIONS.md > /dev/null
+      args:
+        chdir: "{{ infra }}"
+      changed_when: false
+    - name: Install release service and preparation script
+      ansible.builtin.copy:
+        src: "search-preview/{{ item }}"
+        dest: "{{ release }}/{{ item }}"
+        mode: "0600"
+      loop: [preview-service.yml, prepare-preview.sh]
+    - name: Register internal service in existing Compose project
+      ansible.builtin.blockinfile:
+        path: "{{ infra }}/docker-compose.yml"
+        insertbefore: '^networks:\s*$'
+        marker: '  # {mark} managed softline preview'
+        backup: true
+        block: |2
+            softline-preview:
+              extends:
+                file: ./releases/softline-preview-20261127/preview-service.yml
+                service: preview
+              networks: [app]
+    - name: Validate Compose project
+      ansible.builtin.command: docker compose config --quiet
+      args:
+        chdir: "{{ infra }}"
+      changed_when: false
+    - name: Prepare isolated catalog and verify internal readiness
+      ansible.builtin.command:
+        argv: [bash, "{{ release }}/prepare-preview.sh"]
+    - name: Install guarded proxy switch
+      ansible.builtin.copy:
+        src: search-preview/activate-preview.sh
+        dest: "{{ release }}/activate-preview.sh"
+        mode: "0600"
+    - name: Activate root only after internal acceptance
+      ansible.builtin.command:
+        argv: [bash, "{{ release }}/activate-preview.sh"]
+      args:
+        creates: "{{ release }}/active"

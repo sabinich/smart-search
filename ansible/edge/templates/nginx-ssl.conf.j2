@@ -15,7 +15,7 @@ http {
     server_tokens off;
 
     upstream forge_app {
-        server placeholder:80;
+        server {{ 'softline-preview:8955' if search_preview.stat.exists else 'placeholder:80' }};
     }
 
     upstream assistant_app {
@@ -48,6 +48,10 @@ http {
         ssl_session_cache shared:SSL:10m;
         ssl_session_timeout 10m;
 
+{% if search_preview.stat.exists %}
+        location = /preview/ { return 302 /; }
+
+{% endif %}
         location /assistant/ {
             proxy_pass http://assistant_app/;
             proxy_set_header Host $host;

@@ -7,6 +7,12 @@
     forge_domain: forge.sabini.ch
     le_email: admin@forge.sabini.ch
   tasks:
+    - name: Check whether the search preview serves the root route
+      ansible.builtin.stat:
+        path: "{{ forge_root }}/releases/softline-preview-20261127/active"
+      register: search_preview
+      tags: always
+
     - name: Ensure infrastructure directories exist
       ansible.builtin.file:
         path: "{{ item }}"
