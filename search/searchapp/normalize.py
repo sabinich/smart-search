@@ -61,7 +61,21 @@ BACKUP_SOFTWARE = re.compile(
     r"(?:б[эе]кап\w*|backup|резервн\w+\s+копировани\w*)\b"
 )
 HARDWARE_INTENT = re.compile(r"(?:\b(?:микро)?сервер(?:а|ы|ов|ом)?\b|\b(?:rack|tower|blade)[ -]?(?:сервер|server)\w*|\bсерверн\w+\s+(?:сто[йе]к\w*|опци\w*|оборудован\w*|шасси))")
-FILLER = re.compile(r"\b(?:купить|подберите|подобрать|нуж(ен|на|но|ны)|электронн\w*|физическ\w*|архивн\w*|линейки)\b")
+FILLER = re.compile(r"\b(?:подберите|подобрать|нуж(ен|на|но|ны)|электронн\w*|физическ\w*|архивн\w*|линейки)\b")
+# Conversational noise for compact_query. Negations and the purchase intent are
+# deliberately absent: "не", "без", "нет" and "купить" carry meaning.
+CHATTER = re.compile(
+    r"\b(?:здравствуйте|добрый|день|пожалуйста|подскажите|подскажи|спасибо|благодарю|"
+    r"помогите|помоги|ребята|коллеги|где|можно|какой|какая|какое|какие|какую|каком|"
+    r"что|чего|как|когда|сколько|почему|зачем|ли|же|бы|для|на|в|во|с|со|из|к|у|от|"
+    r"до|про|о|об|по|при|за|а|но|и|или|да|хочу|хотел|ищу|посоветуйте|рекомендуйте|"
+    r"выбрать|выберите|есть|это|этот|та|те|так|уже|еще|очень|просто|мне|мы|нам|вы|"
+    r"вас|он|она|они|его|ее|их|однако|поэтому|итоге)\b",
+    re.IGNORECASE,
+)
+# Cut only build numbers: 8.3.27 -> 8.3. Years (Office 2021) and short
+# versions (5.0) are part of a SKU and stay intact.
+BUILD_VERSION = re.compile(r"\b(\d{1,4}\.\d{1,4})(?:\.\d{1,4})+\b")
 LICENSE_FILLER = re.compile(r"\b(?:лицензи(?:я|и|ю|ей|й)|продлени(?:е|я|ем|ю)|с\s+постоянной|с\s+подпиской)\b")
 _TERM_PREFIX = r"(?:на\s+|(?:срок|период)\s+(?:действия\s+)?(?:лицензии|подписки)\s*(?:[:–-]\s*)?)"
 YEAR_DURATION = re.compile(
@@ -106,12 +120,17 @@ def tokens(value: str) -> list[str]:
 
 
 def compact_query(query):
-    query = FILLER.sub(" ", query)
+    source = SPACE.sub(" ", query).strip(" ,")
+    query = FILLER.sub(" ", source)
     query = LICENSE_FILLER.sub(" ", query)
+    query = CHATTER.sub(" ", query)
+    query = BUILD_VERSION.sub(lambda match: match[1], query)
     query = re.sub(r"\bна\s+(?:один\s+пк|двенадцать\s+месяц\w*)\b", " ", query)
     query = re.sub(r"\b(" + "|".join(ORDINAL_VERSION) + r")\s+(?:релиз|выпуск)\b",
                    lambda match: ORDINAL_VERSION[match[1]], query)
-    return SPACE.sub(" ", query).strip(" ,")
+    result = SPACE.sub(" ", query).strip(" ,")
+    # Do not strip a short query down to a single token or nothing at all.
+    return result if len(result.split()) >= 2 else source
 
 
 def structured_code(value):
