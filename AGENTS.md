@@ -17,6 +17,10 @@
 
 Пиксельный ассистент Ключик развернут на `https://forge.sabini.ch/assistant/`. Код лежит в каталоге `assistant/` этого репозитория и является опциональной частью продукта. Контейнер `forge-assistant` живет во внутренней сети `app`, наружу идет только через edge nginx. При запуске основного приложения поиска нужно подключить `<pixel-assistant>` на страницу.
 
+## Поиск
+
+Главную Forge обслуживает внутренний сервис `softline-preview`. У него отдельная БД `softline_preview`. Статус выпуска и исходники из образа находятся на VM в `/opt/forge-infra/releases/softline-preview-20261127/`. Порядок обновления и отката описан в [руководстве оператора](ansible/search-preview/README.md).
+
 ## Документация
 
 - `ansible/README.md`: установка и запуск плейбуков, Docker Compose, fail2ban, первый контейнер с Let's Encrypt и PostgreSQL.
