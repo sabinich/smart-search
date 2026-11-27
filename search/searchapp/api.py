@@ -22,17 +22,22 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import analytics
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
+from .category_overview import Overview
+from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .config import Settings
 from .database import MIGRATIONS
 from .discovery import discover
+from .fact_provenance import offer_claims
+from .platform_choice import desktop_platform
+from .related_catalog import nearby_software, solution_topic
 from .encoder import Encoder
 from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, opening_question, purchase_scene, reply_vendors,
                        scene_only, shopping_frame)
 from .hardware_purposes import PurposeIndex, catalog_purposes
 from .normalize import interpret, text_key
 from .offer_retrieval import OfferTaskIndex
-from .offers import category_scope, family_offers, list_values
+from .offers import category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
 from .product_lookup import stated_vendor
 from .search import (MAX_RESULTS, Semantic, _facet_values, _primary_page, _topic_offers, effective_filters,
@@ -135,6 +140,13 @@ class SearchTurn(NamedTuple):
 
 def product_dialog(conn, query, answer, filters, state=None):
     """Rebuild the same buyer-selected scope for search, pagination and variants."""
+    platform = desktop_platform(query, answer, filters)
+    if platform:
+        if platform.question:
+            options = [{"label": label, "query": label, "action": "answer"} for label in platform.choices]
+            return question_turn(filters, platform.question, options, platform.conflict)
+        scope = {**filters, "kind": "software", "platform": list(platform.platforms)}
+        return SearchTurn(platform.query, scope)
     intent = interpret(query)
     opening = opening_question(conn, intent)
     if not opening:
@@ -215,6 +227,27 @@ def scoped_brands(filters, brand):
 
 def catalog_turn(conn, original, answer, filters, intent, state):
     index = getattr(state, "browse_catalog", None)
+    overview = getattr(index, "overview", None)
+    class_query = intent.lexical if intent.filters.keys() <= {"min_price", "max_price", "available"} else original
+    if overview and not answer and not intent.explicit_code and (topic := overview.match(class_query)):
+        resolved = effective_filters(intent, filters)
+        if resolved is None:
+            return question_turn(filters, "В бюджете и условиях витрины указаны несовместимые ограничения.", [], True)
+        scope = category_scope(conn, filters.get("category_id"))
+        ids = [cid for cid in topic.category_ids if scope is None or cid in scope]
+        if filters.get("kind") == "software" and topic.kind == "hardware":
+            names = getattr(getattr(state, "offer_index", None), "family_names", None)
+            if names and names.match(original):
+                return None
+        if not ids or filters.get("kind", topic.kind) != topic.kind:
+            return question_turn(filters, "В выбранном разделе нет товаров этого типа.", [], True)
+        resolved.update(kind=topic.kind, category_id=ids)
+        if topic.licenses:
+            host = list_values(filters.get("license_type"))
+            resolved["license_type"] = [v for v in topic.licenses if host is None or v in host]
+            if not resolved["license_type"]:
+                return question_turn(filters, "В выбранном типе лицензии нет предложений самой ОС.", [], True)
+        return SearchTurn(original, resolved, topic=topic)
     advice = shopping_frame(intent)
     if index is None or advice is None:
         return None
@@ -302,17 +335,35 @@ def catalog_turn(conn, original, answer, filters, intent, state):
     return None
 
 
-def browse_result(conn, turn, limit, settings):
+def browse_result(conn, turn, limit, settings, state=None):
     started = perf_counter()
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
     params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
-    rows, _ = _topic_offers(conn, params, turn.topic, False, deadline=started + settings.query_budget_ms / 1000,
-                            allow_outside_scope=False)
+    if isinstance(turn.topic, Overview):
+        params = turn.topic.parameters(params)
+        rows = turn.topic.rows(conn, params)
+    else:
+        rows, _ = _topic_offers(conn, params, turn.topic, False, deadline=started + settings.query_budget_ms / 1000,
+                                allow_outside_scope=False)
     result = {"status": "ok" if rows else "no_match", "reason": "catalog_match" if rows else "no_eligible_offers",
               "route": "catalog_capability", "primary": [], "alternatives": [], "complements": [], "bought_together": [],
               "inventory": inventory, "suggestions": [], "next_limit": None, "minimum_products": 4}
-    result["primary"] = _primary_page(result, diverse_browse_rows(rows), limit, turn.topic.label)
+    if isinstance(turn.topic, Overview):
+        selector = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
+        families = getattr(selector, "model_families", {})
+        unique = {}
+        for row in diverse_browse_rows(rows, distinct=True):
+            row.pop("vendor_rank", None)
+            family = families.get(row["offer_id"]) or row["doc_key"]
+            unique.setdefault(family, row)
+        rows = list(unique.values())
+        if len({row["vendor"] for row in rows}) == 1:
+            rows = diversify(rows)
+        result["primary"] = _primary_page(result, rows, limit, turn.topic.label)
+        family_counts(conn, result["primary"], params)
+    else:
+        result["primary"] = _primary_page(result, diverse_browse_rows(rows), limit, turn.topic.label)
     result["facets"] = _facet_values(result["primary"])
     result["top_four"] = top_four(result)
     result["distinct_products"] = len({p["doc_key"] for p in result["primary"]})
@@ -465,6 +516,9 @@ def create_app(settings: Settings):
         search_id = uuid4()
         filters = normalized_filters(payload.filters)
         combined = clarified_query(payload.query, payload.answer)
+        original_topic = solution_topic(payload.query, inferred=False)
+        if original_topic and payload.answer:
+            filters.setdefault("kind", "software")
 
         def lookup(conn, query, scope):
             return search(conn, query, scope, payload.limit, payload.mode or "adaptive", state.semantic,
@@ -476,17 +530,21 @@ def create_app(settings: Settings):
                 dialog = product_dialog(conn, payload.query, payload.answer, filters, state)
                 turn = dialog or SearchTurn(combined, filters)
                 prompt = turn.prompt
-                result = (browse_result(conn, turn, payload.limit, settings) if turn.topic
+                result = (browse_result(conn, turn, payload.limit, settings, state) if turn.topic
                           else prompt or lookup(conn, turn.query, turn.scope))
                 if (dialog and not prompt and not result["top_four"] and result["status"] in {"clarify", "no_match"}
                         and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
                     options = [{"label": "Изменить запрос", "action": "edit"}]
                     if filters:
                         options.append({"label": "Проверить условия витрины", "action": "filters"})
+                    question = "Не нашли предложений выбранного типа с указанными условиями."
+                    if turn.scope.get("platform") and desktop_platform(payload.query, payload.answer, filters):
+                        systems = ", ".join(list_values(turn.scope["platform"]))
+                        question = f"В каталоге нет совпадений с подтверждённой платформой {systems}. Какую задачу должна решать программа?"
                     result.update(status="no_match", reason="no_eligible_offers", suggestions=[], guidance={
-                        "question": "Не нашли предложений выбранного типа с указанными условиями.", "options": options,
+                        "question": question, "options": options, "follow_up": bool(turn.scope.get("platform")),
                     })
-                if (dialog is None and payload.answer and result["status"] in {"no_match", "clarify"}
+                if (dialog is None and payload.answer and not original_topic and result["status"] in {"no_match", "clarify"}
                         and result["reason"] != "conflicting_constraints" and standalone_answer(payload.query, payload.answer)
                         and not supplier_candidates(payload.query) and not stated_vendor(conn, text_key(payload.query))
                         and not any(word in {"не", "ни", "исключить"} for word in text_key(payload.query).split())):
@@ -540,16 +598,26 @@ def create_app(settings: Settings):
         if ((dialog is None or prompt) and result.get("guidance") and not result["primary"] and result["route"] not in {"exact", "navigation"}
                 and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
             result["guidance"]["follow_up"] = True
-        if dialog is None and payload.mode is None and result["status"] in {"no_match", "clarify"} and not result["top_four"]:
+        if result["status"] in {"no_match", "clarify"} and not result["top_four"] and not result["primary"]:
             phase = perf_counter()
-            try:
-                with state.pool.connection() as conn, conn.transaction():
-                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    if picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories):
-                        result["discovery"] = picks
-            except (DatabaseError, PoolTimeout) as error:
-                log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
-            result["timings_ms"]["discovery"] = round((perf_counter() - phase) * 1000, 2)
+            topic = original_topic if dialog else solution_topic(combined)
+            if dialog and desktop_platform(payload.query, payload.answer, filters):
+                topic = None
+            if topic or (dialog is None and payload.mode is None):
+                try:
+                    with state.pool.connection() as conn, conn.transaction():
+                        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                        if topic:
+                            if result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}:
+                                nearby = nearby_software(conn, combined, filters, topic)
+                                if nearby:
+                                    result.update(alternatives=nearby, related_only=True, suggestions=[],
+                                                  guidance=None, status="no_match")
+                        elif len(combined.split()) < 4 and (picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories)):
+                            result["discovery"] = picks
+                except (DatabaseError, PoolTimeout) as error:
+                    log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
+                result["timings_ms"]["discovery"] = round((perf_counter() - phase) * 1000, 2)
         result["search_id"] = str(search_id)
         result["event_tracking"] = False
         if payload.mode is None:
@@ -603,7 +671,7 @@ def create_app(settings: Settings):
         return {**row, "storage_class": details.get("storage_class"),
                 "nominal_capacity_gb": details.get("nominal_capacity_gb"),
                 "capacity_status": details.get("capacity_status", "not_applicable"),
-                "claims": details.get("claims", []), "warnings": details.get("warnings", []),
+                "claims": offer_claims(row, details), "warnings": details.get("warnings", []),
                 "blocked_fields": details.get("blocked_fields", [])}
 
     @app.post("/api/v1/families/{family_id}/offers")
@@ -612,6 +680,8 @@ def create_app(settings: Settings):
         state = request.app.state
         filters = normalized_filters(payload.filters)
         combined = clarified_query(payload.query, payload.answer)
+        if payload.answer and solution_topic(payload.query, inferred=False):
+            filters.setdefault("kind", "software")
         refinements = normalized_filters(payload.refinements)
         empty = {"offers": [], "total": 0, "next_offset": None, "options": {}, "event_tracking": False}
         response.headers["Cache-Control"] = "no-store"
@@ -626,7 +696,9 @@ def create_app(settings: Settings):
                 if resolved is None or procurement.get("unknown_supplier"):
                     return empty
                 params = search_parameters(conn, intent, resolved, inventory=payload.inventory)
-                if topic:
+                if isinstance(topic, Overview):
+                    params = topic.parameters(params)
+                elif topic:
                     params.update(topic_title=topic.title_pattern, kind=topic.kind, title_anchors=list(anchors))
                 names = getattr(getattr(state, "offer_index", None), "family_names", None)
                 if names and not intent.explicit_code and resolved.get("kind") != "hardware" and (family := names.match(query)):

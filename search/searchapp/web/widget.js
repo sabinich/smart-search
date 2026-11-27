@@ -909,7 +909,7 @@
     form.append(field, submit);
     input.addEventListener("input", () => {
       input.setCustomValidity("");
-      if (activeRequest?.action === submit) cancelResultAction();
+      if (activeRequest?.action === submit) cancelPendingSearch();
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -1085,7 +1085,7 @@
   function render(data, request, filters, limit) {
     const searchId = data.event_tracking === false ? undefined : data.search_id;
     const followUp = data.guidance?.follow_up === true;
-    const outcome = followUp ? "Уточним задачу" : request.categoryId && data.status === "ok"
+    const outcome = data.related_only ? "Похожие решения" : followUp ? "Уточним задачу" : request.categoryId && data.status === "ok"
       ? "Предложения раздела" : statuses[data.status];
     const fragment = document.createDocumentFragment();
     const summary = node("div", "slw-summary");
@@ -1095,6 +1095,9 @@
     const submitted = node("p", "slw-request");
     submitted.append(node("span", "", "Исходный запрос: "), node("bdi", "", request.original.query));
     summary.append(submitted);
+    if (data.related_only) {
+      summary.append(node("p", "slw-reason", "В точности такого продукта у нас нет, но, возможно, Вас заинтересуют похожие решения."));
+    }
     if (request.selected) {
       const selected = node("p", "slw-request");
       selected.append(node("span", "", request.categoryId ? "Выбранный раздел: " : "Выбранная подсказка: "),
@@ -1118,7 +1121,7 @@
       if (categories) summary.append(categories);
     }
     const suggestions = !guided && Array.isArray(data.suggestions) ? data.suggestions.map(suggestionText).filter(Boolean) : [];
-    if (!followUp && (!guided || data.status === "no_match") && Object.hasOwn(reasonLabels, data.reason)) {
+    if (!data.related_only && !followUp && (!guided || data.status === "no_match") && Object.hasOwn(reasonLabels, data.reason)) {
       summary.append(node("p", "slw-reason", reasonLabels[data.reason]));
     }
     const actions = node("div", "slw-summary-actions");
@@ -1137,7 +1140,7 @@
       assist.addEventListener("click", () => { void search(request, { limit, assist: true, action: assist }); });
       actions.append(assist);
     }
-    if ((data.status === "clarify" || data.status === "no_match") && !guided?.hasSearchChoice
+    if (!data.related_only && (data.status === "clarify" || data.status === "no_match") && !guided?.hasSearchChoice
         && (!suggestions.length || data.reason === "too_short")) {
       const entry = button("Начать подбор по задаче", "slw-button slw-outline slw-guide-entry");
       entry.addEventListener("click", () => {
@@ -1244,12 +1247,13 @@
     results.removeAttribute("aria-busy");
   }
 
-  function cancelResultAction() {
-    if (!activeRequest?.action) return;
+  function cancelPendingSearch() {
+    if (!activeRequest) return;
     const { controller, action } = activeRequest;
     activeRequest = undefined;
     controller.abort();
-    action.removeAttribute("aria-disabled");
+    action?.removeAttribute("aria-disabled");
+    results.querySelector(".slw-search-recovery")?.remove();
     clearSearchLoading();
     status.textContent = "";
   }
@@ -1265,7 +1269,18 @@
     const controller = new AbortController();
     const pending = { controller, action };
     activeRequest = pending;
-    const timeout = window.setTimeout(() => controller.abort(), 20000);
+    const timeout = window.setTimeout(() => controller.abort(), assist ? 20000 : 12000);
+    const recovery = node("div", "slw-actions slw-search-recovery");
+    const catalog = node("a", "slw-button slw-outline", "Открыть каталог Softline");
+    catalog.href = productOrigin + "/";
+    catalog.target = "_blank";
+    catalog.rel = "noopener noreferrer";
+    recovery.append(catalog);
+    const slow = action ? null : window.setTimeout(() => {
+      if (activeRequest !== pending) return;
+      status.textContent = "Каталог отвечает дольше обычного. Можно продолжить поиск в магазине.";
+      results.append(recovery);
+    }, 3000);
     if (action) {
       action.setAttribute("aria-disabled", "true");
     } else {
@@ -1336,9 +1351,12 @@
         query.focus();
         void search(request);
       });
-      status.textContent = controller.signal.aborted ? "Поиск занял слишком много времени." : "Не удалось выполнить поиск.";
-      results.replaceChildren(retry);
+      status.textContent = controller.signal.aborted ? "Каталог не успел ответить. Ваш запрос сохранён в строке поиска."
+        : "Не удалось получить ответ каталога. Ваш запрос сохранён в строке поиска.";
+      recovery.prepend(retry);
+      results.replaceChildren(recovery);
     } finally {
+      window.clearTimeout(slow);
       window.clearTimeout(timeout);
       if (activeRequest === pending) {
         action?.removeAttribute("aria-disabled");
@@ -1383,7 +1401,7 @@
     queueSuggestions();
   });
   query.addEventListener("input", (event) => {
-    cancelResultAction();
+    cancelPendingSearch();
     query.setCustomValidity("");
     draftFeedback.textContent = "";
     if (!event.isComposing && !composing) queueSuggestions();
