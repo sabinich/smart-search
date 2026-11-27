@@ -55,6 +55,8 @@ def test_search_catalog_maps_ranked_cards():
                          "availability": True, "license_type": None, "url": "https://store.softline.ru/",
                          "score": 12.5}],
             "alternatives": [],
+            "complements": [{"source_offer_id": "demo-1", "offer_id": "demo-2", "title": "Кабель",
+                             "programmatically_verified": True, "relation": "compatible_with"}],
             "guidance": {"question": "Уточните модель?", "options": [{"label": "К45"}]},
             "search_id": "abc",
         }
@@ -71,6 +73,10 @@ def test_search_catalog_maps_ranked_cards():
     assert answer.cards[0].available is True
     assert answer.cards[0].price == "2400"
     assert answer.guidance.options == ["К45"]
+    assert [(item.offer_id, item.source_offer_id, item.programmatically_verified) for item in answer.complements] == [
+        ("demo-2", "demo-1", True)
+    ]
+    assert answer.bought_together == []
 
 
 def test_get_offer_missing_and_found():
