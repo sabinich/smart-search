@@ -99,7 +99,9 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   assert.equal(await photo.getAttribute("width"), "64");
   assert.equal(await photo.getAttribute("height"), "64");
   assert.equal(await photo.evaluate((element) => element.naturalWidth), 0);
-  const link = card("основной").getByRole("link", { name: /Карточка товара/ });
+  const link = card("основной").locator("a.slw-product-link");
+  assert.equal(await link.getByText("Товар основной").count(), 1);
+  assert.equal(await link.locator("img").count(), 1);
   assert.equal(await link.getAttribute("href"), new URL(`${productOrigin}/fixture/основной`).href);
   const before = await Promise.all([card("основной").boundingBox(), card("битое-фото").boundingBox()]);
   releaseImages();
@@ -121,7 +123,7 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   const second = card("из-корзины-2");
   const selection = { search_id: receipt, result_group: "bought_together", position: 2, offer_id: "из-корзины-2" };
   const [popup] = await Promise.all([
-    page.waitForEvent("popup"), second.getByRole("link", { name: /Карточка товара/ }).tap(),
+    page.waitForEvent("popup"), second.locator("a.slw-product-link").tap(),
   ]);
   await popup.waitForLoadState();
   await popup.close();
@@ -129,8 +131,9 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   assert.deepEqual(await page.evaluate(() => window.selected), {
     detail: { ...selection, event_type: "click" }, bubbles: true, composed: true,
   });
-  await second.getByRole("button", { name: /Отметить интерес к КП/ }).tap();
-  await second.getByText("Интерес к КП отмечен.").waitFor();
+  await second.getByRole("button", { name: /Нужно КП/ }).tap();
+  await second.getByRole("button", { name: /Интерес к КП отмечен/ }).waitFor();
+  assert.equal(await second.locator(".slw-quote").textContent(), "Отмечено");
   assert.deepEqual(await page.evaluate(() => window.selected?.detail), { ...selection, event_type: "quote" });
   for (const event_type of ["impression", "click", "quote"]) {
     const event = events.find((entry) => entry.offer_id === selection.offer_id && entry.event_type === event_type);
@@ -149,7 +152,7 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   await photo.waitFor({ state: "hidden" });
   await link.waitFor();
   await page.evaluate(() => document.addEventListener("softline:selection", () => { window.selected = true; }));
-  assert.equal(await basket.getByRole("button", { name: /Отметить интерес к КП/ }).count(), 0);
+  assert.equal(await basket.getByRole("button", { name: /Нужно КП/ }).count(), 0);
   const previousBasketEvents = events.filter((event) => event.result_group === "bought_together").length;
   const [untrackedPopup] = await Promise.all([
     page.waitForEvent("popup"), basket.getByRole("link", { name: /Товар из-корзины-2/ }).tap(),
