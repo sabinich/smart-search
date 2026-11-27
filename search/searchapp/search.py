@@ -774,8 +774,7 @@ def _recover(conn, query, intent, params, filters, *, missing, deadline):
         if term in seen:
             continue
         seen.add(term)
-        if term != repaired["term"]:
-            repaired = _with_layout(conn, repaired, term)
+        repaired = _with_layout(conn, repaired, term)
         rows = conn.execute(_LEXICAL, repaired).fetchall()
         best = _matching_names(rows, _product_term(term, repaired)) or _version_candidates(conn, repaired)
         if best:
@@ -823,8 +822,6 @@ def _with_layout(conn, params, term):
 
 def _layout_term(conn, term):
     """Build an OR alternative from words that are wrong-layout catalogue terms."""
-    if conn is None:
-        return term
     probes = {word for word in tokens(term) if len(word) >= 4 and word.isalpha()}
     for word in tuple(probes):
         for candidate in layout_candidates(word):
@@ -880,7 +877,6 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
     if re.search(r"\bwindows\s+server\b", term):
         params["title_anchors"] = [word for word in tokens(term) if word.isdigit() or word in
                                    {"windows", "server", "datacenter", "standard", "essential", "essentials"}]
-    params["layout_term"] = _layout_term(conn, term)
     return params
 
 
@@ -1529,7 +1525,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             params["title_anchors"] = list(dict.fromkeys(tokens(lexical_term)))
         protected_titles = bool(lexical)
         if not protected_titles:
-            lexical = conn.execute(_LEXICAL, params).fetchall()
+            lexical = conn.execute(_LEXICAL, _with_layout(conn, params, params["term"])).fetchall()
         if not protected_titles and not exact_like and not params["releases"]:
             direct = _matching_names(lexical[:3], lexical_term)
             if topics and not direct and not named_product and not catalog_name:
