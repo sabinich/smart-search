@@ -376,7 +376,10 @@ def catalog_turn(conn, original, answer, filters, intent, state):
 def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None):
     started = perf_counter()
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
-    params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
+    # For fully bound named fields, the graph has already checked the meaning of
+    # each dimension. A mount's supported screen size is not the size of the mount.
+    parsed = interpret("") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
+    params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
     if isinstance(turn.topic, (CableSelection, PropertyMatch)):
         rows = turn.topic.rows(conn, params)
@@ -384,7 +387,7 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
             {"min_price", "max_price"} & turn.scope.keys()
         ):
             inventory = "quote"
-            params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
+            params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
             rows = turn.topic.rows(conn, params)
 
     elif isinstance(turn.topic, Overview):

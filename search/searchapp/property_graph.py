@@ -68,6 +68,7 @@ class PropertyMatch:
     labels: tuple
     revision: str
     evidence: dict | None = None
+    named_fields: bool = False
 
     @property
     def label(self):
@@ -197,6 +198,28 @@ class PropertyGraph:
                         categories.append((i, alias, next(iter(ids))))
         if not categories:
             return None
+        # A purchased object can name another category inside a property, e.g.
+        # "adapter, maximum display resolution". Compare against that vendor's schema.
+        if len({cid for _, _, cid in categories}) > 1:
+            adjacent = {
+                cid
+                for i, label, cid in categories
+                for at, phrase, _ in brands
+                if i + len(label) == at or at + len(phrase) == i
+            }
+            if len(adjacent) == 1:
+                scope = next(iter(adjacent))
+                embedded = set()
+                for key in self.fields(brand, scope):
+                    phrase = _words(_tokens(key))
+                    if len(phrase) > 1:
+                        for pos in _occurrences(words, phrase):
+                            embedded.update(range(pos, pos + len(phrase)))
+                categories = [
+                    (pos, label, cid)
+                    for pos, label, cid in categories
+                    if cid == scope or not set(range(pos, pos + len(label))) <= embedded
+                ]
         size = max(len(label) for _, label, _ in categories)
         categories = [x for x in categories if len(x[1]) == size]
         if len({cid for _, _, cid in categories}) != 1:
@@ -244,6 +267,7 @@ class PropertyGraph:
             tuple(sorted(matches)),
             tuple(key for _, _, key in chosen),
             self.revision,
+            named_fields=True,
         )
 
     @staticmethod

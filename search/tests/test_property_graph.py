@@ -169,3 +169,35 @@ def test_distinct_lengths_must_be_grounded_in_distinct_fields(monkeypatch):
     assert planner._plan(index, query, "contoso", monotonic() + 2) is None
     fields[1] = "Ширина"
     assert planner._plan(index, query, "contoso", monotonic() + 2).ids == ("a",)
+
+
+def test_category_word_inside_an_attribute_belongs_to_the_purchased_item():
+    docs = [
+        device("lead", material="медь", length="30", unit="см", color="черный"),
+        device("screen", material="медь", length="30", unit="см", color="черный"),
+    ]
+    docs[0]["attributes"]["Тип монитора"] = ["LCD"]
+    docs[1].update(category_id="monitors", category_name="Мониторы")
+    index = PropertyGraph(docs, "r1")
+    found = index.match("Щупы Contoso, тип монитора LCD и материал медь")
+    assert found.named_fields and found.ids == ("lead",)
+    assert index.match("Щупы Contoso или мониторы, материал медь и цвет черный") is None
+
+
+def test_bound_accessory_field_preserves_host_filters_without_adding_screen_specs(monkeypatch):
+    from searchapp.api import SearchTurn, browse_result
+    from searchapp.property_graph import PropertyMatch
+
+    captured = []
+    monkeypatch.setattr(PropertyMatch, "rows", lambda _, conn, params: captured.append(params) or [])
+    result = PropertyMatch("mounts", "contoso", ("a",), ("Размер", "Цвет"), "snapshot", named_fields=True)
+    turn = SearchTurn(
+        "Крепления Contoso размер 27 дюймов и цвет черный",
+        {"kind": "hardware", "vendor": "contoso", "max_price": 7000, "available": True},
+        topic=result,
+    )
+    assert browse_result(None, turn, 4, None)["primary"] == []
+    assert len(captured) == 1
+    assert captured[0]["hardware_specs"] == []
+    assert captured[0]["vendor"] == ["contoso"]
+    assert captured[0]["max_price"] == 7000 and captured[0]["available"] is True
