@@ -1,0 +1,223 @@
+{
+  "total_queries": 255,
+  "corpus_breakdown": {
+    "fixtures": 255,
+    "messy_queries_in_fixtures": 123,
+    "autocomplete_seeds": 49,
+    "autocomplete_suggestions": 158,
+    "note": "All 123 messy-queries are a subset of the 255 fixtures. Autocomplete suggestions are query continuations, not independent queries."
+  },
+  "total_unique_queries": 255,
+  "patterns": [
+    {
+      "id": 1,
+      "pattern": "1С cluster: biggest query cluster (80/255 = 31%) with near-zero store hit rate (1/80 = 1.2%)",
+      "intent_group": "use_case",
+      "count": 80,
+      "examples": [
+        "1с лицензия",
+        "купить 1с бухгалтерию лицензия на 3 рабочих места счет фактура",
+        "1с бухгалтерия 8 ПРОФ редакция для компаний где в учёте участвуют два и более сотрудник"
+      ],
+      "expected_product": "1С Бухгалтерия 8 ПРОФ, 1С Предприятие 8.3, 1С ЗУП — the store's core SKU family",
+      "miss_mechanism": "no_synonym_index",
+      "normalization_rule": "Create a dedicated 1С synonym cluster: '1с' → ['1с', 'onec', '1c', 'бухгалтерия', 'предприятие', 'зуп', 'управление торговлей', 'отчетность']. Boost '1с' token to catalog weight. Add 'купить 1с' as a first-class transaction prefix. The 1С cluster spans 7 sub-intents (navigate 21, troubleshoot 18, invoice 17, buy 12, compare 6, price 5, trust 1) — each needs a different landing page, not just a product card."
+    },
+    {
+      "id": 2,
+      "pattern": "Subscription renewal/cancellation: 19 'подписка' + 12 'продление' queries, 0 store hits. Users want to RENEW or CANCEL, not buy new",
+      "intent_group": "conversational",
+      "count": 23,
+      "examples": [
+        "Обновление лицензии Касперский не возможно, почему автоматом подписка не продлевается, что делать, ЛС 345202",
+        "Хует@ не могу отключить автопродление подписки кнопок указанных в инструкции вообще не существует в интерфейсе",
+        "Списывают деньги без предупреждения за месяц до окончания подписки, возврат идет несколько дней, и я в шоке"
+      ],
+      "expected_product": "Kaspersky VPN/Secure Connection renewal page, not a new product card. Action: 'продлить' or 'отменить'",
+      "miss_mechanism": "no_problem_to_sku_map",
+      "normalization_rule": "Detect 'продлить/продление/автопродление/отменить подписку' → intent=renew_or_cancel. Map to a renewal flow page (not a product card). Strip emotional markers ('хует@', 'в шоке', 'раздражает') before matching. The word 'подписка' in a Russian software context is 90% about Kaspersky VPN — use it as a brand anchor, not a generic token."
+    },
+    {
+      "id": 3,
+      "pattern": "ЭДО (electronic document management): 31 queries, 0 store hits. Entire product category invisible to search",
+      "intent_group": "use_case",
+      "count": 31,
+      "examples": [
+        "СБИС или Контур Диадок что лучше рейтинг операторов ЭДО 2026, выбор доверенного оператора электронного документооборота",
+        "С 2026 года для ЭТрН лучше всего подходит Контур Диадок в связке с Контур Логистикой или 1С.ЭДО если компания работает с маркировкой",
+        "Запросы сбис диадок что это контур диадок что это такое простыми словами эдо и сбис это одно и тоже"
+      ],
+      "expected_product": "1С.ЭДО, Контур Диадок, СБИС — if the store resells ЭДО services. Otherwise: a comparison/redirect page",
+      "miss_mechanism": "use_case_not_indexed",
+      "normalization_rule": "If the store sells ЭДО: create a '1С.ЭДО' product page with synonyms ['эдо', 'электронный документооборот', 'электронный обмен', 'сбис', 'диадок', 'контур']. If not: detect 'сбис|диадок|эдо' → intent=compare, show a comparison table + redirect. The 'X или Y что лучше' frame (10/31 queries) needs a comparison template, not a product card."
+    },
+    {
+      "id": 4,
+      "pattern": "Activation failures: 16 queries, 0 store hits. Users have a license but can't activate it",
+      "intent_group": "error_symptom",
+      "count": 16,
+      "examples": [
+        "office 365 через powershell активация ошибка нет лицензии",
+        "ошибка активации office 2021",
+        "не приходит ключ активации"
+      ],
+      "expected_product": "Activation instructions page + 'where did my key go' support flow. NOT a new product",
+      "miss_mechanism": "error_code_not_indexed",
+      "normalization_rule": "Detect 'активация + ошибка/не работает/не приходит' → intent=troubleshoot_activation. Show: (1) activation guide per product, (2) 'key not received' support form, (3) relevant product card as secondary. Index error strings: 'нет лицензии', 'ошибка активации', 'не удалось активировать' as searchable tokens on the activation help page."
+    },
+    {
+      "id": 5,
+      "pattern": "Invoice/document requests: 23 queries, 1 hit. B2B users want a 'счет на оплату', not a product",
+      "intent_group": "service_invoice",
+      "count": 23,
+      "examples": [
+        "счет на оплату ПО без ожиданий softline",
+        "купить office 2021 лицензию на 5 пк со счетом и эдо",
+        "покупка ПО для компании ЭДО возврат НДС softline"
+      ],
+      "expected_product": "Invoice request form / 'сформировать счёт' button. Not a product card",
+      "miss_mechanism": "no_cross_reference",
+      "normalization_rule": "Detect 'счет на оплату / закрывающие документы / договор поставки / НДС' → intent=invoice. Show: (1) 'сформировать счёт' CTA, (2) ЭДО integration info, (3) product card as context. Autocomplete for 'счет на оплату ПО' goes to 'счет на оплату скачать бланк' — the search engine thinks the user wants a PDF template. The store needs a real invoice-request URL that outranks template sites."
+    },
+    {
+      "id": 6,
+      "pattern": "'лицензия' polysemy: 74 queries use 'лиценз*', but autocomplete for 'нужна лицензия на 5 сотрудников' suggests 'лицензия на добычу полезных ископаемых' and 'лицензия на пользование недрами'",
+      "intent_group": "brand_confusion",
+      "count": 74,
+      "examples": [
+        "нужна лицензия на 5 человек подскажите нормальный магазин чтобы не было проблем с налоговой",
+        "лицензия на office для的一款 ноутбука и телефона",
+        "ПО для бухгалтерии лицензия"
+      ],
+      "expected_product": "Software license (Office, 1С, Windows). NOT a mining/alcohol/taxi license",
+      "miss_mechanism": "no_synonym_index",
+      "normalization_rule": "The token 'лицензия' alone is ambiguous (mining, alcohol, taxi, software). Require a co-occurring catalog token (office, 1с, windows, касперский, астра) to disambiguate. If no catalog token present → intent=navigate_or_info, show brand page. If catalog token present → intent=buy, show product. The autocomplete data proves this: 'ПО для бухгалтерии лицензия' → 'лицензия на осуществление деятельности' (business license, not software)."
+    },
+    {
+      "id": 7,
+      "pattern": "'office/офис' polysemy: 37 queries. Autocomplete for 'купить офис' suggests 'купить офисное кресло', 'купить офисный стул', 'купить офис в москве'",
+      "intent_group": "brand_confusion",
+      "count": 37,
+      "examples": [
+        "купить офисное кресло softline",
+        "softline furniture диван",
+        "офис 365 купить"
+      ],
+      "expected_product": "Microsoft Office 365/2021. NOT furniture or real estate",
+      "miss_mechanism": "no_synonym_index",
+      "normalization_rule": "'офис' without '365/2021/2019/microsoft' is ambiguous (furniture, real estate, software). Require version number or 'microsoft' to disambiguate to software. 'офисное кресло/стул/мебель' → exclude from software search entirely. The brand 'softline' + 'furniture/sofa' → exclude (German furniture brand, not the store)."
+    },
+    {
+      "id": 8,
+      "pattern": "'softline' brand confusion: 45 queries, 20 hits (44%). Autocomplete for 'softline' suggests 'softline furniture', 'softline sofa', 'softline schaum', 'softline gmbh' (German companies)",
+      "intent_group": "brand_confusion",
+      "count": 45,
+      "examples": [
+        "softline furniture диван",
+        "софтлайн инн",
+        "софтлайнбел"
+      ],
+      "expected_product": "store.softline.ru (the software store). NOT softline.ru (corporate), NOT German furniture/SPA brands",
+      "miss_mechanism": "no_synonym_index",
+      "normalization_rule": "'softline' alone → ambiguous (corporate softline.ru, store.softline.ru, German furniture). Require 'магазин/store/купить/лицензии' to route to store.softline.ru. 'softline + furniture/sofa/schaum/gmbh' → exclude (different brand). 'софтлайнбел/софтлайн трейд/софтлайн директ' → corporate entities, not the store. The 44% hit rate on brand queries is the best of any cluster — the brand IS the anchor, but it needs disambiguation."
+    },
+    {
+      "id": 9,
+      "pattern": "Negation blindness: 85 queries contain 'не'. Search treats 'не работает' the same as 'работает'. 'не хочу пиратить' matches 'пиратить' as a positive token",
+      "intent_group": "problem_symptom",
+      "count": 85,
+      "examples": [
+        "не хочу пиратить но office дорого есть легальный вариант дешевле",
+        "не работает компилятор Code Blocks, здравствуйте я перерыл не один форум пытаясь решить эту проблему",
+        "не приходит ключ активации"
+      ],
+      "expected_product": "Depends: 'не работает' → troubleshooting page; 'не хочу пиратить' → legitimate purchase page; 'не приходит' → support flow",
+      "miss_mechanism": "no_problem_to_sku_map",
+      "normalization_rule": "Use websearch_to_tsquery (supports '!' negation) instead of plainto_tsquery. Keep 'не' as a signal token, not a stopword. 'не + verb' → intent=troubleshoot. 'не + noun (пиратка)' → intent=trust (user wants the opposite). 'не приходит/не активируется/не работает' → intent=troubleshoot + product anchor. The 85 queries split: 24 problem, 4 trust, 3 prevention, 54 other."
+    },
+    {
+      "id": 10,
+      "pattern": "Long-dump copy-paste: 62 queries (24%) are 50+ words, 0 store hits. Users paste entire forum posts into search",
+      "intent_group": "conversational",
+      "count": 62,
+      "examples": [
+        "Помогите, у нас 1С не работает, курсор превращается в песочные часы, покупатели хотят скидки, а ручные скидки работают прекрасно, подскажите в чем может быть проблема, мы обновились, невозможно работать",
+        "Купил новый ноутбук, на котором была установлена 60-дневная демо-версия Microsoft Office 2007, испытательный срок кончился, офис вместо работы предлагает его купить, нажал хочу купить через интернет, потратив часа два понял почему в России все пользуются нелегальным софтом",
+        "В KSeC доступна только одна локация, почему доступна только одна локация Нидерланды, лицензия не продлилась автоматически из за технической проблемы с оплатой"
+      ],
+      "expected_product": "Extract the product entity (1С, Office, KSeC) + intent (troubleshoot, buy, renew) from the noise",
+      "miss_mechanism": "no_problem_to_sku_map",
+      "normalization_rule": "Cap query at 40 tokens. Extract product entities (1С, Office, Kaspersky, Astra, CryptoPro) via catalog dictionary scan. Extract intent via marker words (помогите/почему/что делать → troubleshoot; купить/нужна → buy; продлить/продление → renew). Discard emotional filler (хует@, раздражает, противно, осадок). The 62 long-dump queries contain 0 hits because the full text is fed to tsquery and dilutes the signal."
+    },
+    {
+      "id": 11,
+      "pattern": "'почему' (why) questions: 12 queries, 1 hit. Users ask WHY something is broken/expensive, not WHAT to buy",
+      "intent_group": "problem_symptom",
+      "count": 12,
+      "examples": [
+        "почему при запуске 1с пишет нет лицензии что делать",
+        "почему софтлайн дороже чем на авито лицензии",
+        "почему не приходит лицензия на почту после оплаты softline"
+      ],
+      "expected_product": "Troubleshooting article or price-comparison page. Not a product card",
+      "miss_mechanism": "no_problem_to_sku_map",
+      "normalization_rule": "'почему + [product] + [symptom]' → intent=troubleshoot, show help article + product card. 'почему + [brand] + дороже' → intent=price, show price justification / promo page. 'почему + не приходит/не работает' → intent=troubleshoot + support CTA. The single hit ('почему не приходит лицензия на почту после оплаты softline') went to a blog post, not a product — which is actually correct for this intent."
+    },
+    {
+      "id": 12,
+      "pattern": "'free/бесплатно' queries: 17 queries. Mix of free-trial seekers and free-alternative seekers",
+      "intent_group": "alternative",
+      "count": 17,
+      "examples": [
+        "лицензия 1с для тестирования бесплатно",
+        "Free Alternatives to Microsoft 365 and Adobe Are Good Now, if your Microsoft 365 renewal went up this year",
+        "Microsoft Really Doesn't Want You To Buy Office Here's A Great Free Alternative, don't pay for a subscription"
+      ],
+      "expected_product": "Free trial page (1С trial, Office trial) OR free-alternative comparison (LibreOffice, OpenOffice). Two different intents",
+      "miss_mechanism": "use_case_not_indexed",
+      "normalization_rule": "'бесплатно + [product]' → intent=free_trial, show trial page. 'free alternatives to [product]' → intent=alternative, show comparison (LibreOffice, OpenOffice, МойОфис). The 17 queries split: 6 free-alternatives (English articles), 5 free-trials, 6 other. The English articles (6/17) are foreign-language noise for a Russian catalog — detect language, extract entity, route to secondary content."
+    },
+    {
+      "id": 13,
+      "pattern": "'отзыв/review' queries: 12 queries, 1 hit. Users want social proof before buying",
+      "intent_group": "prevention",
+      "count": 12,
+      "examples": [
+        "софтлайн магазин лицензий отзывы обман",
+        "купить софтлайн безопасно отзывы",
+        "OFFICE 2024 купить лицензию дешевле отзывы"
+      ],
+      "expected_product": "Review/testimonial page or trust badges. Not a product card",
+      "miss_mechanism": "no_cross_reference",
+      "normalization_rule": "'отзыв + [brand]' → intent=trust, show review page / trust badges / 'закрытые документы, ЭДО, НДС' block. 'отзыв + [product] + купить' → intent=buy + trust, show product card with review section. 'отзыв + обман/мошенник' → intent=trust_negative, show legal info + support contact. The 1 hit ('купить софтлайн безопасно отзывы') proves the pattern works when the brand is explicit."
+    },
+    {
+      "id": 14,
+      "pattern": "Gaming noise: 'майнкрафт' appears in 2 queries + 6 autocomplete suggestions. 'купить лицензию майнкрафт за 5 рублей' is a real search pattern but NOT a business software query",
+      "intent_group": "price_budget",
+      "count": 2,
+      "examples": [
+        "купить лицензию майнкрафт за 5 рублей",
+        "где выгоднее всего купить лицензию майнкрафт",
+        "купить лицензию майнкрафт ключ"
+      ],
+      "expected_product": "Minecraft license (if the store sells it) or a redirect to the game's official store. NOT a business software product",
+      "miss_mechanism": "segment_not_indexed",
+      "normalization_rule": "'майнкрафт/minecraft' → segment=gaming, separate from business software. If the store doesn't sell Minecraft: show a 'we don't carry this' message + suggest business alternatives. The 'за 5 рублей' price anchor signals a bargain-hunter, not a business buyer — different landing page. Autocomplete proves this is a high-volume query: 6/7 suggestions for 'купить лицензию' are Minecraft variants."
+    },
+    {
+      "id": 15,
+      "pattern": "Niche product gaps: 'Denver' (Russian antivirus) — 3 queries, 0 hits. 'CryptoPro' — 2 queries, 1 hit. 'KSeC' — 1 query, 0 hits. Small clusters that don't appear in any taxonomy",
+      "intent_group": "brand_confusion",
+      "count": 6,
+      "examples": [
+        "какой антивирус лучше касперский или денвер купить",
+        "denver сервер купить",
+        "криптопро лицензия на 1 год купить"
+      ],
+      "expected_product": "Denver antivirus, CryptoPro CSP, Kaspersky Secure Connection — specific SKUs",
+      "miss_mechanism": "no_synonym_index",
+      "normalization_rule": "Build a complete brand→SKU map for all products the store carries, including niche ones (Denver, CryptoPro, KSeC, ИДЕКО, VK Workspace). 'denver' → ['денвер', 'denver antivirus', 'denver server']. 'криптопро' → ['криптопро', 'kriptopro', 'krptopro' (misspelling), 'crypto pro']. 'ksec' → ['ksec', 'kaspersky secure connection', 'касперский secure connection']. The 'X или Y' comparison frame (касперский или денвер) needs both products in the result."
+    }
+  ]
+}
