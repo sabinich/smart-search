@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Аналитика каталога — Softline</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="static/site.css">
   <link rel="stylesheet" href="static/analytics-chart.css">
   <script type="module" src="static/public-analytics.js"></script>
@@ -16,8 +17,15 @@
   <main class="shell analytics-main">
     <div class="page-heading">
       <h1>Аналитика каталога</h1>
-      <p>Сводка поиска, карточек и продаж магазина.</p>
+      <p id="public-intro">Сводка поиска, карточек и продаж магазина.</p>
     </div>
+    <nav class="analytics-source-nav" aria-label="Источник отчёта">
+      <a id="analytics-live-link" href="analytics" aria-current="page">Фактические данные</a>
+      <a id="analytics-demo-link" href="analytics?demo=1">Демо-данные</a>
+    </nav>
+    <p id="analytics-demo-note" class="analytics-demo-note" hidden>
+      <strong>Демонстрационные данные</strong>. Учебный набор моделирует поиск, действия с карточками и оплаты, связанные с выдачей.
+    </p>
     <form id="period-form" class="dashboard-toolbar">
       <label class="field">Период
         <select id="days"><option value="1">Последние 24 часа</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select>
@@ -28,7 +36,7 @@
     <noscript>Для загрузки отчёта включите JavaScript.</noscript>
     <div id="dashboard" hidden>
       <section class="report-overview"><div class="report-heading"><h2>Поиск и выдача</h2><p id="period" class="report-context"></p></div>
-        <p class="report-source">Источники данных — API поиска, события виджета и статусы связанных заказов.</p>
+        <p id="public-report-source" class="report-source">Источники данных — API поиска, события виджета и статусы связанных заказов.</p>
         <p id="public-freshness" class="report-context freshness"></p>
         <dl id="overview" class="metrics"></dl>
         <p id="public-empty" class="report-context freshness" hidden>В этом периоде нет зарегистрированных запросов. Выберите другой период.</p>
@@ -37,6 +45,31 @@
         <h2 id="public-chart-heading">Запросы по дням UTC</h2>
         <div id="public-chart"></div>
         <details><summary>Значения по дням</summary><div id="daily" class="table-scroll"></div></details>
+      </section>
+      <section id="hourly-activity" class="report-section panel" aria-labelledby="hourly-heading">
+        <div class="panel-heading">
+          <h2 id="hourly-heading">Активность по часам</h2>
+          <div class="panel-controls hourly-controls">
+            <div class="field"><label for="hourly-timezone">Часовой пояс</label>
+              <select id="hourly-timezone"><option value="UTC">UTC</option></select>
+            </div>
+            <div class="field"><label for="hourly-metric">Показатель активности</label>
+              <select id="hourly-metric"><option value="searches">Запросы</option><option value="clicks">Переходы</option><option value="quote_requests">Интерес к КП</option></select>
+            </div>
+          </div>
+        </div>
+        <p class="section-note">Запросы учитываются по времени регистрации. Переходы и интерес к КП — по времени первого события каждого типа на позиции этих запросов. Столбцы показывают число событий, доля считается от итога выбранного показателя за период.</p>
+        <p class="section-note">При переводе часов оба повторения часа суммируются, а в пропущенный час события не попадают. На границах периода могут учитываться части часов.</p>
+        <progress id="hourly-progress" aria-label="Загрузка активности по часам" hidden></progress>
+        <p id="hourly-status" class="section-note" role="status" aria-atomic="true"></p>
+        <div id="hourly-results" hidden>
+          <p id="hourly-period" class="section-note"></p>
+          <div id="hourly-chart"></div>
+          <details class="data-disclosure">
+            <summary>Значения по часам</summary>
+            <div id="hourly-table" class="table-scroll hourly-table-scroll" role="region" aria-labelledby="hourly-table-caption" tabindex="0"></div>
+          </details>
+        </div>
       </section>
       <section class="report-section panel"><h2>Проблемные запросы</h2>
         <p class="section-note">Показаны термины из словаря каталога, если они встретились минимум в пяти запросах для этого исхода. Отказ — зарегистрированный уход за 15&nbsp;с без взаимодействия.</p>
@@ -47,10 +80,10 @@
         </div>
       </section>
       <section class="report-section panel"><h2>Товары в поиске</h2>
-        <p class="section-note">До 30 предложений по числу видимых показов. Оплаты учитываются по заказам, связанным с поисковой выдачей.</p>
+        <p id="ranked-note" class="section-note">До 30 предложений по числу видимых показов. Оплаты учитываются по заказам, связанным с поисковой выдачей.</p>
         <div id="ranked" class="table-scroll"></div>
       </section>
-      <section class="report-section panel"><h2>Продажи и отзывы магазина</h2>
+      <section id="commerce-panel" class="report-section panel"><h2>Продажи и отзывы магазина</h2>
         <p class="section-note">До 30 предложений по данным всего магазина. Количество и выручка учитывают возвраты. Оценки взяты из опубликованных отзывов с подтверждённой покупкой.</p>
         <label id="commerce-sort" class="field" hidden>Сортировка <select id="sort" aria-controls="commerce"><option value="sales">По оплаченным заказам</option><option value="reviews">По числу оценок</option></select></label>
         <div id="commerce" class="table-scroll"></div>

@@ -32,7 +32,7 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
     }
   } else {
     await page.locator("#dashboard").waitFor();
-    assert.equal(await page.locator("input").count(), 0);
+    assert.equal(await page.locator('input[type="password"]').count(), 0);
     const dayReport = page.waitForResponse(r => r.url().includes("/public/dashboard?days=1"));
     const daySales = page.waitForResponse(r => r.url().includes("/public/commerce?days=1"));
     const dayQueries = page.waitForResponse(r => r.url().includes("/public/search-queries?days=1"));
@@ -65,6 +65,31 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
       assert.ok(call.url().includes("/api/v1/analytics/public/"));
       assert.equal((await call.allHeaders()).authorization, undefined);
     }
+
+    const sampleUrl = new URL(url);
+    sampleUrl.search = new URLSearchParams({ demo: "1", days: "30", timezone: "Asia/Irkutsk" });
+    const sampleResponse = page.waitForResponse(response => response.url().includes("/public/demo?days=30"));
+    await page.goto(sampleUrl.href);
+    const sample = await (await sampleResponse).json();
+    assert.equal(sample.source, "demo");
+    assert.ok(sample.overview.linked_purchases > 0);
+    const paid = page.locator("#overview .metric").filter({ hasText: "Доля поисков с оплатой (демо)" });
+    await paid.waitFor();
+    assert.equal(await paid.locator(".metric-value").textContent(), percent.format(sample.overview.paid_search_rate));
+    assert.ok((await paid.locator(".metric-context").textContent()).includes(
+      numbers.format(sample.overview.searches_with_linked_purchase) + " из " + numbers.format(sample.overview.searches)
+    ));
+    assert.equal(await page.locator("#ranked").getByRole("columnheader", { name: "Конверсия в оплату (демо)" }).count(), 1);
+    assert.equal(await page.locator("#commerce-panel").isVisible(), false);
+    const snapshots = process.env.ANALYTICS_DEMO_SCREENSHOTS;
+    if (snapshots) {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: path.join(snapshots, "softline-analytics-demo-overview.png") });
+      await page.locator("#ranked").locator("..").screenshot({
+        path: path.join(snapshots, "softline-analytics-demo-products.png"),
+      });
+    }
   }
   assert.deepEqual(errors, []);
 });
@@ -88,6 +113,17 @@ function windowFor(days) {
   return { from: from.toISOString(), to: to.toISOString() };
 }
 
+function hourlyData(period, timezone, searches) {
+  const peak = timezone === "Europe/Moscow" ? 13 : 10;
+  return {
+    period, timezone, totals: { searches, clicks: 3, quote_requests: 2 },
+    hours: Array.from({ length: 24 }, (_, hour) => ({
+      hour, searches: hour === peak ? searches : 0,
+      clicks: hour === peak + 1 ? 3 : 0, quote_requests: hour === peak + 2 ? 2 : 0,
+    })),
+  };
+}
+
 async function fixturePage(t, commerce, { ignoreAbort = false, chartSeries, touch = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   t.after(() => browser.close());
@@ -105,7 +141,8 @@ async function fixturePage(t, commerce, { ignoreAbort = false, chartSeries, touc
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/analytics") return route.fulfill({ path: path.join(web, "public-analytics.html") });
-    if (["/static/site.css", "/static/public-analytics.js", "/static/analytics-chart.js", "/static/analytics-chart.css"].includes(url.pathname)) {
+    if (["/static/site.css", "/static/public-analytics.js", "/static/analytics-chart.js", "/static/analytics-hourly.js",
+      "/static/analytics-chart.css", "/static/favicon.svg"].includes(url.pathname)) {
       return route.fulfill({ path: path.join(web, path.basename(url.pathname)) });
     }
     if (!url.pathname.startsWith(endpoint)) return route.fulfill({ status: 404 });
@@ -113,7 +150,8 @@ async function fixturePage(t, commerce, { ignoreAbort = false, chartSeries, touc
     const days = Number(url.searchParams.get("days"));
     const sort = url.searchParams.get("sort");
     const asOf = url.searchParams.get("as_of");
-    calls.push({ name, days, sort, asOf });
+    const timezone = url.searchParams.get("timezone");
+    calls.push({ name, days, sort, asOf, timezone });
     const period = windowFor(days);
     if (name === "dashboard") {
       return route.fulfill({ json: { period, overview: { searches: days },
@@ -123,6 +161,15 @@ async function fixturePage(t, commerce, { ignoreAbort = false, chartSeries, touc
     if (name === "search-queries") {
       return route.fulfill({ json: { period, coverage: { status: "unavailable" },
         no_match_queries: [], exit_queries: [] } });
+    }
+    if (name === "hourly") return route.fulfill({ json: hourlyData(period, timezone, days) });
+    if (name === "demo") {
+      return route.fulfill({ json: { source: "demo", period, overview: { searches: days * 10,
+        linked_purchases: days, searches_with_linked_purchase: days, paid_search_rate: 0.1 },
+        series: [{ date: "2026-11-27", searches: days * 10 }],
+        hourly: hourlyData(period, timezone, days * 10), products: { items: [{ title: "Демо " + days,
+          linked_purchases: days, searches_with_linked_purchase: days, searches_with_order_status: days * 2, paid_conversion: 0.5 }] },
+        search_queries: { no_match_queries: [], exit_queries: [] } } });
     }
     const items = await commerce(days, sort);
     if (items === null) return route.fulfill({ status: 503 });
@@ -164,9 +211,10 @@ test("commerce reorders only its table using both rankings from the displayed UT
   const { page, calls, errors } = await fixturePage(t, (_days, sort) => sort === "reviews" ? [b, a] : [a, c]);
   await page.goto(fixture + "/analytics");
   await page.locator("#sort").waitFor();
+  await page.locator("#hourly-chart").getByRole("radio").first().waitFor();
   assert.deepEqual(await tableTitles(page), ["SKU A", "SKU C"]);
   const snapshot = calls.slice();
-  assert.equal(snapshot.length, 5);
+  assert.equal(snapshot.length, 6);
   assert.deepEqual(snapshot.filter(call => call.name === "commerce").map(({ sort, asOf }) => [sort, asOf]).sort(),
     [["reviews", windowFor(7).to], ["sales", windowFor(7).to]]);
   const unchanged = ["#period", "#overview .metric", "#public-chart .analytics-chart-mark", "#daily tbody tr", "#ranked tbody tr"];
@@ -226,11 +274,12 @@ test("public search remains available if the commerce feed fails", { timeout: 15
   const { page, calls, errors } = await fixturePage(t, () => null);
   await page.goto(fixture + "/analytics");
   await page.locator("#ranked").getByText("Поиск 7", { exact: true }).waitFor();
+  await page.locator("#hourly-chart").getByRole("radio").first().waitFor();
   await page.getByText("Не удалось загрузить продажи и отзывы.", { exact: false }).waitFor();
   assert.equal(await page.locator("#dashboard").isVisible(), true);
   assert.equal(await page.locator("#sort").isVisible(), false);
   assert.equal(await page.locator("#status").textContent(), "");
-  assert.deepEqual(calls.map(call => call.name).sort(), ["commerce", "dashboard", "products", "search-queries"]);
+  assert.deepEqual(calls.map(call => call.name).sort(), ["commerce", "dashboard", "hourly", "products", "search-queries"]);
   assert.deepEqual(errors, []);
 });
 
@@ -250,6 +299,7 @@ test("public chart previews with a mouse and selects with touch or the keyboard 
   const detail = graph.locator(".analytics-chart-readout");
   const value = detail.locator(".analytics-chart-value strong");
   await detail.waitFor();
+  await page.locator("#hourly-chart").getByRole("radio").first().waitFor();
   assert.equal(await points.last().isChecked(), true);
   assert.match(await detail.textContent(), /27 ноября.*00:00–10:07 UTC/);
   assert.deepEqual(await graph.locator(".analytics-chart-scale span").allTextContents(), ["0", "5", "10", "15", "20"]);
@@ -302,5 +352,84 @@ test("public chart previews with a mouse and selects with touch or the keyboard 
   assert.ok((await marks.last().boundingBox()).width >= 24);
   await marks.nth(88).tap();
   assert.equal(await points.nth(88).isChecked(), true);
+  assert.deepEqual(errors, []);
+});
+
+test("public demo URL reloads and switches to live reports without mixing sources", { timeout: 25000 }, async t => {
+  const { page, calls, errors } = await fixturePage(t, () => []);
+  const searchCount = page.locator("#overview .metric-value").first();
+  await page.goto(fixture + "/analytics?demo=1");
+  assert.equal(await page.locator('link[rel="icon"]').evaluate(node => new URL(node.href).pathname), "/static/favicon.svg");
+  await page.locator("#ranked").getByText("Демо 7", { exact: true }).waitFor();
+  assert.equal(await searchCount.textContent(), "70");
+  assert.equal(await page.getByRole("link", { name: "Демо-данные" }).getAttribute("aria-current"), "page");
+  assert.equal(await page.getByText("Демонстрационные данные", { exact: true }).isVisible(), true);
+  assert.equal(await page.locator("#commerce-panel").isVisible(), false);
+  const payment = page.locator("#overview .metric").filter({ hasText: "Доля поисков с оплатой (демо)" });
+  assert.match(await payment.locator(".metric-value").textContent(), /10\s*%/);
+  assert.match(await payment.locator(".metric-context").textContent(), /7 из 70 демо-запросов/);
+  assert.equal(await page.locator("#ranked").getByRole("columnheader", { name: "Оплаты (демо)" }).count(), 1);
+  assert.match(await page.locator("#ranked tbody").textContent(), /50\s*%.*7 из 14/);
+
+  await page.locator("#days").selectOption("30");
+  await page.locator("#ranked").getByText("Демо 30", { exact: true }).waitFor();
+  assert.equal(await searchCount.textContent(), "300");
+  await page.locator("#hourly-timezone").selectOption("Europe/Moscow");
+  await page.locator("#hourly-period").getByText(/Europe\/Moscow/).waitFor();
+  await page.locator("#hourly-metric").selectOption("clicks");
+  await page.reload();
+  await page.locator("#ranked").getByText("Демо 30", { exact: true }).waitFor();
+  await page.locator("#hourly-period").getByText(/Europe\/Moscow/).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("demo"), "1");
+  assert.equal(await page.locator("#hourly-metric").inputValue(), "clicks");
+  assert.equal(await page.locator("#hourly-chart").getByRole("radio", { name: /14:00–15:00.*3 из 3/ }).isChecked(), true);
+  assert.ok(calls.every(call => call.name === "demo"));
+
+  const afterDemo = calls.length;
+  await page.getByRole("link", { name: "Фактические данные" }).click();
+  await page.locator("#ranked").getByText("Поиск 7", { exact: true }).waitFor();
+  await page.locator("#hourly-chart").getByRole("radio").first().waitFor();
+  assert.equal(await searchCount.textContent(), "7");
+  assert.equal(await page.getByText("Демонстрационные данные", { exact: true }).isVisible(), false);
+  assert.equal(await page.locator("#overview").getByText("Доля поисков с оплатой (демо)", { exact: true }).count(), 0);
+  assert.equal(await page.locator("#ranked").getByRole("columnheader", { name: "Связанные оплаты" }).count(), 1);
+  assert.ok(calls.slice(afterDemo).every(call => call.name !== "demo"));
+  assert.deepEqual(errors, []);
+});
+
+test("hourly chart exposes all local hours and a keyboard operable readout and table", { timeout: 20000 }, async t => {
+  const { page, calls, errors } = await fixturePage(t, () => [], { touch: true });
+  await page.goto(fixture + "/analytics");
+  const activity = page.locator("#hourly-activity");
+  const radios = activity.getByRole("radio");
+  const readout = activity.locator(".analytics-chart-readout");
+  await radios.first().waitFor();
+  assert.equal(await radios.count(), 24);
+  assert.equal(await radios.nth(10).isChecked(), true);
+
+  const zone = activity.getByRole("combobox", { name: "Часовой пояс" });
+  assert.equal(await zone.locator('option[value="Asia/Irkutsk"]').count(), 1);
+  await zone.focus();
+  await zone.selectOption("Europe/Moscow");
+  await readout.getByText("13:00–14:00", { exact: true }).waitFor();
+  assert.equal(calls.findLast(call => call.name === "hourly").asOf, windowFor(7).to);
+  assert.equal(await zone.evaluate(node => node === document.activeElement), true);
+
+  const metric = activity.getByRole("combobox", { name: "Показатель активности" });
+  await metric.selectOption("quote_requests");
+  assert.equal(await radios.nth(15).isChecked(), true);
+  assert.match(await readout.textContent(), /15:00–16:00.*2 из 2/);
+  await metric.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await radios.nth(15).evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await radios.nth(14).isChecked(), true);
+  const disclosure = activity.getByText("Значения по часам", { exact: true });
+  await disclosure.focus();
+  await page.keyboard.press("Enter");
+  const table = activity.getByRole("table", { name: "Активность по местному времени" });
+  assert.equal(await table.getByRole("rowheader", { name: "15:00–16:00" }).count(), 1);
+  assert.equal(await table.locator("tbody tr").count(), 24);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.deepEqual(errors, []);
 });

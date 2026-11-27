@@ -56,7 +56,9 @@ function arrow(text, title) {
   return button;
 }
 
-export function renderAnalyticsChart(container, points, { metric, unit, daily = false }) {
+export function renderAnalyticsChart(container, points, {
+  metric, unit, daily = false, compact = daily, initialIndex = daily ? points.length - 1 : 0,
+}) {
   if (!points.some(({ value }) => Number.isFinite(value))) {
     container.replaceChildren(element("p", "empty-data", "За выбранный период по этому показателю нет данных."));
     return;
@@ -73,7 +75,7 @@ export function renderAnalyticsChart(container, points, { metric, unit, daily = 
   const grid = element("div", "analytics-chart-grid");
   const ticks = ticksFor(points, unit);
   const upper = ticks.at(-1);
-  columns.toggleAttribute("data-categories", !daily);
+  columns.toggleAttribute("data-categories", !compact);
   grid.setAttribute("aria-hidden", "true");
   for (const tick of ticks) {
     const position = (100 * (1 - tick / upper)) + "%";
@@ -103,7 +105,7 @@ export function renderAnalyticsChart(container, points, { metric, unit, daily = 
     mark.append(element("span", "analytics-chart-sr", description.join(" · ")));
     mark.dataset.measure = !Number.isFinite(point.value) ? "missing" : point.value === 0 ? "zero" : "positive";
     mark.style.setProperty("--height", Math.min(100, Math.max(0, (point.value ?? 0) / upper * 100)) + "%");
-    if (!daily || index === last || (index % step === 0 && last - index >= step)) {
+    if (!compact || index === last || (index % step === 0 && last - index >= step)) {
       const axis = element("span", "analytics-chart-date", point.axisLabel);
       axis.setAttribute("aria-hidden", "true");
       mark.append(axis);
@@ -141,7 +143,7 @@ export function renderAnalyticsChart(container, points, { metric, unit, daily = 
   chart.append(caption, fields, readout, announcement, hint);
   container.replaceChildren(chart);
 
-  let selected = daily ? last : 0;
+  let selected = initialIndex;
   let preview;
   radios[selected].checked = true;
 
