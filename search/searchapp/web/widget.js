@@ -815,7 +815,7 @@
   }
 
   function runReplacement(value, request, categoryId) {
-    const replacement = { query: value, original: request.original, selected: true, categoryId };
+    const replacement = { query: value, original: request.original, selected: true, clarificationSelected: true, categoryId };
     setInputs(replacement);
     query.focus();
     void search(replacement);
@@ -1301,6 +1301,7 @@
       const payload = { query: request.query, filters, limit };
       const answer = followUp?.answer ?? request.answer;
       const previousId = followUp ? followUp.previousId : previousSearchId;
+      if (request.clarificationSelected) payload.clarification_selected = true;
       if (answer) payload.answer = answer;
       if (assist || followUp?.choice) payload.assist = assist;
       if (previousId) payload.previous_search_id = previousId;

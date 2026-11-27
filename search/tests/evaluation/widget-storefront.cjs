@@ -389,7 +389,7 @@ test("category actions narrow the catalog while preserving the storefront filter
   assert.equal(await page.locator('[data-group="primary"]').count(), 0);
   await choice.press("Enter");
   await page.getByRole("heading", { name: "Предложения раздела", exact: true }).waitFor();
-  assert.deepEqual(searches.at(-1), { query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10 });
+  assert.deepEqual(searches.at(-1), { query: "Мониторы", filters: { ...scope, category_id: "80843" }, limit: 10, clarification_selected: true });
 
   await input.fill("Мон");
   await input.focus();
@@ -446,7 +446,7 @@ test("budgeted ambiguity searches the selected branch without asking again", asy
   await submit(query);
   await page.getByRole("button", { name: "Мониторы", exact: true }).tap();
   await page.getByRole("heading", { name: "Монитор", exact: true }).waitFor();
-  assert.deepEqual(searches.at(-1), { query: selected, filters: scope, limit: 10 });
+  assert.deepEqual(searches.at(-1), { query: selected, filters: scope, limit: 10, clarification_selected: true });
   assert.ok((await page.locator(".slw-request").first().textContent()).includes(query));
 });
 
