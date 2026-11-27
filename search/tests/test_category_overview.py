@@ -35,3 +35,11 @@ def test_overview_preserves_explicit_filters_and_uses_the_tighter_budget():
     assert turn('линукс', {'license_type':'техподдержка'}).prompt['primary'] == []
     assert turn('Linux', {'available':False, 'license_type':['подписка', 'продление']}).scope == {
         'category_id':['a','b'], 'kind':'software','license_type':['подписка'], 'available':False}
+
+
+def test_corroborating_offer_text_only_applies_to_the_named_hardware_section():
+    sections = overview()
+    assert sections.match("Мониторы").exact_section
+    assert not sections.match("Linux").exact_section
+    mixed = CategoryOverview([dict(category_id="a", name="Шнуры и переходники", kind="hardware")], {})
+    assert not mixed.match("шнуры").exact_section

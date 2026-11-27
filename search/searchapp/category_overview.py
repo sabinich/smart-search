@@ -19,6 +19,24 @@ def _words(text):
     return tuple(stem(w) for w in _WORD.findall(text_key(text)))
 
 
+# English type names also occur in titles from international manufacturers.
+_ENGLISH_TYPES = {
+    "адаптер": "adapter", "монитор": "monitor", "проектор": "projector",
+    "сканер": "scanner", "принтер": "printer", "конвертер": "converter",
+}
+# The retailer files this dedicated Unifying receiver in the Bluetooth section.
+# https://www.logitech.com/en-us/shop/p/unifying-receiver-usb.910-005235
+_SECTION_EXCLUSIONS = {
+    _words("Адаптеры Bluetooth"): ("logitech|910-005933",),
+}
+
+
+def _english_label(label):
+    words = _words(label)
+    return " ".join(_ENGLISH_TYPES.get(word, word) for word in words) if any(
+        word in _ENGLISH_TYPES for word in words) else ""
+
+
 def _prefix(label):
     words = _words(label)
     return "^" + r"[^[:alnum:]]+".join(re.escape(w) + ("[а-яё]*" if not w.isascii() else "") for w in words) + r"\M"
@@ -28,6 +46,7 @@ def _prefix(label):
 class Overview(Topic):
     category_ids: tuple = ()
     licenses: tuple = ()
+    exact_section: bool = False
 
     def parameters(self, params):
         scope = params["category_scope"]
@@ -37,11 +56,28 @@ class Overview(Topic):
     def rows(self, conn, params):
         # Pick a purchasable edition first, then a reasonably priced SKU of that
         # edition. Family size and the length of the seller's title are not prices.
+        # A dedicated section and an independent mention of its product type
+        # also identify models with a leading brand or descriptive adjective.
+        section = self.label if self.exact_section else ""
+        params = {**params, "primary_pattern": params["topic_title"], "section_label": section,
+                  "english_label": _english_label(section), "topic_title": "",
+                  "excluded_products": list(_SECTION_EXCLUSIONS.get(_words(section), ()))}
         return conn.execute(f"""
             WITH representative AS (
                 SELECT DISTINCT ON (o.doc_key) {OFFER_COLUMNS}
                 FROM catalog_offers o JOIN catalog_categories c USING(category_id)
                 WHERE {ELIGIBLE}
+                  AND NOT (concat_ws('|', lower(o.vendor), o.vendor_code_norm) = ANY(%(excluded_products)s::text[]))
+                  AND (o.title_norm ~* %(primary_pattern)s OR (
+                    %(section_label)s <> '' AND o.kind='hardware'
+                    AND o.title_norm !~* '^(аксессуар|опция|комплектующ|запчаст|чехол|ремкомплект|расходник)'
+                    AND o.title_norm !~* '\\m(для|совместим[а-я]*|compatible|for)\\M'
+                    AND to_tsvector('pg_catalog.russian', concat_ws(' ', o.title_norm,
+                        o.attributes->>'Тип устройства', o.attributes->>'Тип товара',
+                        (regexp_split_to_array(left(o.index_description,180), '[•;]| для | for | совместим'))[1]))
+                        @@ (plainto_tsquery('pg_catalog.russian', %(section_label)s)
+                            || plainto_tsquery('pg_catalog.russian', %(english_label)s))
+                  ))
                   AND NOT coalesce(o.quality_details->'warnings','[]'::jsonb)
                           @> '[{{"code":"accessory_or_kit"}}]'::jsonb
                 ORDER BY o.doc_key,
@@ -114,4 +150,5 @@ class CategoryOverview:
         sections = "|".join(sorted({re.escape(text_key(name)) for _, name, _, _ in choices}))
         patterns = "|".join(sorted({p for _, _, _, p in choices}))
         return Overview(literal, "^(?:" + sections + ")$", re.compile(""), "(?:" + patterns + ")", kind,
-                        ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else ())
+                        ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else (),
+                        kind == "hardware" and len(ids) == 1 and all(_words(name) == words for _, name, _, _ in choices))

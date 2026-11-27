@@ -237,3 +237,28 @@ def test_http_offer_facts_follow_exact_sku_and_import_source(conn, tmp_path):
     assert client.post(url).status_code == 405
     conn.execute("UPDATE catalog_offers SET quality_status=NULL WHERE offer_id='sku'")
     assert client.get(url).status_code == 503
+
+
+def test_named_section_requires_offer_evidence_and_respects_budget(conn):
+    from searchapp.category_overview import CategoryOverview
+    from searchapp.normalize import interpret
+    from searchapp.search import search_parameters
+
+    database.migrate(conn)
+    conn.execute("INSERT INTO catalog_categories VALUES ('t',NULL,'Термометры','t',ARRAY['Термометры'])")
+    with conn.cursor() as cursor:
+        cursor.executemany("""
+            INSERT INTO catalog_offers(offer_id, doc_key, title, title_norm, category_id, vendor, kind,
+                   available, currency, price, url, description, index_description, attributes)
+            VALUES (%(id)s,%(id)s,%(title)s,lower(%(title)s),'t','Acme','hardware',
+                    true,'RUB',%(price)s,'https://example.org/item','',%(body)s,'{}')
+        """, [dict(id=str(i), title=title, price=price, body=body)
+              for i, (title, price, body) in enumerate([
+                  ("Термометр A", 300, ""), ("Acme B", 350, "Цифровой термометр"),
+                  ("Чехол для термометра", 50, "Цифровой термометр"),
+                  ("Acme C", 900, "Цифровой термометр"), ("Acme D", 100, "Запасная батарея"),
+              ])])
+    query = "Термометры"
+    topic = CategoryOverview([dict(category_id="t", name=query, kind="hardware")], {}).match(query)
+    params = search_parameters(conn, interpret(query), {"kind": "hardware", "max_price": 400})
+    assert {row["offer_id"] for row in topic.rows(conn, topic.parameters(params))} == {"0", "1"}
