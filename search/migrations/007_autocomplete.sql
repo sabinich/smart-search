@@ -1,0 +1,2 @@
+CREATE INDEX search_documents_title_prefix ON search_documents(title_norm text_pattern_ops)
+WHERE has_available;
