@@ -2,11 +2,10 @@ from contextlib import contextmanager
 import gzip
 import hashlib
 import http.client
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
 import json
 from pathlib import Path
 from subprocess import CompletedProcess
-from threading import Thread
 
 import pytest
 
@@ -29,31 +28,36 @@ def receipt_bytes(result):
 
 @contextmanager
 def stub(body, headers, status=200):
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            requests.append((self.path, dict(self.headers)))
-            self.send_response(status)
-            for name, value in headers:
-                self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(body)
+    raw = (
+        f"HTTP/1.1 {status} Test response\r\n"
+        + "".join(f"{name}: {value}\r\n" for name, value in headers)
+        + "Connection: close\r\n\r\n"
+    ).encode("ascii") + body
 
-        def log_message(self, *_):
+    class Transport:
+        def request(self, method, path, *, headers):
+            assert method == "GET"
+            requests.append((path, headers))
+
+        def makefile(self, mode):
+            assert mode == "rb"
+            return io.BytesIO(raw)
+
+        def getresponse(self):
+            response = http.client.HTTPResponse(self)
+            response.begin()
+            return response
+
+        def close(self):
             pass
 
     requests = []
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
-        def connect(host, port, timeout):
-            assert (host, port) == ("source.example.test", None)
-            return http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=timeout)
 
-        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        thread.start()
-        try:
-            yield connect, requests
-        finally:
-            server.shutdown()
-            thread.join(timeout=1)
+    def connect(host, port, timeout):
+        assert (host, port) == ("source.example.test", None)
+        return Transport()
+
+    yield connect, requests
 
 
 def config(path, **changes):
@@ -384,6 +388,42 @@ def test_checksum_dedup_and_mode_are_source_scoped(run_config, monkeypatch, tmp_
     assert len(calls) == 4
 
 
+def test_scheduled_https_reuses_only_the_current_publication(run_config, monkeypatch):
+    cfg, state, release, _ = run_config
+    cfg = {**cfg, "source": {"https": "https://source.example.test/feed"}, "mode": "snapshot"}
+    monkeypatch.setattr(refresh, "stage", lambda *args: DIGEST)
+    calls = []
+
+    def worker(_work, config, *_):
+        calls.append(config.get("min_snapshot_offers"))
+        return json.loads(receipt_bytes(dict(status="published", offers=10, reload_required=False)))
+
+    monkeypatch.setattr(refresh, "worker", worker)
+    for config in (cfg, cfg, {**cfg, "min_snapshot_offers": 10}):
+        refresh.refresh(config, state, False, release, scheduled=True)
+    assert calls == [None, 10]
+
+
+def test_minimum_snapshot_size_reaches_worker_and_requires_snapshot(run_config, monkeypatch, tmp_path):
+    cfg, state, release, _ = run_config
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({**cfg, "min_snapshot_offers": 9}))
+    with pytest.raises(refresh.RefreshError, match="min_snapshot_offers"):
+        refresh.config_for(path, True)
+    path.write_text(json.dumps({**cfg, "mode": "snapshot", "min_snapshot_offers": 9}))
+    checked = refresh.config_for(path, True)
+
+    def run(command, *, stdout, **_):
+        idx = command.index("--min-snapshot-offers")
+        assert command[idx + 1] == "9"
+        stdout.write(receipt_bytes(dict(source_key="softline", mode="snapshot", status="checked",
+                                       sha256=DIGEST, offers=9)))
+        return CompletedProcess(command, 0)
+
+    monkeypatch.setattr(refresh.subprocess, "run", run)
+    refresh.refresh(checked, state, True, release)
+
+
 @pytest.mark.parametrize("fmt", ["csv", "jsonl"])
 def test_host_converts_tabular_input_before_xml_integrity_stage(tmp_path, fmt):
     fields = dict(offer_id="001", title="Монитор", url="https://store.softline.ru/item/001",
@@ -410,6 +450,9 @@ def test_check_diff_logs_only_allowlisted_fields(capsys):
     data = json.loads(receipt_bytes(dict(status="checked", offers=5, reload_required=True, url="secret")))
     refresh.log_receipt(data, check=True)
     assert json.loads(capsys.readouterr().out) == dict(previous=3, added=1, updated=2, removed=0, status="checked", offers=5)
+    fields = {key: 1 for key in refresh.FIELD_CHANGES}
+    refresh.log_receipt({**data, "field_changes": {**fields, "details": "fixture secret"}}, check=True)
+    assert json.loads(capsys.readouterr().out)["field_changes"] == fields
 
 
 def test_new_manual_file_missing_checksum_fails_after_reload(run_config, monkeypatch, tmp_path):

@@ -71,10 +71,14 @@ def timestamp(raw):
 
 
 def publish(conn, path, fields, *, encoder_factory, batch_size, max_removal, check=False,
-            source_key=DEFAULT_SOURCE, mode="upsert"):
+            source_key=DEFAULT_SOURCE, mode="upsert", min_snapshot_offers=None):
     if not 0 <= max_removal <= 1 or not 1 <= batch_size <= 512:
         raise ValueError("max_removal must be 0..1 and batch_size 1..512")
     validate_import(source_key, mode)
+    if min_snapshot_offers is not None and (
+        mode != "snapshot" or type(min_snapshot_offers) is not int or min_snapshot_offers < 1
+    ):
+        raise ValueError("min_snapshot_offers requires snapshot mode and a positive integer")
     with conn.transaction(force_rollback=check):
         # Serializes the previous-generation read, the import, and all vector writes.
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (IMPORT_LOCK,))
@@ -96,6 +100,8 @@ def publish(conn, path, fields, *, encoder_factory, batch_size, max_removal, che
             SELECT category_id, name, parent_id, root_id, path FROM catalog_categories WHERE source_key = %s
         """, (source_key,))
         imported = import_catalog(conn, path, source_key=source_key, mode=mode)
+        if min_snapshot_offers is not None and imported["offers"] < min_snapshot_offers:
+            raise ValueError(f"Snapshot offer minimum not met: {imported['offers']}/{min_snapshot_offers}")
         current_import = conn.execute("""
             SELECT i.import_id, i.source_date
             FROM catalog_sources s JOIN catalog_source_imports i
@@ -157,6 +163,7 @@ def main():
     parser.add_argument("--source-key", default=DEFAULT_SOURCE)
     parser.add_argument("--mode", choices=["upsert", "snapshot"], default="upsert")
     parser.add_argument("--max-removal", type=float, default=0.15)
+    parser.add_argument("--min-snapshot-offers", type=int)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--device", choices=["cpu","cuda"], default="cpu")
     parser.add_argument("--check", action="store_true", help="Verify the complete import and roll it back")
@@ -169,7 +176,7 @@ def main():
         result = publish(conn, args.feed, read_policy(args.rules),
                          encoder_factory=lambda: Encoder(settings.model_path, args.device, settings.model_threads, lazy=True),
                          batch_size=args.batch_size, max_removal=args.max_removal, check=args.check,
-                         source_key=args.source_key, mode=args.mode)
+                         source_key=args.source_key, mode=args.mode, min_snapshot_offers=args.min_snapshot_offers)
     print(json.dumps({**result,"seconds":round(time.monotonic()-started,3)}, ensure_ascii=False, default=str))
 
 

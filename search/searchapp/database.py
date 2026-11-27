@@ -218,6 +218,17 @@ def _publish_catalog(conn, feed, handle, digest, source_key, mode, supplied_cate
         raise ValueError("Feed changed during import")
     _check_identities(conn, source_key)
     _collect_changes(conn, source_key, mode)
+    field_changes = conn.execute("""
+        SELECT count(*) FILTER (WHERE (o.price, o.currency) IS DISTINCT FROM (f.price, f.currency)) AS price,
+               count(*) FILTER (WHERE o.available IS DISTINCT FROM f.available) AS availability,
+               count(*) FILTER (WHERE o.url IS DISTINCT FROM f.url) AS url,
+               count(*) FILTER (WHERE o.image_url IS DISTINCT FROM f.image_url) AS image,
+               count(*) FILTER (WHERE (o.description, o.index_description, o.purchase_terms)
+                             IS DISTINCT FROM (f.description, f.index_description, f.purchase_terms)) AS description
+        FROM feed_offer_changes changed
+        JOIN catalog_offers o USING (offer_id)
+        JOIN feed_offers f USING (offer_id)
+    """).fetchone()
     _write_changes(conn, "catalog_categories", "feed_categories", "feed_category_changes",
                    _names(Category) + ["source_key", "local_category_id"], "category_id")
     _write_changes(conn, "catalog_offers", "feed_offers", "feed_offer_changes",
@@ -253,6 +264,7 @@ def _publish_catalog(conn, feed, handle, digest, source_key, mode, supplied_cate
                    pg_temp.feed_source_ids, pg_temp.feed_categories, pg_temp.feed_offers
     """)
     return {"sha256": digest, "source_key": source_key, "mode": mode, "source_date": feed.timestamp,
+            "field_changes": field_changes,
             "import_id": origin, "catalog_revision": revision, "offers": offer_count,
             "categories": supplied_categories, "documents": dict(documents)}
 

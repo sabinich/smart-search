@@ -25,6 +25,8 @@ def configuration(source, args):
     config = {"enabled": True, "source": location, "source_key": args.source_key, "mode": args.mode, "format": fmt}
     if args.rules:
         config["rules"] = str(args.rules.resolve())
+    if args.min_snapshot_offers is not None:
+        config["min_snapshot_offers"] = args.min_snapshot_offers
     return config
 
 
@@ -34,6 +36,7 @@ def main(argv=None):
     parser.add_argument("--format", choices=("xml", "csv", "jsonl"))
     parser.add_argument("--source-key", default="softline", help="Origin of the merchant identifiers")
     parser.add_argument("--mode", choices=("upsert", "snapshot"), default="upsert")
+    parser.add_argument("--min-snapshot-offers", type=int)
     parser.add_argument("--rules", type=Path)
     parser.add_argument("--check", action="store_true", help="Validate transactionally and roll back")
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib/softline-catalog-refresh"))
