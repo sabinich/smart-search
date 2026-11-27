@@ -120,10 +120,13 @@ cleanup() {
         if cmp -s "$conf" "$slot/standby.nginx" || cmp -s "$conf" "$slot/before.nginx"; then
             if cmp -s "$basefile" "$slot/candidate.yml" ||
                     { cmp -s "$conf" "$slot/standby.nginx" && cmp -s "$basefile" "$slot/before.service.yml"; }; then
-                cp "$slot/rollback.service.yml" "$basefile"
-                if docker compose up -d --no-deps softline-preview && ready "$(docker compose ps -q softline-preview)" &&
-                        rollback_audience_is_safe; then
-                    if cmp -s "$conf" "$slot/standby.nginx"; then switch_proxy "$slot/standby.nginx" "$slot/before.nginx"; fi
+                if [[ "$legacy_analytics" == 0 ]] || cmp -s "$conf" "$slot/standby.nginx" ||
+                        { ready "$standby" && switch_proxy "$slot/before.nginx" "$slot/standby.nginx"; }; then
+                    cp "$slot/rollback.service.yml" "$basefile"
+                    if docker compose up -d --no-deps softline-preview && ready "$(docker compose ps -q softline-preview)" &&
+                            rollback_audience_is_safe; then
+                        if cmp -s "$conf" "$slot/standby.nginx"; then switch_proxy "$slot/standby.nginx" "$slot/before.nginx"; fi
+                    fi
                 fi
             fi
         fi

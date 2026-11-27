@@ -1,4 +1,4 @@
-from searchapp.family_identity import FamilyNames, conflicting_purchases
+from searchapp.family_identity import FamilyNames, conflicting_purchases, identity_releases
 
 
 def test_family_is_bound_before_license_terms():
@@ -101,6 +101,19 @@ def test_two_different_seat_counts_or_explicit_versions_need_clarification():
     ])
     query = "Crystal Planner 2024, версия 2025"
     assert conflicting_purchases(query, names.match(query))
+    leading = "Ищу 2024 Crystal Planner, версия 2025"
+    assert conflicting_purchases(leading, names.match("Crystal Planner"))
+
+
+def test_dotted_release_with_four_digit_major_is_kept_in_offer_filter():
+    names = FamilyNames([
+        dict(title="Acme Crystal Planner 2024.1 (поставка)", vendor="Acme", doc_key="family:shared"),
+        dict(title="Acme Crystal Planner 2024.2 (поставка)", vendor="Acme", doc_key="family:shared"),
+    ])
+    query = "Crystal Planner 2024.1"
+    assert identity_releases(query, names.match(query).identity) == ("2024.1",)
+    assert identity_releases("Crystal Planner", names.match("Crystal Planner").identity) == ()
+    assert conflicting_purchases(query + ", версия 2025", names.match(query))
 
 
 def test_missing_duration_is_proved_by_an_explicit_perpetual_offer_title():

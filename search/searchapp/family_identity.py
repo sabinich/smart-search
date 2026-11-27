@@ -8,7 +8,7 @@ from .normalize import layout_candidates, one_edit, text_key, tokens
 from .procurement import alias_key
 
 _RELEASE_MARKER = re.compile(
-    r"(?<![\w./-])(?:(?:версия|version)\s+)?(?P<release>20[12]\d|\d{1,2}(?:\.\d{1,3}){1,3})(?![\w./-])"
+    r"(?<![\w./-])(?:(?:версия|version)\s+)?(?P<release>\d{1,4}(?:\.\d{1,4}){1,3}|20[12]\d)(?![\w./-])"
 )
 _REPAIR_PREFIX = re.compile(
     r"^(?:(?:ищу|ищем|купить|покажи(?:те)?|найди(?:те)?|нужен|нужна|нужно|нужны|лицензия на)\s+)+")
@@ -102,9 +102,12 @@ def count_unit(word):
 
 
 def identity_releases(query, identity):
+    text = text_key(query)
+    prefix = _REPAIR_PREFIX.match(text)
+    start = prefix.end() if prefix else 0
     return tuple(dict.fromkeys(
-        match["release"] for match in _RELEASE_MARKER.finditer(text_key(query))
-        if contains(identity, tuple(tokens(match["release"])))
+        match["release"] for match in _RELEASE_MARKER.finditer(text)
+        if match.start() == start or contains(identity, tuple(tokens(match["release"])))
     ))
 
 
