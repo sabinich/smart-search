@@ -203,7 +203,7 @@ iec socket microsd sdhc sdxc dvd pdf lan smb nfs vga dvi rtsp mimo mhz ghz rj45
 ips oled woled qled tft va tn mva pva
 ipsec pppoe gigabit hd fullhd vram iec tdp dba nvme gddr
 """.split())
-_SOFTWARE_HEAD = re.compile(r"\A(?:(?:\w+\s+){0,2})(?:по|софт\w*|программ\w*|драйвер\w*|лицензи\w*|прошивк\w*)\b")
+_SOFTWARE_HEAD = re.compile(r"\A(?:по\b|(?:(?:\w+\s+){0,2})(?:софт\w*|программ\w*|драйвер\w*|лицензи\w*|прошивк\w*)\b)")
 _ALTERNATIVE = re.compile(r"\b(?:или|либо|вместо)\b")
 _QUALIFIED_NAME = re.compile(r"\b(?:артикул\w*|совместим\w*|модел\w*|верс[иь]\w*|бренд\w*|вендор\w*)\b|[«»“”]")
 _MODEL_TOKEN = re.compile(r"[a-z]+[0-9][a-z0-9]*")

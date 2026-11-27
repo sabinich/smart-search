@@ -15,6 +15,11 @@ _UNSPECIFIED = re.compile(
     r"(?:что[ -]нибудь|кое[ -]что|товар|товары|продукт|продукты|оборудование|электроника|"
     r"программа|программы|программное обеспечение)"
 )
+_VAGUE_OBJECT = re.compile(
+    r"(?:(?:покаж\w*|выбер\w*|подбер\w*|посовет\w*)\s+)?"
+    r"(?:для\s+\w+\s+)?(?:хорош\w+|лучш\w+|идеальн\w+|подходящ\w+)\s+"
+    r"(?:вещь|предмет|товар|штук\w+)\s+(?:котор\w+\s+)?(?:всем\s+помож\w*|помож\w*\s+всем)"
+)
 _KEYBOARD_NOISE = re.compile(r"(?:asdf|qwer|фыва|йцук)[a-zа-я]*")
 _CONSONANT_NOISE = re.compile(r"[bcdfghjklmnpqrstvwxyz]{4,}")
 _PRICE_BOUNDS = {"min_price": "от", "max_price": "до"}
@@ -32,7 +37,7 @@ def is_unspecified_product_request(intent):
     if intent.explicit_code or structured_code(intent.exact_code):
         return False
     text = intent.lexical.strip(" .,!?:…")
-    return bool(_UNSPECIFIED.fullmatch(text) or text in {"не знаю что выбрать", "не знаю что подобрать"})
+    return bool(_UNSPECIFIED.fullmatch(text) or _VAGUE_OBJECT.fullmatch(re.sub(r"[,;]", "", text)) or text in {"не знаю что выбрать", "не знаю что подобрать"})
 
 
 def _can_browse(intent, result):

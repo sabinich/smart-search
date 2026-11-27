@@ -265,3 +265,10 @@ def test_missing_inputs_return_immutable_empty_facts():
     assert (facts.identity, facts.purpose, facts.interfaces, facts.compatibility) == ('', (), frozenset(), frozenset())
     with pytest.raises(FrozenInstanceError):
         facts.identity = 'changed'
+
+
+def test_usb_device_title_proves_only_the_generic_own_interface():
+    facts = extract_offer_facts("USB-концентратор Buro BU-HUB4-U2.0", "Buro", {}, None)
+    assert facts.interfaces == {"usb"}
+    assert not facts.input_interfaces and not facts.output_interfaces
+    assert not extract_offer_facts("Подставка для USB-концентратора", "", {}, None).interfaces

@@ -28,6 +28,7 @@ from .cable_selection import CableSelection
 from .property_graph import PropertyMatch
 from .workload_selection import NotebookWorkload
 from .property_planner import PropertyPlanner
+from .purpose_recovery import PurposeRequest, model_purposes, select_purpose
 from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .config import Settings
@@ -48,7 +49,7 @@ from .offer_retrieval import OfferTaskIndex
 from .offers import category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
 from .product_lookup import stated_vendor
-from .search import (MAX_RESULTS, Semantic, _facet_values, _primary_page, _topic_offers, add_supplements, effective_filters,
+from .search import (MAX_RESULTS, Semantic, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
                      named_family_parameters, search, search_parameters, top_four)
 from .suggestions import BrowseCatalog, complete, diverse_browse_rows
 from .task_catalog import TaskCatalog, load_task_profiles
@@ -94,7 +95,10 @@ _TASK_PRESETS = {
 
 def task_scope(conn, task, query, filters):
     if task is None:
-        return query, filters
+        # A short request to display an item has the same identity as its noun
+        # phrase. Keep the original text in the public response.
+        short = re.sub(r"^\s*(?:покажи(?:те)?|найди(?:те)?)[,\s]+", "", query, count=1, flags=re.I)
+        return (short if short and len(short.split()) <= 4 else query), filters
     default, kind, roots = _TASK_PRESETS[task]
     if filters.get("kind", kind) != kind:
         return query, None
@@ -444,7 +448,12 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
     if isinstance(turn.topic, NotebookWorkload):
-        return browse_workload(conn, turn, params, state, limit, started)
+        result = browse_workload(conn, turn, params, state, limit, started)
+        if result["primary"] and result["inventory"] == "priced":
+            add_supplements(conn, result, host_filters or {}, turn.query)
+            result["top_four"] = top_four(result)
+            result["minimum_met"] = len(result["top_four"]) == 4
+        return result
     if isinstance(turn.topic, (CableSelection, PropertyMatch)):
         rows = turn.topic.rows(conn, params)
         if isinstance(turn.topic, PropertyMatch) and not rows and inventory == "priced" and not (
@@ -483,7 +492,7 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
         for card in result["primary"]:
             facts = turn.topic.evidence.get(card["offer_id"], ())
             card["reason"] = "; ".join(f"{field} — {value}" for field, value in facts)
-    if isinstance(turn.topic, PropertyMatch) and result["primary"] and inventory == "priced":
+    if result["primary"] and inventory == "priced":
         add_supplements(conn, result, host_filters or {}, turn.query)
     if result["primary"] and isinstance(turn.topic, Overview) and (corrected := turn.topic.correction(turn.query)):
         result["correction"] = {"query": corrected, "label": corrected}
@@ -494,6 +503,66 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     result["minimum_met"] = len(result["top_four"]) == 4
     result["timings_ms"] = {"total": round((perf_counter() - started) * 1000, 2)}
     return result
+
+
+
+def recover_purpose(conn, request, profile, vector, filters, state, limit, budget_ms):
+    picked = profile.topic
+    intent = interpret(request.query)
+    resolved = effective_filters(intent, {**filters, "kind": "hardware"})
+    if resolved is None:
+        return None
+    started = perf_counter()
+    initial = "unavailable" if resolved.get("available") is False else "priced"
+    tiers = [initial]
+    if initial == "priced" and not {"min_price", "max_price"} & resolved.keys():
+        tiers.append("quote")
+    index = state.offer_index
+    for inventory in tiers:
+        params = search_parameters(conn, intent, resolved, equipment_request=picked, inventory=inventory)
+        # Apply the facts before collapsing families and cutting the page.
+        params.update(equipment=None, cap=None)
+        rows, _ = _fact_offers(conn, params, picked, False, index, request.goal, vector, request.demand,
+                              deadline=started + budget_ms / 1000)
+        if rows:
+            break
+    else:
+        return None
+    families = index.inventory_selection.model_families
+    unique = {}
+    for row in diverse_browse_rows(rows, distinct=True):
+        family = families.get(row["offer_id"]) or row["doc_key"]
+        if family not in unique:
+            row["hardware_family"] = family
+            unique[family] = row
+    result = {
+        "status": "ok", "reason": "catalog_match", "route": "catalog_capability",
+        "primary": [], "alternatives": [], "complements": [], "bought_together": [], "suggestions": [],
+        "inventory": inventory, "minimum_products": 4, "next_limit": None,
+        "selection_note": f"Подбор по задаче · {picked.label}",
+    }
+    result["primary"] = _primary_page(result, unique.values(), limit, picked.label)
+    if inventory == "priced":
+        add_supplements(conn, result, filters, request.query)
+    result["facets"] = _facet_values(result["primary"])
+    result["top_four"] = top_four(result)
+    result["distinct_products"] = len(result["primary"])
+    result["minimum_distinct_met"] = result["distinct_products"] >= 4
+    result["minimum_met"] = len(result["top_four"]) == 4
+    result["timings_ms"] = {"total": round((perf_counter() - started) * 1000, 2)}
+    return result
+
+
+def has_purpose_inventory(result, profile, index):
+    topic = profile.topic
+    cards = result["primary"]
+    if not result.get("minimum_distinct_met"):
+        return False
+    members = index.memberships.get((topic.category_id, topic.title_pattern))
+    if members is None:
+        return all(card["category_id"] == topic.category_id for card in cards)
+    member_ids = {index.records[i].offer_id for i in members}
+    return all(card["offer_id"] in member_ids for card in cards)
 
 
 
@@ -710,6 +779,8 @@ def create_app(settings: Settings):
             return search(conn, query, scope, payload.limit, payload.mode or "adaptive", state.semantic,
                           settings, trace=payload.mode is not None, offer_index=getattr(state, "offer_index", None))
 
+        purpose, purpose_candidates, purpose_vector = None, (), None
+        purpose_resolved = False
         graph_turn = None
         selection = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
         properties = getattr(selection, "properties", None)
@@ -760,6 +831,37 @@ def create_app(settings: Settings):
                     result.update(status="no_match", reason="no_eligible_offers", suggestions=[], guidance={
                         "question": "Не нашли предложений выбранного типа с указанными условиями.", "options": options,
                     })
+                if (not turn.topic and not payload.answer and not payload.clarification_selected
+                        and payload.mode in {None, "adaptive"}
+                        and getattr(state, "offer_index", None) is not None
+                        and result["route"] not in {"exact", "navigation"} and not result.get("correction")
+                        and result.get("reason") not in {"conflicting_constraints", "filters_excluded_all"}
+                        and (purpose := PurposeRequest.read(combined, filters))):
+                    phase = perf_counter()
+                    allowed = category_scope(conn, filters.get("category_id"))
+                    allowed = None if allowed is None else set(allowed)
+                    index = state.offer_index
+                    available_only = filters.get("available", True)
+                    inventory = result["inventory"]
+                    profile = purpose.direct(index, allowed)
+                    if profile is None:
+                        candidates, purpose_vector = purpose.rank(state.semantic, allowed)
+                        purpose_candidates = [item for item in candidates if index.supports(
+                            item.profile.topic, purpose.demand, available_only, inventory)]
+                        if picked := select_purpose(purpose_candidates):
+                            profile = picked.profile
+                    if profile:
+                        if has_purpose_inventory(result, profile, index):
+                            purpose_resolved = True
+                        elif recovered := recover_purpose(conn, purpose, profile, purpose_vector, filters,
+                                                          state, payload.limit, settings.query_budget_ms):
+                            result = recovered
+                            purpose_resolved = True
+                    result["timings_ms"]["purpose"] = round((perf_counter() - phase) * 1000, 2)
+                    if payload.mode:
+                        result["intent_recovery"] = {"resolved": purpose_resolved,
+                            "scope": profile.category_id if profile else None,
+                            "candidates": [item.trace() for item in purpose_candidates[:5]]}
                 if (dialog is None and payload.answer and not original_topic and result["status"] in {"no_match", "clarify"}
                         and result["reason"] != "conflicting_constraints" and standalone_answer(requested, payload.answer)
                         and not supplier_candidates(requested) and not stated_vendor(conn, text_key(requested))
@@ -777,7 +879,29 @@ def create_app(settings: Settings):
         assist = {"available": available, "status": "not_requested"}
         automatic = auto_assistance_allowed(enabled=settings.assistant_auto, requested=payload.assist,
                                             mode=payload.mode, available=available, result=result)
-        if payload.assist is True or automatic:
+        model_candidates = model_purposes(purpose_candidates) if purpose and not purpose_resolved else []
+        model_requested = payload.assist is True or (
+            settings.assistant_auto and payload.assist is None and payload.mode is None)
+        classified = bool(assistant and model_candidates and model_requested)
+        if classified:
+            phase = perf_counter()
+            picked, status = assistant.purpose(purpose, model_candidates)
+            assist.update(status=status, available=True, automatic=payload.assist is None)
+            if picked:
+                try:
+                    with state.pool.connection() as conn:
+                        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                        recovered = recover_purpose(conn, purpose, picked.profile, purpose_vector, filters,
+                                                    state, payload.limit, settings.query_budget_ms)
+                    if recovered:
+                        result = recovered
+                        assist["status"] = "refined"
+                    else:
+                        assist["status"] = "unchanged"
+                except (DatabaseError, PoolTimeout):
+                    assist["status"] = "unavailable"
+            result["timings_ms"]["assist"] = round((perf_counter() - phase) * 1000, 2)
+        if not classified and (payload.assist is True or (automatic and not purpose)):
             if automatic:
                 assist["automatic"] = True
             phase = perf_counter()

@@ -65,6 +65,7 @@ _INTERFACE_ALIASES = {
 }
 _INTERFACE_NAMES = {name: name.replace("_plus", "+").replace("_", "-") for name in _INTERFACE_ALIASES}
 _INTERFACE_NAMES["m2"] = "m.2"
+_USB_DEVICE = re.compile(r"^(?:usb[- ](?:концентратор|хаб|hub|разветвитель))\b")
 _COUNT_PREFIX = r"(?:(?P<count>\d{1,3})\s*[xх×]\s*)?"
 _END_TOKEN = r"(?![\w]|[-.](?=\w))"
 _INTERFACE = re.compile(
@@ -490,6 +491,8 @@ def extract_offer_facts(
     labels = []
     purposes = [stated_use] if stated_use else []
     positive, negative = _interface_claims(primary)
+    if _USB_DEVICE.search(primary):
+        positive.add("usb")
     directional = {direction: (set(), set()) for direction in ("input", "output")}
     compatibility = _targets(target)
     capabilities, negative_capabilities = _named_claims(primary, _CAPABILITY_RULES)
