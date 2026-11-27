@@ -13,7 +13,10 @@
     <nav aria-label="Разделы"><a href="./">Каталог</a><a href="analytics" aria-current="page">Аналитика</a></nav>
   </div></header>
   <main class="shell analytics-main">
-    <h1>Аналитика каталога</h1>
+    <div class="page-heading">
+      <h1>Аналитика каталога</h1>
+      <p>Сводка поиска, карточек и продаж магазина.</p>
+    </div>
     <form id="period-form" class="dashboard-toolbar">
       <label class="field">Период
         <select id="days"><option value="1">Последние 24 часа</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select>
@@ -24,24 +27,29 @@
     <noscript>Для загрузки отчёта включите JavaScript.</noscript>
     <div id="dashboard" hidden>
       <section class="report-overview"><div class="report-heading"><h2>Поиск и выдача</h2><p id="period" class="report-context"></p></div>
+        <p class="report-source">Источники данных — API поиска, события виджета и статусы связанных заказов.</p>
+        <p id="public-freshness" class="report-context freshness"></p>
         <dl id="overview" class="metrics"></dl>
+        <p id="public-empty" class="report-context freshness" hidden>В этом периоде нет зарегистрированных запросов. Выберите другой период.</p>
       </section>
       <section class="report-section panel"><h2>Запросы по дням UTC</h2>
         <div id="bars" class="chart-bars" aria-hidden="true"></div><div id="axis" class="chart-axis" aria-hidden="true"></div>
         <details><summary>Значения по дням</summary><div id="daily" class="table-scroll"></div></details>
       </section>
       <section class="report-section panel"><h2>Проблемные запросы</h2>
-        <p class="section-note">Запросы показаны без контактных данных (удалены email, телефоны, URL). Отказ — уход в течение 15&nbsp;с после поиска без взаимодействия.</p>
-        <p id="exit-coverage-note" class="section-note" hidden>Данные об уходах недоступны: события ухода не зафиксированы.</p>
-        <div id="no-match-queries" class="table-scroll"></div>
-        <div id="exit-queries" class="table-scroll" style="margin-block-start: 1.35rem;"></div>
+        <p class="section-note">Показаны термины из словаря каталога, если они встретились минимум в пяти запросах для этого исхода. Отказ — зарегистрированный уход за 15&nbsp;с без взаимодействия.</p>
+        <p id="exit-coverage-note" class="section-note" hidden></p>
+        <div class="report-columns public-diagnostics">
+          <div><h3>Без совпадений</h3><div id="no-match-queries" class="table-scroll"></div></div>
+          <div><h3>С зарегистрированным уходом</h3><div id="exit-queries" class="table-scroll"></div></div>
+        </div>
       </section>
       <section class="report-section panel"><h2>Товары в поиске</h2>
         <p class="section-note">До 30 предложений по числу видимых показов. Оплаты учитываются по заказам, связанным с поисковой выдачей.</p>
         <div id="ranked" class="table-scroll"></div>
       </section>
       <section class="report-section panel"><h2>Продажи и отзывы магазина</h2>
-        <p class="section-note">До 30 предложений. Количество и выручка учитывают возвраты. Оценки взяты из опубликованных отзывов с подтверждённой покупкой.</p>
+        <p class="section-note">До 30 предложений по данным всего магазина. Количество и выручка учитывают возвраты. Оценки взяты из опубликованных отзывов с подтверждённой покупкой.</p>
         <label id="commerce-sort" class="field" hidden>Сортировка <select id="sort" aria-controls="commerce"><option value="sales">По оплаченным заказам</option><option value="reviews">По числу оценок</option></select></label>
         <div id="commerce" class="table-scroll"></div>
       </section>

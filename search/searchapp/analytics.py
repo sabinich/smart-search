@@ -29,6 +29,7 @@ SearchRoute = Literal[
 ]
 ChartGroup = Literal["day", "route", "status"]
 JourneyStage = Literal["served_result", "impression", "click", "quote", "order", "paid"]
+FilterUse = Literal["with_filters", "without_filters"]
 ProductView = Literal["offer", "position"]
 ProductSort = Literal["impressions", "clicks", "ctr", "quote_requests", "linked_purchases", "paid_conversion"]
 ChartMetric = Literal[
@@ -179,7 +180,7 @@ def _require_token(expected, response, credentials):
         isinstance(expected, str) and expected.strip() and credentials
         and compare_digest(expected.encode(), credentials.credentials.encode())
     ):
-        raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "Bearer token required", headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"})
     response.headers["Cache-Control"] = "no-store"
 
 
@@ -214,20 +215,12 @@ def _catalog_title(value: object) -> str:
     return " ".join(_CONTACT_TEXT.sub(" ", clean).split())[:160]
 
 
-def _sanitized_query(value: object) -> str | None:
-    """Privacy-safe query text: NFKC, contacts removed, casefolded, single spaces, 160 chars."""
-    text = unicodedata.normalize("NFKC", str(value or ""))
-    text = " ".join(_CONTACT_TEXT.sub(" ", text).casefold().split())
-    return text[:160] or None
-
-
 def record_search(
     connection: Connection, search_id: UUID, request: dict, response: dict, elapsed_ms: float,
 ) -> None:
     """Write an immutable receipt on the caller's connection before returning the search response."""
     query = unicodedata.normalize("NFKC", str(request.get("query") or "")).casefold()
     terms = sorted(_SAFE_TERMS.intersection(_WORD.findall(_CONTACT_TEXT.sub(" ", query))))
-    query_text = _sanitized_query(request.get("query"))
     session_id = request.get("session_id")
     filters = request.get("filters")
     has_filters = isinstance(filters, dict) and any(
@@ -252,15 +245,15 @@ def record_search(
             """
             INSERT INTO analytics_searches
                 (search_id, route, status, reason, terms, has_filters, elapsed_ms, timings_ms, variant_scope,
-                 previous_search_id, query_text, session_id)
+                 previous_search_id, session_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
                     (SELECT search_id FROM analytics_searches WHERE search_id=%s
-                     AND submitted_at > clock_timestamp() - interval '30 minutes'), %s, %s)
+                     AND submitted_at > clock_timestamp() - interval '30 minutes'), %s)
             ON CONFLICT (search_id) DO NOTHING
             RETURNING search_id
             """,
             (search_id, route, status, reason, terms, has_filters, _duration(elapsed_ms), Jsonb(timings),
-             request.get("variant_scope"), request.get("previous_search_id"), query_text, session_id),
+             request.get("variant_scope"), request.get("previous_search_id"), session_id),
         ).fetchone()
         if inserted and results:
             with connection.cursor() as cursor:
@@ -363,7 +356,7 @@ class _SearchExit(BaseModel):
 
 @router.post("/analytics/exits")
 def ingest_search_exit(exit: _SearchExit, request: Request) -> dict:
-    """Browser beacon: one exit per search, no bearer auth. Unknown searches 404, session mismatch 409."""
+    """Accept a browser beacon idempotently by exit ID and verify the session when recorded."""
     data = exit.model_dump()
     with request.app.state.pool.connection() as connection:
         receipt = connection.execute(
@@ -454,6 +447,7 @@ WITH cohort AS (
     FROM analytics_searches
     WHERE submitted_at >= %(start)s AND submitted_at < %(end)s
       AND (%(route)s::text IS NULL OR route = %(route)s)
+      AND (%(filter_use)s::text IS NULL OR has_filters = (%(filter_use)s = 'with_filters'))
       AND (%(search_id)s::uuid IS NULL OR search_id = %(search_id)s)
 ), placement_activity AS (
     SELECT e.search_id, e.result_group, e.position,
@@ -512,7 +506,18 @@ WITH cohort AS (
 )
 """
 
+_EXIT_ACTIVITY = """
+exit_activity AS (
+    SELECT x.search_id, count(*) AS exits, sum(x.dwell_ms)::bigint AS dwell_sum,
+           bool_or(NOT x.engaged AND x.dwell_ms <= 15000) AND NOT bool_or(x.engaged) AS bounced
+    FROM analytics_search_exits x JOIN cohort c USING (search_id)
+    WHERE x.left_at >= c.submitted_at AND x.left_at < %(end)s
+    GROUP BY x.search_id
+)
+"""
+
 _MEASUREMENTS = _PLACEMENTS + """
+, """ + _EXIT_ACTIVITY + """
 , engagement AS (
     SELECT search_id, count(*) AS served_results,
            count(*) FILTER (WHERE impressed) AS impressions,
@@ -522,12 +527,6 @@ _MEASUREMENTS = _PLACEMENTS + """
            sum(linked_orders) AS linked_orders, sum(linked_crm_records) AS linked_crm_records,
            sum(purchases) AS purchases
     FROM placements GROUP BY search_id
-), exit_activity AS (
-    SELECT search_id, count(*) AS exits,
-           count(*) FILTER (WHERE NOT engaged AND dwell_ms <= 15000) AS bounces
-    FROM analytics_search_exits
-    WHERE left_at >= %(start)s AND left_at < %(end)s
-    GROUP BY search_id
 ), measurements AS (
     SELECT CASE WHEN grouping(c.day) = 0 THEN 'day'
                 WHEN grouping(c.route) = 0 THEN 'route'
@@ -535,6 +534,7 @@ _MEASUREMENTS = _PLACEMENTS + """
                 ELSE 'overview' END AS bucket,
            coalesce(c.day::text, c.route, c.status) AS key,
            count(*) AS searches,
+           max(c.submitted_at) AS latest_search_at,
            count(*) FILTER (WHERE c.status = 'ok') AS ok,
            count(*) FILTER (WHERE c.status = 'no_match') AS no_match,
            count(*) FILTER (WHERE c.status = 'clarify') AS clarify,
@@ -545,7 +545,7 @@ _MEASUREMENTS = _PLACEMENTS + """
            count(*) FILTER (WHERE c.status='ok' AND previous.status IN ('no_match','clarify')) AS recovered_searches,
            count(*) FILTER (WHERE x.search_id IS NOT NULL) AS searches_with_exit,
            coalesce(sum(x.exits), 0)::bigint AS exits,
-           coalesce(sum(x.bounces), 0)::bigint AS bounces,
+           count(*) FILTER (WHERE x.bounced) AS bounces,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY c.elapsed_ms) AS p50_ms,
            percentile_cont(0.95) WITHIN GROUP (ORDER BY c.elapsed_ms) AS p95_ms,
            coalesce(sum(e.served_results), 0)::bigint AS served_results,
@@ -586,13 +586,15 @@ _PRODUCT_METRICS = """
            CASE WHEN sum(linked_orders) > 0 THEN sum(purchases)::bigint END AS linked_purchases,
            CASE WHEN sum(linked_orders) > 0 THEN count(DISTINCT search_id) FILTER (WHERE purchases > 0) END
                 AS searches_with_linked_purchase
-    FROM placements GROUP BY GROUPING SETS ((offer_id), (offer_id, result_group, position))
+    FROM placements
+    WHERE (%(product_group)s::text IS NULL OR result_group = %(product_group)s)
+    GROUP BY GROUPING SETS ((offer_id), (offer_id, result_group, position), (result_group))
 )
 """
 
 _PRODUCT_RANKINGS = _PLACEMENTS + _PRODUCT_METRICS + """
 SELECT * FROM product_metrics
-WHERE (result_group IS NOT NULL) = (%(view)s::text = 'position')
+WHERE offer_id IS NOT NULL AND (result_group IS NOT NULL) = (%(view)s::text = 'position')
 ORDER BY CASE %(sort)s::text
     WHEN 'impressions' THEN impressions
     WHEN 'clicks' THEN clicks
@@ -624,12 +626,14 @@ _DASHBOARD = _MEASUREMENTS + _PRODUCT_METRICS + """
     FROM product_metrics WHERE result_group IS NULL
     ORDER BY quote_requests DESC, clicks DESC, impressions DESC, served_results DESC, offer_id LIMIT 30
 ), product_positions AS (
-    SELECT * FROM product_metrics WHERE result_group IS NOT NULL
+    SELECT * FROM product_metrics WHERE offer_id IS NOT NULL AND result_group IS NOT NULL
     ORDER BY coalesce(linked_purchases, 0) DESC, quote_requests DESC, clicks DESC, impressions DESC,
              served_results DESC, offer_id, result_group, position
     LIMIT 100
 )
 SELECT
+    (SELECT jsonb_agg(g ORDER BY g.result_group)
+     FROM product_metrics g WHERE g.offer_id IS NULL) AS placement_groups,
     (SELECT jsonb_agg(m ORDER BY m.bucket, m.key) FROM measurements m) AS measurements,
     (SELECT jsonb_agg(r ORDER BY r.searches DESC, r.status, r.route, r.reason) FROM reasons r) AS reasons,
     (SELECT jsonb_agg(t ORDER BY t.searches DESC, t.term) FROM terms t) AS terms,
@@ -669,24 +673,32 @@ LIMIT %(fetch_limit)s OFFSET %(offset)s
 _NULL_METRICS = frozenset({
     "p50_ms", "p95_ms", "linked_purchases", "searches_with_linked_purchase",
     "ctr", "no_match_rate", "impression_coverage", "search_ctr", "quote_search_rate", "paid_search_rate",
-    "bounce_rate",
+    "bounce_rate", "latest_search_at",
 })
 
 
-def _window(days: int, route: SearchRoute | None, as_of: datetime | None = None) -> tuple[dict, dict]:
+def _window(
+    days: int, route: SearchRoute | None, as_of: datetime | None = None, filter_use: FilterUse | None = None,
+) -> tuple[dict, dict]:
     end = as_of.astimezone(timezone.utc) if as_of is not None else datetime.now(timezone.utc)
     start = datetime.combine(end.date() - timedelta(days=days - 1), time.min, tzinfo=timezone.utc)
+    period = {"days": days, "route": route, "timezone": "UTC", "from": start, "to": end}
+    if filter_use is not None:
+        period["filter_use"] = filter_use
     return (
-        {"start": start, "end": end, "route": route, "search_id": None, "offer_id": None, "historical": False},
-        {"days": days, "route": route, "timezone": "UTC", "from": start, "to": end},
+        {"start": start, "end": end, "route": route, "search_id": None, "offer_id": None,
+         "filter_use": filter_use, "product_group": None, "historical": False},
+        period,
     )
 
 
-def _snapshot_window(days: int, route: SearchRoute | None, as_of: datetime | None) -> tuple[dict, dict]:
+def _snapshot_window(
+    days: int, route: SearchRoute | None, as_of: datetime | None, filter_use: FilterUse | None = None,
+) -> tuple[dict, dict]:
     if as_of is not None and as_of > datetime.now(timezone.utc):
         raise HTTPException(422, "as_of must be in the past")
     try:
-        return _window(days, route, as_of)
+        return _window(days, route, as_of, filter_use)
     except (OverflowError, ValueError):
         raise HTTPException(422, "as_of is outside the supported datetime range") from None
 
@@ -777,15 +789,16 @@ def dashboard(
     days: Annotated[int, Query(ge=1, le=90)] = 7,
     route: SearchRoute | None = None,
     compare: Literal["previous"] | None = None,
+    filter_use: FilterUse | None = None,
 ) -> dict:
-    params, window = _window(days, route)
+    params, window = _window(days, route, filter_use=filter_use)
     comparison = None
     with request.app.state.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         connection.execute("SET LOCAL statement_timeout = '4s'")
         report = connection.execute(_DASHBOARD, params).fetchone()
         if compare == "previous":
-            previous, previous_window = _window(days, route, params["end"] - timedelta(days=days))
+            previous, previous_window = _window(days, route, params["end"] - timedelta(days=days), filter_use)
             row = connection.execute(
                 _MEASUREMENTS + "SELECT * FROM measurements WHERE bucket = 'overview'",
                 {**previous, "historical": True},
@@ -809,6 +822,7 @@ def dashboard(
         "reasons": report["reasons"] or [],
         "terms": report["terms"] or [],
         "products": [_metrics(row, include_search=False) for row in report["products"] or []],
+        "placement_groups": [_metrics(row, include_search=False) for row in report["placement_groups"] or []],
         "product_positions": [_metrics(row, include_search=False) for row in report["product_positions"] or []],
         "funnel": [{"stage": stage, "searches": overview[key]} for stage, key in _FUNNEL],
         "conversion": _conversion(overview),
@@ -833,12 +847,14 @@ def products(
     view: ProductView = "offer",
     sort: ProductSort = "impressions",
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
+    filter_use: FilterUse | None = None,
+    result_group: ResultGroup | None = None,
 ) -> dict:
-    params, window = _snapshot_window(days, route, as_of)
+    params, window = _snapshot_window(days, route, as_of, filter_use)
     with request.app.state.pool.connection() as connection:
         connection.execute("SET LOCAL statement_timeout = '4s'")
         rows = connection.execute(_PRODUCT_RANKINGS, {
-            **params, "view": view, "sort": sort, "fetch_limit": limit + 1,
+            **params, "product_group": result_group, "view": view, "sort": sort, "fetch_limit": limit + 1,
         }).fetchall()
     return {
         "period": window, "view": view, "sort": sort,
@@ -894,13 +910,14 @@ def journeys(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=250_000)] = 0,
     as_of: Annotated[AwareDatetime | None, Query()] = None,
+    filter_use: FilterUse | None = None,
 ) -> dict:
     if offer_id is not None:
         try:
             _offer_id(offer_id)
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
-    params, window = _snapshot_window(days, route, as_of)
+    params, window = _snapshot_window(days, route, as_of, filter_use)
     with request.app.state.pool.connection() as connection:
         connection.execute("SET LOCAL statement_timeout = '4s'")
         rows = connection.execute(_JOURNEYS, {
@@ -918,8 +935,9 @@ def chart(
     route: SearchRoute | None = None,
     metric: ChartMetric = "searches",
     group_by: ChartGroup = "day",
+    filter_use: FilterUse | None = None,
 ) -> dict:
-    params, window = _window(days, route)
+    params, window = _window(days, route, filter_use=filter_use)
     with request.app.state.pool.connection() as connection:
         connection.execute("SET LOCAL statement_timeout = '4s'")
         rows = connection.execute(
@@ -940,7 +958,7 @@ _PublicDays = Annotated[int, Query(ge=1, le=90)]
 _PUBLIC_METRICS = (
     "searches", "ok", "no_match", "no_match_rate", "clarify", "served_results", "impressions",
     "clicks", "rendered_clicks", "ctr", "quote_requests", "linked_orders", "linked_purchases", "p50_ms", "p95_ms",
-    "bounces", "bounce_rate", "exits",
+    "bounces", "bounce_rate", "searches_with_exit", "exits",
 )
 
 
@@ -1036,52 +1054,46 @@ def public_commerce(request: Request, response: Response, days: _PublicDays = 7,
     }
 
 
-# Search-quality report: zero-result and exit-after-search queries, grouped by the
-# sanitized query_text. Only receipts recorded with a non-empty query_text are
-# exposed; the raw query is never stored or returned.
+# The legacy response keys remain stable. Public rows are catalog terms, never query text.
+_PUBLIC_TERM_MIN_SEARCHES = 5
 _SEARCH_QUERIES = """
 WITH cohort AS (
-    SELECT search_id, status, query_text, submitted_at
+    SELECT search_id, status, terms, submitted_at
     FROM analytics_searches
     WHERE submitted_at >= %(start)s AND submitted_at < %(end)s
-), exits AS (
-    SELECT search_id, count(*) AS exits,
-           count(*) FILTER (WHERE NOT engaged AND dwell_ms <= 15000) AS bounces,
-           sum(dwell_ms)::bigint AS dwell_sum
-    FROM analytics_search_exits
-    WHERE left_at >= %(start)s AND left_at < %(end)s
-    GROUP BY search_id
+), """ + _EXIT_ACTIVITY + """
+, catalog_terms AS (
+    SELECT c.search_id, c.status, known.term,
+           (c.submitted_at AT TIME ZONE 'UTC')::date AS day
+    FROM cohort c CROSS JOIN LATERAL (
+        SELECT DISTINCT term FROM unnest(c.terms) AS t(term)
+        WHERE term = ANY(%(safe_terms)s::text[])
+    ) known
 ), no_match_queries AS (
-    SELECT query_text, count(*)::bigint AS searches, max(submitted_at) AS last_at
-    FROM cohort WHERE status = 'no_match' AND query_text IS NOT NULL AND query_text <> ''
-    GROUP BY query_text
-    ORDER BY searches DESC, query_text ASC
+    SELECT term, count(*) AS searches, max(day) AS last_at
+    FROM catalog_terms WHERE status = 'no_match'
+    GROUP BY term HAVING count(*) >= %(min_searches)s
+    ORDER BY searches DESC, term
     LIMIT %(limit)s
 ), exit_queries AS (
-    SELECT c.query_text, count(*)::bigint AS searches,
-           coalesce(sum(x.exits), 0)::bigint AS exits,
-           coalesce(sum(x.bounces), 0)::bigint AS bounces,
+    SELECT c.term, count(*) AS searches, sum(x.exits)::bigint AS exits,
+           count(*) FILTER (WHERE x.bounced) AS bounces,
            (sum(x.dwell_sum)::numeric / nullif(sum(x.exits), 0))::float8 AS avg_dwell_ms,
-           max(c.submitted_at) AS last_at
-    FROM cohort c JOIN exits x USING (search_id)
-    WHERE c.query_text IS NOT NULL AND c.query_text <> ''
-    GROUP BY c.query_text
-    ORDER BY bounces DESC, searches DESC, c.query_text ASC
+           max(c.day) AS last_at
+    FROM catalog_terms c JOIN exit_activity x USING (search_id)
+    GROUP BY c.term HAVING count(*) >= %(min_searches)s
+    ORDER BY bounces DESC, searches DESC, c.term
     LIMIT %(limit)s
 )
 SELECT
-    (SELECT count(*) FROM cohort WHERE status = 'no_match')::bigint AS no_match,
-    (SELECT coalesce(sum(x.bounces), 0)::bigint FROM cohort c JOIN exits x USING (search_id)) AS bounces,
-    (SELECT count(*) FROM cohort c WHERE EXISTS (SELECT 1 FROM exits x WHERE x.search_id = c.search_id))::bigint AS searches_with_exit,
-    (SELECT coalesce(sum(x.exits), 0)::bigint FROM cohort c JOIN exits x USING (search_id)) AS exits_observed,
-    (SELECT count(*) FROM cohort)::bigint AS searches,
-    (SELECT jsonb_agg(row_to_json(nm) ORDER BY nm.searches DESC, nm.query_text ASC) FROM no_match_queries nm) AS no_match_queries,
-    (SELECT jsonb_agg(row_to_json(eq) ORDER BY eq.bounces DESC, eq.searches DESC, eq.query_text ASC) FROM exit_queries eq) AS exit_queries
+    (SELECT count(*) FROM cohort WHERE status = 'no_match') AS no_match,
+    (SELECT count(*) FROM exit_activity WHERE bounced) AS bounces,
+    (SELECT count(*) FROM exit_activity) AS searches_with_exit,
+    (SELECT coalesce(sum(exits), 0)::bigint FROM exit_activity) AS exits_observed,
+    (SELECT count(*) FROM cohort) AS searches,
+    (SELECT jsonb_agg(nm ORDER BY nm.searches DESC, nm.term) FROM no_match_queries nm) AS no_match_queries,
+    (SELECT jsonb_agg(eq ORDER BY eq.bounces DESC, eq.searches DESC, eq.term) FROM exit_queries eq) AS exit_queries
 """
-
-
-def _iso(value):
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
 @public_router.get("/search-queries")
@@ -1092,7 +1104,9 @@ def public_search_queries(request: Request, response: Response, days: _PublicDay
     params, period = _public_window(days, as_of)
     with request.app.state.pool.connection() as connection:
         connection.execute("SET LOCAL statement_timeout = '4s'")
-        row = connection.execute(_SEARCH_QUERIES, {**params, "limit": limit}).fetchone()
+        row = connection.execute(_SEARCH_QUERIES, {
+            **params, "limit": limit, "safe_terms": sorted(_SAFE_TERMS), "min_searches": _PUBLIC_TERM_MIN_SEARCHES,
+        }).fetchone()
     no_match = row["no_match"]
     bounces = row["bounces"]
     searches_with_exit = row["searches_with_exit"]
@@ -1104,16 +1118,16 @@ def public_search_queries(request: Request, response: Response, days: _PublicDay
             "no_match": no_match,
             "bounces": bounces,
             "bounce_rate": _ratio(bounces, searches_with_exit),
-            "exit_coverage": _ratio(exits_observed, searches),
+            "exit_coverage": _ratio(searches_with_exit, searches),
         },
         "no_match_queries": [
-            {"query": item["query_text"], "searches": item["searches"], "last_at": _iso(item["last_at"])}
+            {"query": item["term"], "searches": item["searches"], "last_at": item["last_at"] + "T00:00:00Z"}
             for item in row["no_match_queries"] or []
         ],
         "exit_queries": [
-            {"query": item["query_text"], "searches": item["searches"], "exits": item["exits"],
+            {"query": item["term"], "searches": item["searches"], "exits": item["exits"],
              "bounces": item["bounces"], "avg_dwell_ms": item["avg_dwell_ms"],
-             "last_at": _iso(item["last_at"])}
+             "last_at": item["last_at"] + "T00:00:00Z"}
             for item in row["exit_queries"] or []
         ],
         "coverage": {"exits_observed": exits_observed, "searches": searches,

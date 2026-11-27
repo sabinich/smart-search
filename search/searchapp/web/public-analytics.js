@@ -8,6 +8,7 @@
   const timestamp = new Intl.DateTimeFormat("ru-RU", {
     day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
   });
+  const date = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
   let active;
   let commerceRankings;
 
@@ -18,12 +19,19 @@
     return node;
   }
 
-  function table(container, headings, rows) {
+  function table(container, headings, rows, title, emptyMessage = "За этот период нет данных.") {
     if (!rows.length) {
-      container.replaceChildren(element("p", "За этот период нет данных."));
+      container.replaceChildren(element("p", emptyMessage, "empty-data"));
+      container.removeAttribute("tabindex");
+      container.removeAttribute("role");
+      container.removeAttribute("aria-label");
       return;
     }
+    container.tabIndex = 0;
+    container.setAttribute("role", "region");
+    container.setAttribute("aria-label", title);
     const result = element("table", null, "data-table");
+    result.createCaption().textContent = title;
     const header = result.createTHead().insertRow();
     for (const title of headings) {
       const cell = element("th", title);
@@ -42,14 +50,21 @@
     get("period").textContent = [summary.period.from, summary.period.to]
       .map(value => timestamp.format(new Date(value))).join(" — ") + " UTC";
     const m = summary.overview;
+    const days = summary.series;
+    const lastDay = days.findLast(row => row.searches > 0)?.date;
+    const today = summary.period.to.slice(0, 10);
+    const freshness = get("public-freshness");
+    freshness.toggleAttribute("data-stale", Boolean(lastDay && lastDay < today));
+    freshness.textContent = lastDay ? "Последний день с запросами — " + date.format(new Date(lastDay)) + " UTC" : "";
+    get("public-empty").hidden = m.searches !== 0;
     const cards = [
       ["Поисковые запросы", format(m.searches)],
-      ["Доля нулевых результатов", share(m.no_match_rate), m.no_match + " из " + (m.ok + m.no_match) + " поисков с результатом или без совпадений"],
-      ["Отказы", share(m.bounce_rate), m.bounce_rate == null ? "Нет данных об уходах: события ухода не зафиксированы" : format(m.bounces) + " из " + format(m.exits) + " поисков с зафиксированным уходом"],
+      ["Доля нулевых результатов", share(m.no_match_rate), m.no_match_rate == null ? "Нет запросов с исходом в выдаче" : format(m.no_match) + " из " + format(m.ok + m.no_match) + " поисков с результатом или без совпадений"],
+      ["Отказы", share(m.bounce_rate), m.bounce_rate == null ? "Нет данных об уходах: события ухода не зафиксированы" : format(m.bounces) + " из " + format(m.searches_with_exit ?? m.exits) + " поисков с зафиксированным уходом"],
       ["Уточнения", format(m.clarify)],
       ["Видимые показы", format(m.impressions), "Выдано позиций: " + format(m.served_results)],
       ["Переходы", format(m.clicks), "Позиции, по которым перешли"],
-      ["CTR", share(m.ctr), m.rendered_clicks + " показанных позиций с переходом из " + m.impressions + " видимых показов"],
+      ["CTR", share(m.ctr), m.ctr == null ? "Нет видимых показов" : format(m.rendered_clicks) + " из " + format(m.impressions) + " видимых показов"],
       ["Интерес к КП", format(m.quote_requests)],
       ["Связанные оплаченные заказы", format(m.linked_purchases), "Связанных заказов с известным статусом: " + format(m.linked_orders)],
       ["Медиана времени поиска (p50)", latency(m.p50_ms)],
@@ -61,7 +76,6 @@
       if (note) card.append(element("dd", note, "metric-context"));
       return card;
     }));
-    const days = summary.series;
     const max = Math.max(1, ...days.map(day => day.searches));
     get("bars").replaceChildren(...days.map(day => {
       const bar = element("div", null, "chart-bar");
@@ -69,15 +83,16 @@
       bar.title = day.date + " · " + format(day.searches);
       return bar;
     }));
-    get("axis").replaceChildren(element("span", days[0].date), element("span", days.at(-1).date));
-    table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]));
+    get("axis").replaceChildren(...(days.length ? [element("span", days[0].date), element("span", days.at(-1).date)] : []));
+    table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]), "Запросы по дням");
     table(get("ranked"), ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП", "Связанные оплаты"],
-      products.items.map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]));
+      (products?.items ?? []).map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]),
+      "Товары в поиске", products ? "За период предложения не выдавались." : "Не удалось загрузить товары. Обновите отчёт.");
   }
 
   function renderCommerce(commerce) {
     table(get("commerce"), ["Предложение", "Оплаченные заказы", "Продано, шт.", "Выручка", "Средняя оценка", "Число оценок"],
-      commerce.items.map(p => {
+      (commerce?.items ?? []).map(p => {
         const sales = p.sales;
         const revenue = sales?.revenue.map(r => {
           const amount = r.net_revenue == null ? "Нет данных" : r.net_revenue.replace(".", ",");
@@ -86,31 +101,27 @@
         const units = sales ? format(sales.net_units) + " (" + sales.quantity_lines + " из " + sales.observed_lines + " строк)" : "Нет данных";
         return [p.title || p.sku || p.offer_id, format(sales?.paid_orders), units, revenue || "Нет данных",
           format(p.feedback?.average_rating), format(p.feedback?.rating_count)];
-      }));
+      }), "Продажи и отзывы магазина", commerce ? "За период нет данных о продажах и подтверждённых отзывах."
+        : "Не удалось загрузить продажи и отзывы. Обновите отчёт.");
   }
 
   function renderSearchQueries(data) {
     const noMatchContainer = get("no-match-queries");
     const exitContainer = get("exit-queries");
     const coverageNote = get("exit-coverage-note");
-    if (!data) {
-      noMatchContainer.replaceChildren(element("p", "Не удалось загрузить данные о проблемах с поиском.", "empty-data"));
-      exitContainer.replaceChildren();
-      coverageNote.hidden = true;
-      return;
-    }
-    table(noMatchContainer, ["Запрос", "Поиски", "Последний"],
-      data.no_match_queries.map(q => [q.query, format(q.searches), timestamp.format(new Date(q.last_at))]));
-    table(exitContainer, ["Запрос", "Поиски", "Уходы", "Отказы", "Среднее время, мс", "Последний"],
-      data.exit_queries.map(q => [
-        q.query,
-        format(q.searches),
-        format(q.exits),
-        format(q.bounces),
-        q.avg_dwell_ms == null ? "Нет данных" : format(q.avg_dwell_ms),
-        timestamp.format(new Date(q.last_at))
-      ]));
-    coverageNote.hidden = data.coverage?.status !== "unavailable";
+    table(noMatchContainer, ["Термин", "Запросы", "Последний день"],
+      (data?.no_match_queries ?? []).map(q => [q.query, format(q.searches), date.format(new Date(q.last_at))]),
+      "Термины без совпадений", data ? "Ни один термин не достиг порога публикации." :
+        "Не удалось загрузить данные о проблемах поиска. Обновите отчёт.");
+    table(exitContainer, ["Термин", "Запросы", "Сигналы ухода", "Отказы", "Среднее время, мс", "Последний день"],
+      (data?.exit_queries ?? []).map(q => [
+        q.query, format(q.searches), format(q.exits), format(q.bounces),
+        format(q.avg_dwell_ms), date.format(new Date(q.last_at)),
+      ]), "Термины с наблюдаемым уходом", data?.coverage?.status === "observed"
+        ? "Ни один термин не достиг порога публикации." : "События ухода недоступны за выбранный период.");
+    coverageNote.hidden = !data;
+    coverageNote.textContent = data?.overview?.exit_coverage == null ? "" :
+      "Доля запросов с зарегистрированным уходом — " + share(data.overview.exit_coverage) + ".";
   }
 
   async function report(name, params, signal) {
@@ -122,7 +133,7 @@
   }
 
   function hasRanking(commerce, sort) {
-    return commerce.items.length > 1 && commerce.items.some(item =>
+    return commerce?.items.length > 1 && commerce.items.some(item =>
       sort === "sales" ? item.sales?.paid_orders > 0 : item.feedback?.rating_count > 0);
   }
 
@@ -141,13 +152,13 @@
       const summary = await report("dashboard", { days }, controller.signal);
       if (active !== controller) return;
       const period = { days, as_of: summary.period.to };
+      const samePeriod = data => data?.period?.from === summary.period.from && data?.period?.to === summary.period.to;
+      const section = (name, params) => report(name, params, controller.signal)
+        .then(data => samePeriod(data) ? data : null).catch(() => null);
       const [products, commerce, searchQueries] = await Promise.all([
-        report("products", period, controller.signal),
-        report("commerce", { ...period, sort }, controller.signal),
-        report("search-queries", period, controller.signal).catch(err => {
-          console.warn("search-queries report failed:", err);
-          return null;
-        }),
+        section("products", period),
+        section("commerce", { ...period, sort }),
+        section("search-queries", period),
       ]);
       if (active !== controller) return;
       renderSearch(summary, products);
@@ -158,9 +169,8 @@
 
       if (!hasRanking(commerce, sort)) return;
       const other = sort === "sales" ? "reviews" : "sales";
-      const alternate = await report("commerce", { ...period, sort: other }, controller.signal).catch(() => null);
-      if (active !== controller || controller.signal.aborted || !alternate || !hasRanking(alternate, other)) return;
-      if (alternate.period.from !== summary.period.from || alternate.period.to !== summary.period.to) return;
+      const alternate = await section("commerce", { ...period, sort: other });
+      if (active !== controller || controller.signal.aborted || !hasRanking(alternate, other)) return;
       const sameOrder = commerce.items.length === alternate.items.length
         && commerce.items.every((item, index) => item.offer_id === alternate.items[index].offer_id);
       if (sameOrder) return;

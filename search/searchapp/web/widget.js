@@ -149,6 +149,7 @@
     if (!searchId || offerId === undefined || offerId === null || offerId === "") return false;
     const selection = { search_id: searchId, result_group: group, position, offer_id: offerId, event_type: eventType };
     if (eventType === "click" || eventType === "quote") {
+      markEngaged(searchId);
       host.dispatchEvent(new CustomEvent("softline:selection", {
         bubbles: true, composed: true, detail: { ...selection },
       }));
@@ -161,7 +162,6 @@
         credentials: "same-origin",
         keepalive: true,
       });
-      markEngaged(searchId);
       return response.ok;
     } catch {
       return false;
