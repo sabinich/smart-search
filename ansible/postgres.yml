@@ -1,4 +1,6 @@
 ---
+# RETIRED: the demo database `search` was dropped on 2026-11-27. Do not run this
+# playbook to reload demo fixtures. Use `search-storefront.yml` for live updates.
 - name: Deploy and configure PostgreSQL for the smart-search demo
   hosts: forge
   gather_facts: true

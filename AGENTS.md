@@ -19,7 +19,7 @@
 
 ## Поиск
 
-Главную Forge обслуживает внутренний сервис `softline-preview`. У него отдельная БД `softline_preview`. Статус выпуска и исходники из образа находятся на VM в `/opt/forge-infra/releases/softline-preview-20261127/`. Порядок обновления и отката описан в [руководстве оператора](ansible/search-preview/README.md).
+Главную Forge обслуживает внутренний сервис `softline-preview`. У него отдельная БД `softline_preview` — единственная рабочая база проекта. Демо-БД `search` удалена 27.11.2026; SQL-функции `normalize_query`/`expand_query` и синонимы из неё не используются. Все изменения поиска делаются в `search/searchapp/` и `search/migrations/`, тестируются на `softline_preview`. Статус выпуска и исходники из образа находятся на VM в `/opt/forge-infra/releases/softline-preview-20261127/`. Порядок обновления и отката описан в [руководстве оператора](ansible/search-preview/README.md).
 
 ## Документация
 
