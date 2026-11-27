@@ -200,4 +200,3 @@ if __name__ == "__main__":
     args = p.parse_args()
     stats = audit(args.xml, args.output, args.expect_count, verify_indexes=args.verify_indexes)
     print(_line({k: stats[k] for k in ("offers", "categories", "body", "status", "capacity")}))
-

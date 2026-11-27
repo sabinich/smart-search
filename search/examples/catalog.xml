@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<yml_catalog date="2026-11-27 10:00">
+  <shop>
+    <name>Демонстрационный магазин</name>
+    <categories>
+      <category id="10">Компьютерная периферия</category>
+      <category id="11" parentId="10">Клавиатуры</category>
+      <category id="20">Офисные программы</category>
+    </categories>
+    <offers>
+      <offer id="demo-key" available="true">
+        <name>Клавиатура Пример К45</name><vendor>Пример</vendor><vendorCode>DEMO-K45</vendorCode>
+        <price>2400</price><currencyId>RUB</currencyId><categoryId>11</categoryId>
+        <url>https://store.softline.ru/fixture/demo-key/</url>
+        <description>Проводная клавиатура для рабочего места.</description>
+        <param name="Тип продукта">Электроника</param><param name="Интерфейс">USB</param>
+      </offer>
+      <offer id="demo-editor-12" group_id="demo-editor" available="true">
+        <name>Редактор Пример для документов, лицензия на год</name><vendor>Пример</vendor><vendorCode>DEMO-EDIT-12</vendorCode>
+        <price>3600</price><currencyId>RUB</currencyId><categoryId>20</categoryId>
+        <url>https://store.softline.ru/fixture/demo-editor-12/</url>
+        <param name="Тип продукта">Софт</param><param name="Срок действия">12 мес.</param>
+      </offer>
+      <offer id="demo-editor-24" group_id="demo-editor" available="true">
+        <name>Редактор Пример для документов, лицензия на два года</name><vendor>Пример</vendor><vendorCode>DEMO-EDIT-24</vendorCode>
+        <price>6000</price><currencyId>RUB</currencyId><categoryId>20</categoryId>
+        <url>https://store.softline.ru/fixture/demo-editor-24/</url>
+        <param name="Тип продукта">Софт</param><param name="Срок действия">24 мес.</param>
+      </offer>
+    </offers>
+  </shop>
+</yml_catalog>
