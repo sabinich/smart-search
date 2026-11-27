@@ -676,3 +676,110 @@ def test_commerce_uses_net_line_facts_keeps_currencies_separate_and_never_impute
     assert line(earlier).is_success
     after = http.get(report + "?offer_id=13", headers=AUTH).json()["items"][0]["sales"]
     assert (after["paid_orders"], after["net_units"], after["revenue"][0]["net_revenue"]) == (0, 0, "0")
+
+
+def analytics_app(monkeypatch, value, pool=None):
+    from searchapp.api import create_app
+    from searchapp.config import Settings
+
+    monkeypatch.setenv("SOFTLINE_DSN", "dbname=unused")
+    if value is None:
+        monkeypatch.delenv("SOFTLINE_PUBLIC_ANALYTICS", raising=False)
+    else:
+        monkeypatch.setenv("SOFTLINE_PUBLIC_ANALYTICS", value)
+    settings = Settings.from_env()
+    app = create_app(settings)
+    app.state.settings = SimpleNamespace(analytics_token="local-test-token", orders_token="local-orders-token")
+    app.state.pool = pool
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("value", [None, "0", "true", "1"])
+def test_analytics_public_opt_in_and_private_surface(monkeypatch, value):
+    http = analytics_app(monkeypatch, value)
+    enabled = value == "1"
+    page = http.get("/analytics")
+    assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
+    assert ('type="password"' not in page.text) == enabled
+    assert ('src="static/public-analytics.js"' in page.text) == enabled
+    assert 'type="password"' in http.get("/analytics/private").text
+    for name in ("dashboard", "products", "commerce"):
+        # Invalid days exercises validation without opening a DB connection.
+        assert http.get(f"/api/v1/analytics/public/{name}?days=0").status_code == (422 if enabled else 404)
+    for name in ("terms", "journeys", "orders", "order-lines", "reviews"):
+        assert http.get(f"/api/v1/analytics/public/{name}").status_code == 404
+    for name in ("dashboard", "chart", "products", "commerce", "journeys"):
+        for headers in ({}, ORDERS_AUTH):
+            assert http.get(f"/api/v1/analytics/{name}", headers=headers).status_code == 401
+    for name in ("orders", "order-lines", "reviews"):
+        for headers in ({}, AUTH):
+            assert http.post(f"/api/v1/analytics/{name}", headers=headers, json={}).status_code == 401
+
+
+def test_public_reports_use_catalog_metadata_and_aggregate_facts(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    search_id, order_id, line_id, review_id = map(str, (uuid4(), uuid4(), uuid4(), uuid4()))
+    instant = datetime.now(timezone.utc).isoformat()
+    with postgres_pool.connection() as connection:
+        analytics.record_search(connection, search_id, {"query": "private-search-marker office"}, {
+            "route": "adaptive", "status": "ok", "reason": "catalog_match",
+            "primary": [{"offer_id": "12", "title": "private-receipt-marker"}],
+        }, 1)
+    chosen = selection(search_id)
+    def send(name, data):
+        assert http.post("/api/v1/analytics/" + name, json=data, headers=ORDERS_AUTH).status_code == 200
+
+    assert http.post("/api/v1/events", json=event(chosen)).status_code == 200
+    send("orders", {**chosen, "event_id": str(uuid4()), "order_id": order_id,
+                    "source": "order", "status": "paid", "occurred_at": datetime.now(timezone.utc).isoformat()})
+    send("order-lines", {"event_id": str(uuid4()), "source": "test-store", "order_id": order_id,
+                         "line_id": line_id, "offer_id": "12", "paid_at": instant, "occurred_at": instant,
+                         "status": "paid", "currency": "RUB", "net_units": 2, "net_revenue": "19.25"})
+    send("reviews", {"event_id": str(uuid4()), "source": "fixture", "offer_id": "12", "review_id": review_id,
+                     "reviewed_at": instant, "occurred_at": instant, "published": True, "verified_purchase": True, "rating": 4})
+
+    def get(name, **params):
+        r = http.get("/api/v1/analytics/public/" + name, params={"days": 7, **params})
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
+        for private in (search_id, order_id, line_id, review_id, "private-search-marker", "private-receipt-marker",
+                        '"terms"', '"query"', '"search_id"', '"order_id"', '"event_id"', '"review_id"', '"source"'):
+            assert private not in r.text
+        return r.json()
+
+    dashboard = get("dashboard")
+    cutoff = dashboard["period"]["to"]
+    assert set(dashboard) == {"overview", "series", "period"}
+    assert dashboard["overview"] == dict(searches=1, ok=1, no_match=0, no_match_rate=0, clarify=0,
+        served_results=1, impressions=1, clicks=0, rendered_clicks=0, ctr=0, quote_requests=0,
+        linked_orders=1, linked_purchases=1, p50_ms=1, p95_ms=1)
+    assert len(dashboard["series"]) == 7 and sum(row["searches"] for row in dashboard["series"]) == 1
+    assert get("products", as_of=cutoff)["items"] == [dict(offer_id="12", title="Office", sku="TEST-SKU-12",
+            served_results=1, impressions=1, clicks=0, quote_requests=0, linked_purchases=1)]
+    item, = get("commerce", as_of=cutoff, sort="reviews")["items"]
+    assert set(item) == {"offer_id", "title", "sku", "sales", "feedback"}
+    assert item["feedback"] == {"average_rating": 4, "rating_count": 1}
+    assert item["sales"] == {"paid_orders": 1, "net_units": 2, "quantity_lines": 1, "observed_lines": 1,
+                             "revenue": [{"currency": "RUB", "net_revenue": "19.25", "known_lines": 1, "observed_lines": 1}]}
+    assert http.get("/api/v1/analytics/journeys?stage=paid", headers=AUTH).json()["items"][0]["order"]["order_id"] == order_id
+
+
+def test_public_day_is_rolling_and_unknown_ratios_are_null(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    url = "/api/v1/analytics/public/dashboard?days=1"
+    empty = http.get(url).json()["overview"]
+    for key in ("no_match_rate", "ctr", "p50_ms", "p95_ms", "linked_purchases"):
+        assert empty[key] is None
+    with postgres_pool.connection() as connection:
+        for hours, status, elapsed in [(25, "ok", 99), (23, "no_match", 10), (2, "ok", 30), (1, "clarify", 50)]:
+            search_id = record(connection, status=status, elapsed=elapsed)
+            connection.execute("UPDATE analytics_searches SET submitted_at=now() - %s WHERE search_id=%s",
+                               (timedelta(hours=hours), search_id))
+    data = http.get(url).json()
+    period = data["period"]
+    assert datetime.fromisoformat(period["to"]) - datetime.fromisoformat(period["from"]) == timedelta(hours=24)
+    m = data["overview"]
+    assert (m["searches"], m["no_match_rate"], m["clarify"], m["p50_ms"], m["p95_ms"]) == (3, 0.5, 1, 30, 48)
+    assert sum(day["searches"] for day in data["series"]) == 3
+    for resource in ("products", "commerce"):
+        r = http.get(f"/api/v1/analytics/public/{resource}", params={"days": 1, "as_of": period["to"]})
+        assert r.json()["period"] == period

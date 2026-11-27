@@ -798,6 +798,10 @@ def commerce(
         except ValueError as error:
             raise HTTPException(422, str(error)) from None
     params, window = _snapshot_window(days, None, as_of)
+    return _commerce_report(request, params, window, offer_id, sort, limit)
+
+
+def _commerce_report(request, params, window, offer_id, sort, limit):
     with request.app.state.pool.connection() as connection:
         connection.execute("SET LOCAL statement_timeout = '4s'")
         report = connection.execute(COMMERCE_REPORT, {
@@ -862,4 +866,105 @@ def chart(
     return {
         "period": window, "metric": metric, "group_by": group_by, "label": label, "unit": unit,
         "points": [{"key": key, "value": values[metric]} for key, values in groups[group_by].items()],
+    }
+
+
+# Mounted only when explicitly enabled. The authenticated router above stays separate.
+public_router = APIRouter(prefix="/api/v1/analytics/public")
+_PublicDays = Annotated[int, Query(ge=1, le=90)]
+_PUBLIC_METRICS = (
+    "searches", "ok", "no_match", "no_match_rate", "clarify", "served_results", "impressions",
+    "clicks", "rendered_clicks", "ctr", "quote_requests", "linked_orders", "linked_purchases", "p50_ms", "p95_ms",
+)
+
+
+def _public_window(days, as_of=None):
+    params, period = _snapshot_window(days, None, as_of)
+    if days == 1:
+        try:
+            start = params["end"] - timedelta(hours=24)
+        except OverflowError:
+            raise HTTPException(422, "as_of is outside the supported datetime range") from None
+        params["start"] = period["from"] = start
+    return params, period
+
+_PUBLIC_PRODUCTS = _PLACEMENTS + _PRODUCT_METRICS + """
+SELECT o.offer_id, o.title, o.vendor_code AS sku, p.served_results, p.impressions,
+       p.clicks, p.quote_requests, p.linked_purchases
+FROM product_metrics p JOIN catalog_offers o USING (offer_id)
+WHERE p.result_group IS NULL
+ORDER BY p.impressions DESC, p.clicks DESC, p.served_results DESC, o.offer_id
+LIMIT 30
+"""
+
+
+class _PublicRevenue(BaseModel):
+    currency: str
+    net_revenue: str | None
+    known_lines: int
+    observed_lines: int
+
+
+class _PublicSales(BaseModel):
+    paid_orders: int
+    net_units: int | None
+    quantity_lines: int
+    observed_lines: int
+    revenue: list[_PublicRevenue]
+
+
+class _PublicRating(BaseModel):
+    average_rating: float
+    rating_count: int
+
+
+class _PublicCommerceItem(BaseModel):
+    offer_id: str
+    title: str | None
+    sku: str
+    sales: _PublicSales | None
+    feedback: _PublicRating | None
+
+
+@public_router.get("/dashboard")
+def public_dashboard(request: Request, response: Response, days: _PublicDays = 7) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    params, period = _public_window(days)
+    with request.app.state.pool.connection() as connection:
+        connection.execute("SET LOCAL statement_timeout = '4s'")
+        rows = connection.execute(
+            _MEASUREMENTS + "SELECT * FROM measurements WHERE bucket IN ('overview', 'day')", params,
+        ).fetchall()
+    calendar_days = (period["to"].date() - period["from"].date()).days + 1
+    groups = _buckets(rows, {**period, "days": calendar_days}, fill_days=True)
+    overview = groups["overview"][None]
+    return {
+        "period": period,
+        "overview": {name: overview[name] for name in _PUBLIC_METRICS},
+        "series": [{"date": day, **{name: values[name] for name in _PUBLIC_METRICS}}
+                   for day, values in groups["day"].items()],
+    }
+
+
+@public_router.get("/products")
+def public_products(request: Request, response: Response, days: _PublicDays = 7,
+                    as_of: Annotated[AwareDatetime | None, Query()] = None) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    params, period = _public_window(days, as_of)
+    with request.app.state.pool.connection() as connection:
+        connection.execute("SET LOCAL statement_timeout = '4s'")
+        rows = connection.execute(_PUBLIC_PRODUCTS, params).fetchall()
+    return {"period": period, "items": rows}
+
+
+@public_router.get("/commerce")
+def public_commerce(request: Request, response: Response, days: _PublicDays = 7,
+                    as_of: Annotated[AwareDatetime | None, Query()] = None,
+                    sort: Literal["sales", "reviews"] = "sales") -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    params, period = _public_window(days, as_of)
+    report = _commerce_report(request, params, period, offer_id=None, sort=sort, limit=30)
+    return {
+        "period": report["period"],
+        "items": [_PublicCommerceItem.model_validate(row) for row in report["items"]],
     }

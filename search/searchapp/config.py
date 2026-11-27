@@ -31,6 +31,7 @@ class Settings:
     assistant_timeout: float = 8.0
     assistant_key: str | None = None
     assistant_auto: bool = False
+    public_analytics: bool = False
 
     @classmethod
     def from_env(cls):
@@ -56,6 +57,7 @@ class Settings:
         return cls(
             dsn=dsn, model_path=Path(model) if model else None,
             analytics_token=analytics_token,
+            public_analytics=os.getenv("SOFTLINE_PUBLIC_ANALYTICS") == "1",
             orders_token=orders_token,
             allow_eval_modes=truth("SOFTLINE_ALLOW_EVAL_MODES"),
             model_threads=max(1, int(os.getenv("SOFTLINE_MODEL_THREADS", "2"))),

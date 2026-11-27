@@ -551,7 +551,7 @@
   }
 
   function getReport(resource, params, bearer, signal) {
-    return fetch("api/v1/analytics/" + resource + "?" + params, {
+    return fetch("../api/v1/analytics/" + resource + "?" + params, {
       headers: { Authorization: "Bearer " + bearer, Accept: "application/json" },
       cache: "no-store", credentials: "omit", redirect: "error", signal,
     });

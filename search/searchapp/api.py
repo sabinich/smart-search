@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import DatabaseError
 from psycopg.rows import dict_row
@@ -385,6 +385,9 @@ def create_app(settings: Settings):
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),
                            allow_methods=["GET", "POST"], allow_headers=["content-type"])
     app.include_router(analytics.router)
+    public_analytics = getattr(settings, "public_analytics", False)
+    if public_analytics:
+        app.include_router(analytics.public_router)
     app.mount("/static", StaticFiles(directory=WEB), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -393,7 +396,14 @@ def create_app(settings: Settings):
 
     @app.get("/analytics", include_in_schema=False)
     def dashboard():
-        return FileResponse(WEB / "analytics.html")
+        headers = {"Cache-Control": "no-store"}
+        if public_analytics:
+            return FileResponse(WEB / "public-analytics.html", headers=headers)
+        return RedirectResponse("analytics/private", status_code=307, headers=headers)
+
+    @app.get("/analytics/private", include_in_schema=False)
+    def private_analytics_page():
+        return FileResponse(WEB / "analytics.html", headers={"Cache-Control": "no-store"})
 
     @app.get("/health/live", include_in_schema=False)
     def live():
