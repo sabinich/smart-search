@@ -460,6 +460,9 @@ WITH cohort AS (
 ), latest_orders AS (
     SELECT link.search_id, link.result_group, link.position, link.source, link.order_id,
            latest.status, latest.occurred_at,
+           CASE WHEN link.source = 'order' AND latest.status = 'paid' THEN latest.occurred_at
+                WHEN link.source = 'order' AND latest.status = 'completed' AND payment.status = 'paid'
+                THEN payment.occurred_at END AS paid_at,
            link.source = 'order' AND (latest.status = 'paid' OR
                (latest.status = 'completed' AND coalesce(payment.status = 'paid', false))) AS paid
     FROM analytics_order_links link
@@ -474,7 +477,7 @@ WITH cohort AS (
         ORDER BY s.occurred_at DESC, s.received_at DESC, s.event_id DESC LIMIT 1
     ) latest ON true
     LEFT JOIN LATERAL (
-        SELECT s.status FROM analytics_order_statuses s
+        SELECT s.status, s.occurred_at FROM analytics_order_statuses s
         WHERE link.source = 'order' AND latest.status = 'completed'
           AND s.source = link.source AND s.order_id = link.order_id
           AND s.status IN ('paid', 'cancelled', 'lost')
@@ -509,10 +512,14 @@ WITH cohort AS (
 _EXIT_ACTIVITY = """
 exit_activity AS (
     SELECT x.search_id, count(*) AS exits, sum(x.dwell_ms)::bigint AS dwell_sum,
-           bool_or(NOT x.engaged AND x.dwell_ms <= 15000) AND NOT bool_or(x.engaged) AS bounced
+           bool_or(x.dwell_ms <= 15000) AND NOT EXISTS (
+               SELECT 1 FROM analytics_events e
+               WHERE e.search_id = x.search_id AND e.event_type IN ('click', 'quote')
+                 AND e.received_at >= c.submitted_at AND e.received_at < %(end)s
+           ) AS bounced
     FROM analytics_search_exits x JOIN cohort c USING (search_id)
     WHERE x.left_at >= c.submitted_at AND x.left_at < %(end)s
-    GROUP BY x.search_id
+    GROUP BY x.search_id, c.submitted_at
 )
 """
 
@@ -650,7 +657,7 @@ SELECT p.search_id, p.offer_id, p.title, coalesce(nullif(o.vendor_code, ''), p.o
        p.served_at, p.impressed_at, p.clicked_at, p.quoted_at,
        CASE WHEN l.order_id IS NOT NULL THEN jsonb_build_object(
            'order_id', l.order_id, 'source', l.source, 'status', l.status,
-           'occurred_at', l.occurred_at, 'paid', l.paid
+           'occurred_at', l.occurred_at, 'paid', l.paid, 'paid_at', l.paid_at
        ) END AS "order"
 FROM placements p
 LEFT JOIN latest_orders l ON %(stage)s::text IN ('order', 'paid')

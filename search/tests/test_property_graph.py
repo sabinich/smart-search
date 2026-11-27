@@ -66,6 +66,14 @@ def test_recovers_scoped_field_and_value_with_units_and_compound_constraints_int
         assert index.match(query) is None
 
 
+def test_protocol_is_a_literal_constraint_not_a_spelling_hint():
+    gateway = device("secure", material="сталь", length="80", unit="см", color="белый")
+    gateway.update(category_name="Шлюзы", attributes={"Протокол": ["HTTPS"], "Цвет": ["Белый"]})
+    index = PropertyGraph([gateway], "snapshot-1")
+    assert index.match("Шлюзы Contoso, протокол HTTPS и цвет белый").ids == ("secure",)
+    assert index.match("Шлюзы Contoso, протокол HTTP и цвет белый").ids == ()
+
+
 def test_planner_intersects_observations_and_cannot_import_a_fact_from_another_offer(
     monkeypatch,
 ):

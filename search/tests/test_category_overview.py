@@ -76,6 +76,14 @@ def test_compound_class_recovers_edits_without_consuming_the_specification():
         assert index.match(query) is None
 
 
+def test_bare_sku_is_never_treated_as_a_category_spelling():
+    section = CategoryOverview([dict(category_id="w", name="WiFi 6E", kind="hardware")], {})
+    state = SimpleNamespace(browse_catalog=SimpleNamespace(overview=section))
+    # Category recovery could otherwise conflate separators when given a clean class.
+    assert section.match("WiFi 6E").category_id == "w"
+    assert catalog_turn(None, "WIFI6-E", None, {}, interpret("WIFI6-E"), state) is None
+
+
 def test_task_selection_intersects_host_category_and_preserves_draft(monkeypatch):
     roots = {"rooms": ["rooms", "70824", "subtype"], "70824": ["70824", "subtype"], "subtype": ["subtype"]}
     monkeypatch.setattr("searchapp.api.category_scope", lambda conn, ids: [

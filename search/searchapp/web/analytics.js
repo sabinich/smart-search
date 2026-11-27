@@ -745,7 +745,7 @@
           ["Переход", (row) => timestamp(row.clicked_at)],
           ["Интерес к КП", (row) => timestamp(row.quoted_at)],
         ];
-        if (placementStage.value === "paid") columns.push(["Оплата", (row) => timestamp(row.order?.occurred_at)]);
+        if (placementStage.value === "paid") columns.push(["Оплата", (row) => timestamp(row.order?.paid_at)]);
         table(container, "События предложения", placementRows, columns);
         const nextRow = container.querySelectorAll("tbody th")[firstNewRow];
         if (focusNewRow && nextRow) {

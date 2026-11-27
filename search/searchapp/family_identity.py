@@ -27,6 +27,7 @@ _NUMBER = re.compile(r"\b(?:" + "|".join(_NUMBER_WORDS) + r")\b")
 _TERM = re.compile(r"(?<![\d.,])(\d{1,4})\s*(дн(?:ей|я)?|день|месяц\w*|мес|год\w*|лет)\b")
 _COUNT = re.compile(r"\b(\d{1,5})\s*[- ]?\s*(пк|компьютер\w*|проектор\w*|устройств\w*|рабоч\w* мест\w*|"
                     r"сотрудник\w*|разработчик\w*|человек\w*|пользовател\w*|user\w*|монтажер\w*)\b")
+_EXPLICIT_RELEASE = re.compile(r"\b(?:верси\w*|version)\s+(\d+(?:\.\d+)*)\b")
 _EDITION_WORD = {"профессиональная": "professional", "профессиональную": "professional", "профессиональной": "professional"}
 _PLATFORMS = {"macos": r"\b(?:для|под|на)\s+(?:mac(?:os)?|мак|мас|os x)\b",
               "windows": r"\b(?:для|под|на)\s+windows\b",
@@ -93,6 +94,18 @@ def count_unit(word):
     if word == "пк" or word.startswith(("компьютер", "устройств")):
         return "device"
     return "user"
+
+
+def conflicting_purchases(query):
+    text = numbers(query)
+    if _CONTEXT.search(text):
+        return False
+    if len(set(_EXPLICIT_RELEASE.findall(text))) > 1:
+        return True
+    counts = defaultdict(set)
+    for amount, unit in _COUNT.findall(text):
+        counts[count_unit(unit)].add(amount)
+    return any(len(amounts) > 1 for amounts in counts.values())
 
 
 @dataclass(frozen=True)
@@ -271,7 +284,7 @@ class FamilyNames:
             return None
         rest = re.sub(r"(?<!\w)" + r"\W+".join(map(re.escape, alias)) + r"(?!\w)", " ", text)
         rest = numbers(rest)
-        release = re.search(r"\bверси\w*\s+(\d+(?:\.\d+)*)\b", rest)
+        release = _EXPLICIT_RELEASE.search(rest)
         qualifiers = [m[0] for m in _EDITION.finditer(text)]
         qualifiers.extend(_EDITION_WORD[t] for t in tokens(rest) if t in _EDITION_WORD)
         if m := re.search(r"\b(?:редакци\w*|edition)\s+([a-z][a-z0-9-]*)", rest):

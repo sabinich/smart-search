@@ -12,6 +12,7 @@ from psycopg.errors import QueryCanceled
 from .analogs import analogous_offers
 from .catalog_addons import catalog_addons
 from .catalog_intent import catalogue_topics, focused_terms, requested_text, requests_software
+from .family_identity import conflicting_purchases
 from .encoder import vector_literal
 from .graph import recommend, recommend_bought_together
 from .guidance import dead_end_guidance, is_repeated_input, is_unspecified_product_request
@@ -846,7 +847,7 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
               "topic_title": "",
               "releases": list(dict.fromkeys(RELEASE.findall(intent.literal)))[:3] if query_kind != "hardware" else [],
               "context_pattern": "",
-              "title_anchors": [], "preferred_prefix": "microsoft 365 для семьи" if intent.literal == "365" else None,
+              "title_anchors": [], "license_counts": [], "preferred_prefix": "microsoft 365 для семьи" if intent.literal == "365" else None,
               "code": intent.exact_code, "numeric_code": bool(intent.exact_code and len(intent.exact_code) >= 6 and intent.exact_code.isdigit()),
               "cap": LANE_SIZE}
     params.update(spec_args)
@@ -972,6 +973,13 @@ def named_family_parameters(conn, intent, resolved, inventory, family, *, fixed_
         releases.append(family.release)
     params.update(family_docs=list(family.docs), kind="software", equipment=None,
                   title_anchors=list(family.qualifiers), releases=releases)
+    counts = dict((unit, amount) for amount, unit in family.counts)
+    if "user" in counts:
+        params["min_seats"] = max(params["min_seats"] or 0, counts["user"])
+    license_counts = {"device": r"(?:пк\M|компьютер[[:alpha:]]*|устройств[[:alpha:]]*)",
+                      "projector": r"проектор[[:alpha:]]*"}
+    params["license_counts"] = [rf"\m{counts[unit]}[- ]?{pattern}" for unit, pattern in license_counts.items()
+                                if unit in counts]
     constraints = {}
     if family.duration:
         constraints["duration"] = [family.duration]
@@ -1177,6 +1185,9 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         if family is None and (repair := names.recover(query)):
             repaired_name, family = repair
     if family:
+        if conflicting_purchases(query):
+            result.update(status="clarify", reason="conflicting_constraints", route="clarify")
+            return finish()
         params = named_family_parameters(conn, intent, resolved, inventory, family, fixed_license="license_type" in filters)
         rows = conn.execute(_NAMED_FAMILIES, params).fetchall()
         result["primary"] = _primary_page(result, rows, limit, "Семейство и условия лицензии из каталога")

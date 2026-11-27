@@ -1,4 +1,4 @@
-from searchapp.family_identity import FamilyNames
+from searchapp.family_identity import FamilyNames, conflicting_purchases
 
 
 def test_family_is_bound_before_license_terms():
@@ -76,6 +76,14 @@ def test_family_can_be_found_without_a_release_and_keeps_an_explicit_version():
     assert names.match("Crystal Planner").docs == ("family:2024", "family:2025")
     assert names.match("Crystal Planner 2024").docs == ("family:2024",)
     assert names.match("Crystal Planner 2023") is None
+
+
+def test_two_different_seat_counts_or_explicit_versions_need_clarification():
+    assert conflicting_purchases("Crystal Planer для 10 пользователей и 20 пользователей")
+    assert conflicting_purchases("Crystal Planer, версия 2024, версия 2025")
+    assert not conflicting_purchases("Crystal Planer для 10 пользователей и 10 рабочих мест")
+    assert not conflicting_purchases("Crystal Planer для 10 пользователей или 20 пользователей")
+    assert not conflicting_purchases("Лицензия на 10 пользователей для 20 устройств")
 
 
 def test_missing_duration_is_proved_by_an_explicit_perpetual_offer_title():

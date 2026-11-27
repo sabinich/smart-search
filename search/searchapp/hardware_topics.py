@@ -205,6 +205,10 @@ ipsec pppoe gigabit hd fullhd vram iec tdp dba nvme gddr
 """.split())
 _SOFTWARE_HEAD = re.compile(r"\A(?:по\b|(?:(?:\w+\s+){0,2})(?:софт\w*|программ\w*|драйвер\w*|лицензи\w*|прошивк\w*)\b)")
 _ALTERNATIVE = re.compile(r"\b(?:или|либо|вместо)\b")
+_MOUNT_REPLACEMENT = re.compile(
+    r"\b(?:закреп\w*|повес\w*|подвес\w*|смонтир\w*)\b[^.?!]{0,35}\bна стен\w*"
+    r"\b[^.?!]{0,25}\bвместо (?:ножек|подставк\w*|настольн\w+ опор\w*)\b"
+)
 _QUALIFIED_NAME = re.compile(r"\b(?:артикул\w*|совместим\w*|модел\w*|верс[иь]\w*|бренд\w*|вендор\w*)\b|[«»“”]")
 _MODEL_TOKEN = re.compile(r"[a-z]+[0-9][a-z0-9]*")
 _TECHNICAL_VALUE = re.compile(r"(?:g?ddr[3-7]|q?sfp(?:28|56)|sata[123]|usb[23]|wifi[4-7]|am[345]|lga[0-9]{3,4}|sp[35]|c1[349]|c20|a[0-6]|\d+p)")
@@ -257,7 +261,8 @@ def hardware_subject(query):
     subject = requested_text(query)
     if re.fullmatch(r"(?:сами\s+)?кейсы?[.!]?", subject) and _CASE_CONTEXT.search(text_key(query)):
         subject = "корпуса для компьютеров"
-    if (_SOFTWARE_HEAD.search(subject) or _ALTERNATIVE.search(subject) or _QUALIFIED_NAME.search(subject)
+    if (_SOFTWARE_HEAD.search(subject) or _ALTERNATIVE.search(_MOUNT_REPLACEMENT.sub("", subject))
+            or _QUALIFIED_NAME.search(subject)
             or any((word.isascii() and word.isalpha() and len(word) >= 3 and word not in _TECHNOLOGY_WORDS)
                    or (_MODEL_TOKEN.fullmatch(word) and word not in _TECHNOLOGY_WORDS
                        and not _TECHNICAL_VALUE.fullmatch(word))

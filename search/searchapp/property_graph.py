@@ -27,6 +27,10 @@ _FILLER = set(
     "если где продаже такими параметрами подходят доступны доступные критерии заказа".split()
 )
 _SKIP = set("тип продукта|тип поставки|артикул|быстрый выбор|примечания|комплект поставки".split("|"))
+_IDENTIFIER_FIELD = re.compile(
+    r"\b(?:интерфейс\w*|протокол\w*|стандарт\w*|раз[ъь]ем\w*|совместим\w*|"
+    r"модел\w*|артикул\w*|партномер\w*|платформ\w*|сокет\w*)\b"
+)
 _OPERATORS = {
     "от": "min",
     "минимум": "min",
@@ -296,7 +300,7 @@ class PropertyGraph:
         for n, (at, length, key) in enumerate(chosen):
             end = chosen[n + 1][0] if n + 1 < len(chosen) else len(tokens)
             segment = tokens[at + length : end]
-            bound = self._bind(segment, fields[key])
+            bound = self._bind(segment, fields[key], identifier=bool(_IDENTIFIER_FIELD.search(text_key(key))))
             if bound is None:
                 return None
             ids, consumed = bound
@@ -319,8 +323,17 @@ class PropertyGraph:
         )
 
     @staticmethod
-    def _bind(segment, values):
+    def _bind(segment, values, *, identifier=False):
         bare = tuple(w for w in segment if w != "-")
+        if identifier:
+            if "не" in bare or "без" in bare:
+                return None
+            left, right = 0, len(segment)
+            while left < right and segment[left] in _FILLER:
+                left += 1
+            while right > left and segment[right-1] in _FILLER:
+                right -= 1
+            return (values.get(segment[left:right], set()), range(left, right)) if 0 < right-left <= 18 else None
         # Read the comparator and value together. A bound on a neighbouring field cannot satisfy this field.
         for op, side in _OPERATORS.items():
             indices = _occurrences(segment, tuple(op.split()))
@@ -368,7 +381,7 @@ class PropertyGraph:
                               if (known := _quantity(terms)) and known[0] == quantity[0]]
                 if comparable:
                     return set().union(*(ids for known, ids in comparable if known == quantity)), positions
-            elif all(word.isalpha() for word in value_tokens):
+            elif all(re.fullmatch(r"[а-я]+", word) for word in value_tokens):
                 recovered = [ids for terms, ids in values.items() if _single_word_typo(value_tokens, terms)]
                 if len(recovered) == 1:
                     return recovered[0], positions

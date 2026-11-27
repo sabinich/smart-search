@@ -43,6 +43,8 @@ OFFER_FILTERS = f"""
     ) >= %(min_seats)s)
     AND NOT EXISTS (SELECT 1 FROM unnest(%(releases)s::text[]) AS release(version)
         WHERE o.title_norm !~ ('(^|[^[:alnum:].])' || replace(release.version,'.','[.]') || '([^[:alnum:].]|$)'))
+    AND NOT EXISTS (SELECT 1 FROM unnest(%(license_counts)s::text[]) AS required(pattern)
+        WHERE o.title_norm !~ required.pattern)
     AND NOT EXISTS (
        SELECT 1 FROM unnest(%(title_anchors)s::text[]) AS anchor(word)
        WHERE NOT ((anchor.word = 'macos' AND

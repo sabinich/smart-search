@@ -31,6 +31,7 @@ from .property_planner import PropertyPlanner
 from .purpose_recovery import PurposeRequest, model_purposes, select_purpose
 from .model_diversity import diversify
 from .catalog_intent import requested_text
+from .family_identity import conflicting_purchases
 from .config import Settings
 from .database import MIGRATIONS
 from .discovery import discover
@@ -44,7 +45,7 @@ from .hardware_purposes import PurposeIndex, catalog_purposes
 from .llms_full import render_llms_full
 from .mcp_rate_limit import MCPRateLimitMiddleware, MCPRateLimiter
 from .mcp_server import create_mcp_server, streamable_asgi
-from .normalize import interpret, text_key
+from .normalize import interpret, structured_code, text_key
 from .offer_retrieval import OfferTaskIndex
 from .offers import category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
@@ -328,7 +329,8 @@ def catalog_turn(conn, original, answer, filters, intent, state):
     index = getattr(state, "browse_catalog", None)
     overview = getattr(index, "overview", None)
     class_query = intent.lexical if intent.filters.keys() <= {"min_price", "max_price", "available"} else original
-    if overview and not answer and not intent.explicit_code and (topic := overview.match(class_query)):
+    if (overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code)
+            and (topic := overview.match(class_query))):
         resolved = effective_filters(intent, filters)
         if resolved is None:
             return question_turn(filters, "В бюджете и условиях витрины указаны несовместимые ограничения.", [], True)
@@ -1075,12 +1077,13 @@ def create_app(settings: Settings):
                     params.update(topic_title=topic.title_pattern, kind=topic.kind, title_anchors=list(anchors))
                 names = getattr(getattr(state, "offer_index", None), "family_names", None)
                 family = None
-                if names and not intent.explicit_code and resolved.get("kind") != "hardware":
+                if (names and not intent.explicit_code and not structured_code(intent.exact_code)
+                        and resolved.get("kind") != "hardware"):
                     family = names.match(query)
                     if family is None and (repair := names.recover(query)):
                         _, family = repair
                 if family:
-                    if f"family:{family_id}" not in family.docs:
+                    if conflicting_purchases(query) or f"family:{family_id}" not in family.docs:
                         return empty
                     params = named_family_parameters(conn, intent, resolved, payload.inventory, family,
                                                      fixed_license="license_type" in scope or "license_type" in refinements)

@@ -510,6 +510,9 @@ def test_conversion_and_drilldown_attribute_each_placement_and_distinct_search(p
     primary_crm = {**crm, **primary, "event_id": str(uuid4()), "order_id": str(uuid4())}
     for data in (paid, second_order, crm, primary_crm):
         assert http.post("/api/v1/analytics/orders", json=data, headers=ORDERS_AUTH).is_success
+    completed = {**paid, "event_id": str(uuid4()), "status": "completed",
+                 "occurred_at": datetime.now(timezone.utc).isoformat()}
+    assert http.post("/api/v1/analytics/orders", json=completed, headers=ORDERS_AUTH).is_success
 
     journey = "/api/v1/analytics/journeys"
     placement = {"search_id": str(search_id), "result_group": "primary", "position": 1}
@@ -555,6 +558,10 @@ def test_conversion_and_drilldown_attribute_each_placement_and_distinct_search(p
                row["position"] == 1 and row["sku"] == "TEST-SKU-12" and row["title"] == "Office" and
                row["quoted_at"] for row in rows)
     assert all("query" not in row and "terms" not in row for row in rows)
+    trace = next(row["order"] for row in rows if row["order"]["order_id"] == paid["order_id"])
+    assert trace["status"] == "completed"
+    assert datetime.fromisoformat(trace["paid_at"]) == datetime.fromisoformat(paid["occurred_at"])
+    assert datetime.fromisoformat(trace["occurred_at"]) > datetime.fromisoformat(trace["paid_at"])
 
 
 def test_payment_coverage_requires_order_evidence_and_completion_does_not_imply_payment(postgres_pool):
@@ -907,16 +914,17 @@ def test_dashboard_and_public_reports_include_exit_bounce_metrics(monkeypatch, p
     with postgres_pool.connection() as connection:
         bounced = uuid4()
         engaged = uuid4()
-        for search_id, dwell, engaged_flag in ((bounced, 5000, False), (engaged, 20000, True)):
+        for search_id in (bounced, engaged):
             analytics.record_search(connection, search_id, {"query": "office", "filters": {}, "session_id": session}, {
                 "route": "adaptive", "status": "ok", "reason": "catalog_match",
                 "primary": [{"offer_id": "12", "title": "Office"}],
             }, 1.0)
-        assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=5000)).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=5000, engaged=True)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=6000)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=7000)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=5000)).is_success
         assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=20000, engaged=True)).is_success
+        assert http.post("/api/v1/events", json=event(selection(engaged), "click")).is_success
 
     dashboard = http.get("/api/v1/analytics/dashboard", headers=AUTH).json()
     overview = dashboard["overview"]
@@ -949,6 +957,7 @@ def test_public_search_queries_only_publish_catalog_terms_above_threshold(monkey
             ):
                 analytics.record_search(connection, search_id, {"query": query, "session_id": session}, {
                     "route": "adaptive", "status": status, "reason": "no_candidates",
+                    "primary": [{"offer_id": "12", "title": "Office"}] if status == "ok" else [],
                 }, 1.0)
             connection.execute(
                 "UPDATE analytics_searches SET query_text = 'Alice Brown', "
@@ -961,6 +970,8 @@ def test_public_search_queries_only_publish_catalog_terms_above_threshold(monkey
     for index, exited in enumerate(exited_searches):
         assert http.post("/api/v1/analytics/exits",
                          json=exit_payload(exited, session, engaged=index != 0)).is_success
+        if index:
+            assert http.post("/api/v1/events", json=event(selection(exited), "quote")).is_success
     assert http.post("/api/v1/analytics/exits", json=exit_payload(exited_searches[0], session)).is_success
 
     response = http.get(path)
