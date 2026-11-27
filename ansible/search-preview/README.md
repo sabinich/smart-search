@@ -26,6 +26,12 @@ bash deploy/forge/package.sh ../runtime .local/model/e5-small softline-local-pg 
 | Панель | `/analytics`. Публичная сводка открывается автоматически после обновления витрины. Для деталей существует `/analytics/private`. Ключ для уполномоченного аналитика хранится в `secrets/analytics` внутри каталога выпуска |
 | Состояние | В `/opt/forge-infra/` выполнить `docker compose ps softline-preview` и `docker compose logs --tail=50 softline-preview` |
 
+## MCP-сервер в поставке
+
+Source-only обновление добавляет в производный образ зависимость `mcp==2.3.0` из PyPI и переменную `SOFTLINE_MCP_HOST=forge.sabini.ch`. Endpoint доступен по `https://forge.sabini.ch/mcp`, инструменты и ресурс описаны в [search/docs/mcp.md](../../search/docs/mcp.md). Сборка идёт через сеть `edge`; базовый образ, каталог, модель и секреты не пересобираются.
+
+Проверка после выкладки: `curl -sS -X POST https://forge.sabini.ch/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'` должен вернуть три инструмента.
+
 Проверенная конфигурация перед переключением сохраняется в `nginx.rollback.conf` внутри выпуска. При откате сравните текущий конфиг с применённым кандидатом, чтобы сохранить более поздние правки. Восстановите содержимое через запись в существующий файл `nginx/nginx.conf`, проверьте `docker compose exec -T nginx nginx -t` и выполните `docker compose exec -T nginx nginx -s reload`. Проверьте главную и помощника, затем снимите маркер `active` и запишите результат в журнал. Поиск и его базу можно оставить для диагностики.
 
 ## Обновление работающей витрины
