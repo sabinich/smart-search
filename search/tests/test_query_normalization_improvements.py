@@ -1,10 +1,10 @@
-from searchapp.normalize import compact_query
+from searchapp.normalize import compact_query, layout_variant_terms
 
 
-def test_chatter_is_removed_but_purchase_intent_stays():
+def test_chatter_and_purchase_verbs_are_removed():
     assert compact_query(
         "Здравствуйте подскажите где купить КриптоПро 5.0 для 10 компьютеров"
-    ) == "купить КриптоПро 5.0 10 компьютеров"
+    ) == "КриптоПро 5.0 10 компьютеров"
 
 
 def test_negations_are_not_stop_words():
@@ -21,3 +21,16 @@ def test_years_and_short_versions_survive():
 
 def test_short_query_keeps_its_original_form():
     assert compact_query("где купить") == "где купить"
+
+
+def test_wrong_layout_phrase_is_repaired_from_catalogue():
+    known = {"astra", "linux", "сервер"}
+    assert layout_variant_terms("фыекф дштгч", known) == "astra linux"
+    assert layout_variant_terms("fcnhf", {"астра"}) == "астра"
+
+
+def test_correct_and_unknown_words_are_not_broadened():
+    known = {"astra", "linux", "сервер"}
+    assert layout_variant_terms("astra linux", known) == ""
+    assert layout_variant_terms("фыекф дштгч", set()) == ""
+    assert layout_variant_terms("1234 сервер", known) == ""
