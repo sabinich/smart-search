@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import analytics
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
 from .category_overview import Overview
+from .cable_selection import CableSelection
 from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .config import Settings
@@ -30,9 +31,9 @@ from .database import MIGRATIONS
 from .discovery import discover
 from .fact_provenance import offer_claims
 from .platform_choice import desktop_platform
-from .related_catalog import nearby_software, solution_topic
+from .related_catalog import nearby_models, nearby_software, solution_topic
 from .encoder import Encoder
-from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, opening_question, purchase_scene, reply_vendors,
+from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, is_unspecified_product_request, opening_question, purchase_scene, reply_vendors,
                        scene_only, shopping_frame)
 from .hardware_purposes import PurposeIndex, catalog_purposes
 from .normalize import interpret, text_key
@@ -134,12 +135,17 @@ class SearchTurn(NamedTuple):
     query: str | None
     scope: dict
     prompt: dict | None = None
-    topic: Topic | None = None
+    topic: Topic | CableSelection | None = None
     title_anchors: tuple[str, ...] = ()
 
 
 def product_dialog(conn, query, answer, filters, state=None):
     """Rebuild the same buyer-selected scope for search, pagination and variants."""
+    subject = answer if answer and is_unspecified_product_request(interpret(query)) else query if not answer else ""
+    if filters.get("kind") != "software" and (cable := CableSelection.match(subject)):
+        scope = effective_filters(interpret(query), filters)
+        if scope is not None:
+            return SearchTurn(subject, {**scope, "kind": "hardware"}, topic=cable)
     platform = desktop_platform(query, answer, filters)
     if platform:
         if platform.question:
@@ -212,6 +218,31 @@ def question_turn(filters, question, options, conflict=False):
         "distinct_products": 0, "minimum_distinct_met": False, "next_limit": None, "timings_ms": {},
         "inventory": "unavailable" if filters.get("available") is False else "priced",
     })
+
+
+def finish_search_turn(result, answer):
+    """Only an unresolved first turn may ask a question."""
+    if result.get("primary") or result.get("alternatives"):
+        result["guidance"] = None
+        if result.get("assist"):
+            result["assist"]["available"] = False
+        result.pop("discovery", None)
+        if not result.get("primary"):
+            result.update(related_only=True, status="no_match", suggestions=[])
+        return
+    if result["status"] not in {"clarify", "no_match"}:
+        return
+    if (answer or "").strip() or result["reason"] in {"conflicting_constraints", "filters_excluded_all"}:
+        result.update(status="no_match", dialog_complete=True, guidance=None, suggestions=[])
+        result.pop("discovery", None)
+        result["assist"]["available"] = False
+        return
+    guidance = result.get("guidance") or {}
+    choices = any(option.get("query") for option in guidance.get("options", ()))
+    if (result["status"] == "no_match" and not choices and result["reason"] != "unspecified_product"
+            and not guidance.get("browse_catalog")):
+        result.update(dialog_complete=True, guidance=None, suggestions=[])
+        result["assist"]["available"] = False
 
 
 def scoped_brands(filters, brand):
@@ -340,7 +371,9 @@ def browse_result(conn, turn, limit, settings, state=None):
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
     params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
-    if isinstance(turn.topic, Overview):
+    if isinstance(turn.topic, CableSelection):
+        rows = turn.topic.rows(conn, params)
+    elif isinstance(turn.topic, Overview):
         params = turn.topic.parameters(params)
         rows = turn.topic.rows(conn, params)
     else:
@@ -532,17 +565,22 @@ def create_app(settings: Settings):
                 prompt = turn.prompt
                 result = (browse_result(conn, turn, payload.limit, settings, state) if turn.topic
                           else prompt or lookup(conn, turn.query, turn.scope))
+                if prompt and not payload.answer and prompt["reason"] == "ambiguous_query":
+                    label = re.sub(r"^(?:купить|ищу|ищем|нужен|нужна|нужны|покажите)\s+", "", text_key(payload.query)).strip(" !?.")
+                    overview = getattr(getattr(state, "browse_catalog", None), "overview", None)
+                    if overview and overview.match(label):
+                        direct = catalog_turn(conn, label, None, filters, interpret(label), state)
+                        if direct and direct.topic:
+                            cards = browse_result(conn, direct, payload.limit, settings, state)
+                            if cards["primary"]:
+                                result = cards
                 if (dialog and not prompt and not result["top_four"] and result["status"] in {"clarify", "no_match"}
                         and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
                     options = [{"label": "Изменить запрос", "action": "edit"}]
                     if filters:
                         options.append({"label": "Проверить условия витрины", "action": "filters"})
-                    question = "Не нашли предложений выбранного типа с указанными условиями."
-                    if turn.scope.get("platform") and desktop_platform(payload.query, payload.answer, filters):
-                        systems = ", ".join(list_values(turn.scope["platform"]))
-                        question = f"В каталоге нет совпадений с подтверждённой платформой {systems}. Какую задачу должна решать программа?"
                     result.update(status="no_match", reason="no_eligible_offers", suggestions=[], guidance={
-                        "question": question, "options": options, "follow_up": bool(turn.scope.get("platform")),
+                        "question": "Не нашли предложений выбранного типа с указанными условиями.", "options": options,
                     })
                 if (dialog is None and payload.answer and not original_topic and result["status"] in {"no_match", "clarify"}
                         and result["reason"] != "conflicting_constraints" and standalone_answer(payload.query, payload.answer)
@@ -600,24 +638,28 @@ def create_app(settings: Settings):
             result["guidance"]["follow_up"] = True
         if result["status"] in {"no_match", "clarify"} and not result["top_four"] and not result["primary"]:
             phase = perf_counter()
-            topic = original_topic if dialog else solution_topic(combined)
-            if dialog and desktop_platform(payload.query, payload.answer, filters):
-                topic = None
+            platform = desktop_platform(payload.query, payload.answer, filters) if dialog else None
+            topic = original_topic or (solution_topic(platform.query) if platform else solution_topic(combined) if not dialog else None)
             if topic or (dialog is None and payload.mode is None):
                 try:
                     with state.pool.connection() as conn, conn.transaction():
                         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                         if topic:
                             if result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}:
-                                nearby = nearby_software(conn, combined, filters, topic)
+                                nearby = nearby_software(conn, platform.query if platform else combined, filters, topic,
+                                                         platforms=platform.platforms if platform else ())
                                 if nearby:
                                     result.update(alternatives=nearby, related_only=True, suggestions=[],
                                                   guidance=None, status="no_match")
-                        elif len(combined.split()) < 4 and (picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories)):
+                        elif (not payload.answer and not prompt and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}
+                              and (models := nearby_models(conn, payload.query, filters, getattr(state, "browse_catalog", None)))):
+                            result.update(alternatives=models, related_only=True, suggestions=[], guidance=None, status="no_match")
+                        elif not payload.answer and (result.get("guidance") or {}).get("browse_catalog") and (picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories)):
                             result["discovery"] = picks
                 except (DatabaseError, PoolTimeout) as error:
                     log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
                 result["timings_ms"]["discovery"] = round((perf_counter() - phase) * 1000, 2)
+        finish_search_turn(result, payload.answer)
         result["search_id"] = str(search_id)
         result["event_tracking"] = False
         if payload.mode is None:
