@@ -70,5 +70,12 @@
 - Сервер использует существующий пул PostgreSQL, локальную модель и ранжирование; отдельного процесса и порта нет. Монтирование сделано последним маршрутом `/`, чтобы главная и API остались доступны.
 - Подготовлен пример `search/searchapp/llms-full.txt`: 50 карточек с синтетическими DEMO-SKU, без цен и с ссылками только на реальные разделы каталога.
 - Проверка в контейнере Python 3.12: 7 тестов проходят, JSON-RPC `initialize`, `tools/list`, `resources/list` и `resources/read` отвечают 200, CLI подтверждает 50 карточек. Host и Origin проверены через `SOFTLINE_MCP_HOST`.
-- Сервер `forge.sabini.ch` не трогался, Ansible-плейбуки не менялись.
+- На момент записи сервер `forge.sabini.ch` не трогался, Ansible-плейбуки не менялись; выкладка описана отдельной записью ниже.
+
+## 2026-11-27, выкладка MCP-сервера на Forge
+
+- Ревизия `bdc18783f2cd475806c5854cd0cc5d9c82a32162`, образ `softline-search:storefront-bdc18783f2cd`, выкатан через `ansible/search-storefront.yml` с standby-контейнером.
+- Плейбук source-only roll устанавливает зафиксированный набор пакетов MCP в `/opt/smart-search/site` и задаёт `SOFTLINE_MCP_HOST=forge.sabini.ch`. Базовый образ, база `softline_preview`, модель и секреты не пересобирались.
+- Публичная проверка: `/health/ready` с `semantic` и `offer_evidence`, `POST /mcp initialize` 200, `tools/list` отдаёт три инструмента, `resources/read` отдаёт 50 DEMO-карточек, главная страница 200.
+- Журнал и инвентарь на сервере обновлены в `/opt/forge-infra/ITERATIONS.md` и `/opt/forge-infra/AGENTS.md`.
 
