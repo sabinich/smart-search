@@ -35,9 +35,11 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
     assert.equal(await page.locator("input").count(), 0);
     const dayReport = page.waitForResponse(r => r.url().includes("/public/dashboard?days=1"));
     const daySales = page.waitForResponse(r => r.url().includes("/public/commerce?days=1"));
+    const dayQueries = page.waitForResponse(r => r.url().includes("/public/search-queries?days=1"));
     await page.locator("#days").selectOption("1");
     const summary = await (await dayReport).json();
     const sales = await (await daySales).json();
+    const queries = await (await dayQueries).json();
     await page.locator("#dashboard").waitFor();
     assert.equal(Date.parse(summary.period.to) - Date.parse(summary.period.from), 86400000);
     assert.equal(sales.period.to, summary.period.to);
@@ -46,11 +48,15 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
     const percent = new Intl.NumberFormat("ru-RU", {style:"percent", maximumFractionDigits:1});
     const m = summary.overview;
     const fmt = (v, printer, unit="") => v == null ? "Нет данных" : printer.format(v) + unit;
-    const expected = [fmt(m.searches,numbers),fmt(m.no_match_rate,percent),fmt(m.clarify,numbers),
+    const expected = [fmt(m.searches,numbers),fmt(m.no_match_rate,percent),fmt(m.bounce_rate,percent),fmt(m.clarify,numbers),
       fmt(m.impressions,numbers),fmt(m.clicks,numbers),fmt(m.ctr,percent),fmt(m.quote_requests,numbers),
       fmt(m.linked_purchases,numbers),fmt(m.p50_ms,numbers," мс"),fmt(m.p95_ms,numbers," мс")];
     assert.deepEqual(await page.locator("#overview .metric-value").allTextContents(), expected);
     assert.equal(await page.locator("#commerce tbody tr").count(), sales.items.length);
+    assert.deepEqual(await page.locator("#no-match-queries tbody tr td:first-child").allTextContents(),
+      queries.no_match_queries.map(row => row.query));
+    assert.deepEqual(await page.locator("#exit-queries tbody tr td:first-child").allTextContents(),
+      queries.exit_queries.map(row => row.query));
     const pinned = calls.map(call => new URL(call.url()))
       .filter(url => url.searchParams.get("as_of") === summary.period.to && url.pathname.endsWith("/commerce"));
     assert.ok(pinned.some(url => url.searchParams.get("sort") === "sales"));
@@ -114,6 +120,10 @@ async function fixturePage(t, commerce, { ignoreAbort = false } = {}) {
         series: [{ date: "2026-11-27", searches: days }] } });
     }
     if (name === "products") return route.fulfill({ json: { period, items: [{ title: "Поиск " + days }] } });
+    if (name === "search-queries") {
+      return route.fulfill({ json: { period, coverage: { status: "unavailable" },
+        no_match_queries: [], exit_queries: [] } });
+    }
     const items = await commerce(days, sort);
     if (items === null) return route.fulfill({ status: 503 });
     return route.fulfill({ json: { period, items } });
@@ -156,7 +166,7 @@ test("commerce reorders only its table using both rankings from the displayed UT
   await page.locator("#sort").waitFor();
   assert.deepEqual(await tableTitles(page), ["SKU A", "SKU C"]);
   const snapshot = calls.slice();
-  assert.equal(snapshot.length, 4);
+  assert.equal(snapshot.length, 5);
   assert.deepEqual(snapshot.filter(call => call.name === "commerce").map(({ sort, asOf }) => [sort, asOf]).sort(),
     [["reviews", windowFor(7).to], ["sales", windowFor(7).to]]);
   const unchanged = ["#period", "#overview .metric", "#bars .chart-bar", "#daily tbody tr", "#ranked tbody tr"];
