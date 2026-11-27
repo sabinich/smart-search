@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg import DatabaseError
 from psycopg.rows import dict_row
@@ -36,6 +36,8 @@ from .encoder import Encoder
 from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, is_unspecified_product_request, opening_question, purchase_scene, reply_vendors,
                        scene_only, shopping_frame)
 from .hardware_purposes import PurposeIndex, catalog_purposes
+from .llms_full import render_llms_full
+from .mcp_rate_limit import MCPRateLimitMiddleware, MCPRateLimiter
 from .mcp_server import create_mcp_server, streamable_asgi
 from .normalize import interpret, text_key
 from .offer_retrieval import OfferTaskIndex
@@ -473,6 +475,7 @@ def create_app(settings: Settings):
     if settings.allowed_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),
                            allow_methods=["GET", "POST"], allow_headers=["content-type"])
+    app.add_middleware(MCPRateLimitMiddleware, limiter=MCPRateLimiter.from_env())
     app.include_router(analytics.router)
     public_analytics = getattr(settings, "public_analytics", False)
     if public_analytics:
@@ -482,6 +485,22 @@ def create_app(settings: Settings):
     @app.get("/", include_in_schema=False)
     def storefront():
         return FileResponse(WEB / "index.html")
+
+    @app.get("/ai", include_in_schema=False)
+    @app.get("/ai/", include_in_schema=False)
+    def ai_page():
+        return FileResponse(WEB / "ai.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/llms-full.txt", include_in_schema=False)
+    def llms_full_text(request: Request):
+        started = perf_counter()
+        with request.app.state.pool.connection() as conn, conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            text = render_llms_full(conn, 50)
+        response = PlainTextResponse(text, media_type="text/plain; charset=utf-8")
+        response.headers["Cache-Control"] = "public, max-age=3600"
+        response.headers["X-Generation-Ms"] = str(round((perf_counter() - started) * 1000, 1))
+        return response
 
     @app.get("/analytics", include_in_schema=False)
     def dashboard():
