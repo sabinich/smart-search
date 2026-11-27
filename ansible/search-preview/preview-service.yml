@@ -1,0 +1,34 @@
+services:
+  preview:
+    image: softline-search:preview-20261127
+    restart: unless-stopped
+    read_only: true
+    cpus: 1.5
+    mem_limit: 2300m
+    tmpfs:
+      - /tmp:rw,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    environment:
+      USER: softline
+      HF_HOME: /tmp/huggingface
+      TORCHINDUCTOR_CACHE_DIR: /tmp/torch-cache
+      SOFTLINE_DB_HOST: postgres
+      SOFTLINE_DB_PORT: "5432"
+      SOFTLINE_DB_NAME: softline_preview
+      SOFTLINE_DB_USER: softline_preview
+      SOFTLINE_DB_PASSWORD_FILE: /run/preview/db
+      SOFTLINE_ANALYTICS_TOKEN_FILE: /run/preview/analytics
+      SOFTLINE_ORDERS_TOKEN_FILE: /run/preview/orders
+      SOFTLINE_MODEL_PATH: /models/e5
+    volumes:
+      - /opt/forge-infra/releases/softline-preview-20261127/forge-index.html:/opt/smart-search/searchapp/web/index.html:ro
+      - /opt/forge-infra/releases/softline-preview-20261127/secrets:/run/preview:ro
+      - /opt/forge-infra/releases/softline-preview-20261127/runtime/e5-small:/models/e5:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; a=json.load(urllib.request.urlopen('http://127.0.0.1:8955/health/ready',timeout=4)); assert a.get('offer_evidence') and a.get('semantic')"]
+      interval: 25s
+      timeout: 8s
+      start_period: 120s
+      retries: 3

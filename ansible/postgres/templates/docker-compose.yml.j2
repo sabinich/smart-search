@@ -68,6 +68,16 @@ services:
       timeout: 5s
       retries: 10
 
+{% if search_preview.stat.exists %}
+  # BEGIN managed softline preview
+  softline-preview:
+    extends:
+      file: ./releases/softline-preview-20261127/preview-service.yml
+      service: preview
+    networks: [app]
+  # END managed softline preview
+{% endif %}
+
 networks:
   edge:
     driver: bridge

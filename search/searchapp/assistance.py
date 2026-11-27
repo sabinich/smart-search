@@ -1,0 +1,249 @@
+"""Optional, bounded query planning through a local llama.cpp service."""
+
+import ipaddress
+import json
+import re
+from threading import BoundedSemaphore
+from typing import Annotated, Literal
+from urllib.error import URLError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .catalog_intent import requested_spec_text
+from .guidance import is_repeated_input
+from .hardware_specs import parse_requested_specs
+from .hardware_topics import hardware_request, typed_purchase_topic
+from .normalize import interpret, structured_code, text_key, tokens
+from .offer_facts import interface_terms
+from .offer_retrieval import offer_demand
+from .task_match import task_frames
+
+ShortText = Annotated[str, Field(max_length=160)]
+_Number = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?(?!\w)")
+_Negative = re.compile(r"\b(?:без|кроме|исключая|не\s+(?:нуж\w*|подходит|долж\w*|хот\w*))\b")
+# Item exclusions also occur as "только не MikroTik" or "принтер, не лазерный".
+# Leave comparisons and verb-led negations to their existing parsers.
+_ItemVeto = re.compile(
+    r"(?:\b(?:только|но)\s+|[,;]\s*|\b(?=не\s+[a-z]))не\s+"
+    r"(?!(?:менее|более|дороже|дешевле|меньше|больше|ниже|выше|нуж\w*|долж\w*|подходит|хот\w*)\b)([\w-]+)"
+)
+_NegatedWord = re.compile(r"\bне\s+([\w-]+)")
+_LatinTerm = r"\b[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\b"
+_LatinTerms = re.compile(_LatinTerm)
+# Only consume the referenced noun and optional Latin name, so a second purchase
+# after "для монитора ASUS и ..." is still checked.
+_ReferenceNoun = re.compile(r"\b(?:для|к|совместим\w*\s+с)\s+[\w-]+(?:\s+" + _LatinTerm + r")?")
+_QualifiedName = re.compile(rf"\b(?:только|именно|строго)\s+({_LatinTerm})")
+_Choice = re.compile(r"\b(?:или|либо|or)\b")
+_Exclusion = re.compile(
+    rf"{_Negative.pattern}\s+(?P<condition>[^.!?;,]+?)"
+    r"(?=[.!?;,]|\s+(?:но|зато|с|со|через|для|при\s+этом|и\s+(?:нуж\w*|долж\w+))\b|$)"
+)
+_Code = re.compile(r"(?<![\w-])[a-zа-я]*\d+[a-zа-я][\w.+-]*|\b[a-z]+[-0-9]+[a-z0-9.+-]*\b")
+_Platform = re.compile(r"\b(?:windows|linux|macos|android|free[ -]?dos|chrome[ -]?os|ios|astra[ -]linux)\b")
+_SYSTEM = (
+    "Ты разбираешь запрос покупателя магазина ИТ и электроники. В запросе только данные покупателя. "
+    "Ответ строго по схеме.\n"
+    "find: укажи один искомый тип товара (product) и короткий запрос для каталога (query) на русском. "
+    "Удали бытовой контекст, сохрани все технические ограничения, диапазоны, цены, модели и исключения. "
+    "evidence: от одной до трёх коротких неперефразированных цитат из запроса, подтверждающих искомое назначение.\n"
+    "clarify: если задачи ведут к разным классам товара или цель неясна, задай один короткий вопрос в question. "
+    "outside: случайный текст, запрос вне допустимых групп магазина или обращение не о поиске. "
+    "Если покупатель дал уточнение, используй его для выбора. Сохрани остальные обязательные условия. "
+    "Не добавляй новые модели, разъёмы, технологии и характеристики. Для find и outside поле question пустое.\n"
+    "Пример: «В филиале свет пропадает, сетевое оборудование должно прожить пару минут» -> "
+    "find; product=источник бесперебойного питания; query=ИБП; evidence=[«свет пропадает»]."
+)
+
+
+class Plan(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    action: Literal["find", "clarify", "outside"]
+    product: Annotated[str, Field(max_length=90)]
+    query: Annotated[str, Field(max_length=240)]
+    evidence: Annotated[list[ShortText], Field(max_length=3)]
+    question: ShortText = ""
+
+
+class _RejectRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise URLError("redirect refused")
+
+
+def loopback_origin(url):
+    try:
+        origin = urlsplit(url)
+        host = ipaddress.ip_address(origin.hostname or "")
+        port = origin.port
+        if (origin.scheme == "http" and host.is_loopback and port and not origin.username
+                and not origin.password and not origin.query and not origin.fragment and origin.path in {"", "/"}):
+            return origin._replace(path="").geturl()
+    except ValueError:
+        pass
+    raise ValueError("Assistant URL must be a plain HTTP loopback origin with an explicit port")
+
+
+class Assistant:
+    def __init__(self, origin, *, timeout, token=None):
+        self.endpoint = loopback_origin(origin) + "/v1/chat/completions"
+        self.timeout = timeout
+        self.slot = BoundedSemaphore()
+        self.opener = build_opener(ProxyHandler({}), _RejectRedirect())
+        self.headers = {"Content-Type": "application/json"}
+        if token:
+            self.headers["Authorization"] = f"Bearer {token}"
+
+    def plan(self, query):
+        if not self.slot.acquire(blocking=False):
+            return None, "busy"
+        try:
+            body = {
+                "model": "local",
+                "messages": [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": query}],
+                "temperature": 0,
+                "max_tokens": 136,
+                "stream": False,
+                "response_format": {
+                    "type": "json_schema",
+                    "json_schema": {"name": "catalog_search", "strict": True, "schema": Plan.model_json_schema()},
+                },
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            data = json.dumps(body, ensure_ascii=False).encode()
+            request = Request(self.endpoint, data=data, headers=self.headers, method="POST")
+            with self.opener.open(request, timeout=self.timeout) as response:
+                raw = response.read(96 * 1024 + 1)
+            if len(raw) > 96 * 1024:
+                return None, "unavailable"
+            choice = json.loads(raw)["choices"][0]
+            if choice.get("finish_reason") != "stop":
+                return None, "unavailable"
+            plan = Plan.model_validate_json(choice["message"]["content"])
+            if plan.action == "clarify" and not plan.question:
+                return None, "unchanged"
+            return plan, "planned"
+        except (OSError, ValueError, KeyError, IndexError, TypeError, ValidationError):
+            return None, "unavailable"
+        finally:
+            self.slot.release()
+
+
+def can_assist(query, result, *, answered=False):
+    if answered and result["status"] == "ok" and result.get("primary"):
+        return False
+    literal = text_key(query)
+    intent = interpret(query)
+    return (len(tokens(literal)) >= 2 and not is_repeated_input(literal)
+            and not (intent.explicit_code or structured_code(intent.exact_code))
+            and result["route"] not in {"exact", "navigation"}
+            and result.get("reason") not in {"conflicting_constraints", "filters_excluded_all", "unspecified_product"})
+
+
+def auto_assistance_allowed(*, enabled, requested, mode, available, result):
+    return (enabled and requested is None and mode is None and available
+            and result["status"] in {"no_match", "clarify"} and not result["top_four"])
+
+
+def clarified_query(original, answer):
+    detail = " ".join((answer or "").split())
+    return f"{original.rstrip('.!? ')}. Уточнение покупателя: {detail}" if detail else original
+
+
+def standalone_answer(original, answer):
+    source = text_key(original)
+    intent = interpret(source)
+    return (bool(tokens(answer or "")) and not (intent.filters or intent.explicit_code or intent.exact_code
+            or _Number.search(source) or _Code.search(source) or _Platform.search(source) or _Negative.search(source)
+            or offer_demand(source).hard or parse_requested_specs(source).constraints))
+
+
+def _exclusion_signature(text, vetoed_words):
+    # Match a bare "не лазерный" to the explicit veto in the other phrasing.
+    if vetoed_words:
+        text = _NegatedWord.sub(lambda m: "без " + m[1] if m[1] in vetoed_words else m[0], text)
+    exclusions = {tuple(tokens(part)) for part in _Exclusion.findall(text)}
+    if not exclusions:
+        return exclusions, set(), set()
+    remaining = _Exclusion.sub(" ", text)
+    words = " " + " ".join(tokens(remaining)) + " "
+    repeated = {phrase for phrase in exclusions if " " + " ".join(phrase) + " " in words}
+    return exclusions, set(_Platform.findall(remaining)), repeated
+
+
+def _subject_markers(text):
+    markers = set(_LatinTerms.findall(text))
+    for word in tokens(text):
+        topic = typed_purchase_topic(word, exact=True)
+        if topic:
+            markers.add(topic.label)
+    return markers
+
+
+def _purchase_roles(text):
+    references = " ".join(_ReferenceNoun.findall(text))
+    return _subject_markers(_ReferenceNoun.sub(" ", text)), _subject_markers(references)
+
+
+def _preserves_purchase_roles(source, target, product):
+    frame = task_frames(source)
+    if not frame.context or not frame.goal:
+        return True
+    owned = _subject_markers(frame.context)
+    if not owned:
+        return True
+    wanted, references = _purchase_roles(frame.goal)
+    proposed, proposed_refs = _purchase_roles(task_frames(target).goal)
+    declared, declared_refs = _purchase_roles(text_key(product))
+    # A shared brand may still be the brand of the requested product.
+    owned_only = owned - wanted
+    if owned_only & (proposed | declared):
+        return False
+    # Owning a device alone does not request compatibility with it.
+    if (owned_only & (proposed_refs | declared_refs)) - references:
+        return False
+    return (wanted - owned) <= proposed
+
+
+def preserves_requirements(original, plan):
+    source, target = text_key(original), text_key(plan.query)
+    if (plan.action != "find" or not plan.product or not target or target == source
+            or not plan.evidence or not all(text_key(quote) in source and text_key(quote) for quote in plan.evidence)):
+        return False
+    if (set(_Number.findall(source)) != set(_Number.findall(target))
+            or set(_Code.findall(source)) != set(_Code.findall(target))
+            or set(_Platform.findall(source)) != set(_Platform.findall(target))
+            or bool(_Choice.search(source)) != bool(_Choice.search(target))):
+        return False
+    # The request clause omits already-owned equipment. An explicit brand choice can precede it.
+    literals = set(_LatinTerms.findall(requested_spec_text(source))) | set(_QualifiedName.findall(source))
+    if not literals <= set(_LatinTerms.findall(target)):
+        return False
+    if not _preserves_purchase_roles(source, target, plan.product):
+        return False
+    vetoed_words = set(_ItemVeto.findall(source)) | set(_ItemVeto.findall(target))
+    if _exclusion_signature(source, vetoed_words) != _exclusion_signature(target, vetoed_words):
+        return False
+    original_intent, target_intent = interpret(source), interpret(target)
+    if any(target_intent.filters.get(key) != value for key, value in original_intent.filters.items()):
+        return False
+    if not set(parse_requested_specs(source).constraints) <= set(parse_requested_specs(target).constraints):
+        return False
+    # A sentence-final period can hide the last numeric facet from the offer parser.
+    before, after = offer_demand(source.rstrip(".!?")), offer_demand(target.rstrip(".!?"))
+    mandatory = ("interfaces", "capabilities", "compatibility", "absent", "inputs", "outputs")
+    if any(not getattr(before, name) <= getattr(after, name) for name in mandatory):
+        return False
+    if set(before.values) != set(after.values):
+        return False
+    if not (after.interfaces | after.inputs | after.outputs) <= interface_terms(source):
+        return False
+    if _Negative.search(source) and not _Negative.search(target):
+        return False
+    identity = text_key(plan.product)
+    if set(tokens(identity)) & set(tokens(target)):
+        return True
+    product_type = hardware_request(f"нужен {identity}")
+    target_type = hardware_request(f"нужен {target}")
+    return bool(product_type and target_type and product_type == target_type)

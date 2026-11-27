@@ -1,0 +1,651 @@
+import hashlib
+import hmac
+import json
+import logging
+import re
+from contextlib import asynccontextmanager
+from decimal import Decimal
+from pathlib import Path
+from secrets import token_bytes
+from time import perf_counter
+from typing import Annotated, Literal, NamedTuple
+from uuid import UUID, uuid4
+
+from fastapi import FastAPI, HTTPException, Path as PathParam, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg import DatabaseError
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool, PoolTimeout
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import analytics
+from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
+from .catalog_intent import requested_text
+from .config import Settings
+from .database import MIGRATIONS
+from .discovery import discover
+from .encoder import Encoder
+from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, opening_question, purchase_scene, reply_vendors,
+                       scene_only, shopping_frame)
+from .hardware_purposes import PurposeIndex, catalog_purposes
+from .normalize import interpret, text_key
+from .offer_retrieval import OfferTaskIndex
+from .offers import category_scope, family_offers, list_values
+from .procurement import prepare_intent, supplier_candidates
+from .product_lookup import stated_vendor
+from .search import (MAX_RESULTS, Semantic, _facet_values, _primary_page, _topic_offers, effective_filters,
+                     named_family_parameters, search, search_parameters, top_four)
+from .suggestions import BrowseCatalog, complete, diverse_browse_rows
+from .task_catalog import TaskCatalog, load_task_profiles
+from .task_match import task_frames
+from .topics import Topic
+
+WEB = Path(__file__).resolve().parent / "web"
+REQUIRED_MIGRATIONS = sorted(path.name for path in MIGRATIONS.glob("[0-9]*.sql"))
+log = logging.getLogger(__name__)
+BoundedText = Annotated[str, Field(min_length=1, max_length=96)]
+CatalogId = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+Values = BoundedText | Annotated[list[BoundedText], Field(max_length=24)]
+Price = Annotated[Decimal, Field(ge=0, le=1_000_000_000_000)]
+
+
+class SearchFilters(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["software", "hardware"] | None = None
+    vendor: Values | None = None
+    license_type: Values | None = None
+    platform: Values | None = None
+    duration: Values | None = None
+    edition: Values | None = None
+    organization_type: Values | None = None
+    category_id: CatalogId | Annotated[list[CatalogId], Field(max_length=24)] | None = None
+    min_price: Price | None = None
+    max_price: Price | None = None
+    available: bool | None = None
+
+
+class SearchInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: Annotated[str, Field(max_length=240)]
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    limit: Annotated[int, Field(ge=4, le=MAX_RESULTS)] = 8
+    mode: Literal["lexical", "hybrid", "adaptive"] | None = None
+    previous_search_id: UUID | None = None
+    assist: bool | None = None
+    answer: Annotated[str, Field(max_length=160)] | None = None
+    discovery_kind: Literal["software", "hardware"] | None = None
+    discovery_categories: Annotated[list[CatalogId], Field(max_length=6)] = Field(default_factory=list)
+
+
+class SuggestInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: Annotated[str, Field(max_length=96)] = ""
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+
+
+class VariantRefinements(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    license_type: BoundedText | None = None
+    platform: BoundedText | None = None
+    duration: BoundedText | None = None
+    edition: BoundedText | None = None
+    organization_type: BoundedText | None = None
+
+
+class FamilyOfferInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: Annotated[str, Field(max_length=240)]
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    refinements: VariantRefinements = Field(default_factory=VariantRefinements)
+    offset: Annotated[int, Field(ge=0, le=1_000_000)] = 0
+    limit: Annotated[int, Field(ge=1, le=24)] = 6
+    search_id: UUID | None = None
+    answer: Annotated[str, Field(max_length=160)] | None = None
+    inventory: Literal["quote"] | None = None
+
+
+def normalized_filters(filters):
+    normalized = {}
+    for name, value in filters.model_dump(exclude_none=True).items():
+        if name != "category_id" and isinstance(value, (str, list)):
+            value = text_key(value) if isinstance(value, str) else list(dict.fromkeys(clean for item in value if (clean := text_key(item))))
+        if value != "" and value != []:
+            normalized[name] = value
+    return normalized
+
+
+def variant_scope(secret, query, filters, *, inventory=None):
+    choices = {name: sorted(value) if isinstance(value, list) else value for name, value in filters.items()}
+    scope = [text_key(query), choices]
+    if inventory == "quote":
+        scope.append(inventory)
+    content = json.dumps(scope, sort_keys=True, default=str).encode()
+    return hmac.new(secret, content, hashlib.sha256).hexdigest()
+
+
+class SearchTurn(NamedTuple):
+    query: str | None
+    scope: dict
+    prompt: dict | None = None
+    topic: Topic | None = None
+    title_anchors: tuple[str, ...] = ()
+
+
+def product_dialog(conn, query, answer, filters, state=None):
+    """Rebuild the same buyer-selected scope for search, pagination and variants."""
+    intent = interpret(query)
+    opening = opening_question(conn, intent)
+    if not opening:
+        return catalog_turn(conn, query, answer, filters, intent, state)
+    topic, vendor, conditions = opening
+    selected, excluded, detail = branch_reply(topic, answer, conditions)
+    wanted, excluded_vendors, detail = reply_vendors(conn, detail)
+    if vendor:
+        wanted.add(vendor)
+    resolved = effective_filters(intent, filters)
+    if len(wanted) > 1:
+        resolved = None
+    if resolved is not None:
+        resolved = effective_filters(interpret(answer or ""), resolved, {"vendor": wanted.pop()} if wanted else None)
+    scope = category_scope(conn, filters.get("category_id"))
+    scoped = [b for b in topic.branches if filters.get("kind", b.kind) == b.kind
+              and (scope is None or b.category in scope)]
+    if not scoped and not selected:
+        return None
+    choices = [branch for branch in scoped if branch not in excluded]
+    # A scope or a positive answer can resolve the question. A rejection alone
+    # need not imply a purchase of the remaining product.
+    matches = [branch for branch in choices if branch in selected]
+    if not selected and not excluded and len(choices) == 1:
+        matches = choices
+    if resolved is not None and len(matches) == 1 and not selected.intersection(excluded):
+        branch = matches[0]
+        resolved["category_id"] = branch.category
+        resolved = exclude_vendors(conn, resolved, excluded_vendors)
+        if resolved is not None:
+            return SearchTurn(branch_query(branch, detail), resolved)
+
+    conflict = resolved is None or (selected and not matches) or not choices
+    question = ("Указанные условия исключают предложенные варианты. Какие условия можно изменить?"
+                if conflict else topic.question)
+    options = [] if conflict else [{"label": b.label, "query": b.label, "action": "answer"} for b in choices]
+    return question_turn(filters, question, options, conflict)
+
+
+def exclude_vendors(conn, resolved, excluded):
+    if not excluded:
+        return resolved
+    vendors = list_values(resolved.get("vendor"))
+    if vendors is None:
+        rows = conn.execute("""
+            SELECT DISTINCT lower(vendor) AS vendor FROM catalog_offers
+            WHERE category_id = %s AND vendor IS NOT NULL AND lower(vendor) <> ALL(%s)
+        """, (resolved["category_id"], sorted(excluded)))
+        vendors = [row["vendor"] for row in rows]
+    allowed = [name for name in vendors if name not in excluded]
+    return {**resolved, "vendor": allowed} if allowed else None
+
+
+def question_turn(filters, question, options, conflict=False):
+    guidance = {"question": question, "options": [*options, {"label": "Уточнить запрос", "action": "edit"}]}
+    if conflict and filters:
+        guidance["options"].append({"label": "Проверить условия витрины", "action": "filters"})
+    reason = "conflicting_constraints" if conflict else "ambiguous_query"
+    return SearchTurn(None, filters, {
+        "status": "no_match" if conflict else "clarify", "route": "clarify", "reason": reason,
+        "guidance": guidance, "primary": [], "complements": [], "alternatives": [], "bought_together": [],
+        "top_four": [], "suggestions": [], "facets": {}, "minimum_products": 4, "minimum_met": False,
+        "distinct_products": 0, "minimum_distinct_met": False, "next_limit": None, "timings_ms": {},
+        "inventory": "unavailable" if filters.get("available") is False else "priced",
+    })
+
+
+def scoped_brands(filters, brand):
+    if not brand or filters is None:
+        return filters
+    choices = list_values(brand)
+    host = list_values(filters.get("vendor"))
+    allowed = [v for v in choices if host is None or v in host]
+    if not allowed:
+        return None
+    return {**filters, "vendor": allowed[0] if len(allowed) == 1 else allowed}
+
+
+def catalog_turn(conn, original, answer, filters, intent, state):
+    index = getattr(state, "browse_catalog", None)
+    advice = shopping_frame(intent)
+    if index is None or advice is None:
+        return None
+    scene = purchase_scene(intent.alternate or intent.lexical)
+    vendor = index.brand(scene) or stated_vendor(conn, scene)
+    vendor_tokens = {w for v in list_values(vendor) or () for w in v.split()}
+    conditions = " ".join(w for w in scene.split() if w.strip(".,;!?") not in vendor_tokens)
+    if has_unstructured_conditions(conditions):
+        return None
+    source = scene if advice else requested_text(task_frames(scene).goal)
+    resolved = scoped_brands(effective_filters(intent, filters), vendor)
+    if resolved is None:
+        return question_turn(filters, "Какие условия выбора производителя нужно применить?", [], True)
+    scope = category_scope(conn, resolved.get("category_id"))
+    kwargs = {"vendor": resolved.get("vendor"), "scope": scope, "kind": resolved.get("kind")}
+    semantic = getattr(state, "semantic", None)
+    openings = index.rank(source, **kwargs, semantic=semantic if advice else None)
+    if not openings and advice and resolved.get("vendor"):
+        openings = index.vendor_choices(resolved["vendor"], scope, resolved.get("kind"))
+    if not openings:
+        return None
+    initial = openings[0]
+    if answer:
+        if not advice and not index.simple_request(source, initial.topic):
+            return None
+        response = interpret(answer)
+        clauses = answer_clauses(response.lexical)
+        goal = requested_text(positive_answer(clauses))
+        wanted, excluded, _ = reply_vendors(conn, clauses)
+        brand = index.brand(goal) or (sorted(wanted) if wanted else None)
+        resolved = scoped_brands(effective_filters(response, resolved), brand)
+        if resolved is None:
+            return question_turn(filters, "Какие из указанных условий нужно применить?", [], True)
+        # Elliptical replies describe the object from the opening ("для дисков").
+        # An independently named purchase gets to choose a different category.
+        if not scene_only(source) and (goal.startswith("для ") or task_frames(answer).context):
+            related = {m.topic.category_id for m in openings[:8] if m.label_hits}
+            if related:
+                kwargs["scope"] = related
+        kwargs["vendor"] = resolved.get("vendor")
+        matches = index.rank(goal, **kwargs, semantic=semantic, answer=True, context=scene)
+        if not matches:
+            if excluded or not goal:
+                return question_turn(filters, "Какой тип товара подходит с учётом исключений?", [])
+            return SearchTurn(answer, resolved)
+        chosen = matches[0]
+        if chosen.label_hits or (advice and len(goal.split()) >= 3 and chosen.score >= 6):
+            scoped = exclude_vendors(conn, {**resolved, "category_id": chosen.topic.category_id}, excluded)
+            if scoped is None:
+                return question_turn(filters, "Какие условия выбора производителя можно изменить?", [], True)
+            retained = []
+            for part in clauses:
+                if part.startswith(("не ", "а не ")):
+                    others = index.rank(part, kind=chosen.topic.kind)
+                    if others and others[0].label_hits and others[0].topic.category_id != chosen.topic.category_id:
+                        continue
+                retained.append(part)
+            purchase = ". ".join(retained)
+            if has_unstructured_conditions(purchase, chosen.topic.label):
+                return SearchTurn(answer, scoped)
+            # A named standard or model in the answer must be present on the
+            # returned offer, even when other sentences express indifference.
+            brand_words = {w for name in list_values(scoped.get("vendor")) or () for w in name.split()}
+            anchors = tuple(dict.fromkeys(w for w in re.findall(r"\b[a-z][a-z0-9]+\b", goal)
+                                          if w not in brand_words and w not in {"pc"}))
+            return SearchTurn(answer, scoped, topic=chosen.topic, title_anchors=anchors)
+    elif advice:
+        # Offer live catalog labels for an open purchase, including several
+        # subtypes of a single mixed category. Suppress duplicate labels.
+        choices = {}
+        for match in openings[:10]:
+            key = match.topic.category_id, match.topic.title_pattern
+            choices.setdefault(key, match.topic.label)
+        labels = list(dict.fromkeys(choices.values()))[:4]
+        if len(labels) > 1 and (scene_only(source) or not initial.complete or
+                               any(m.label_hits and m.topic.category_id != initial.topic.category_id for m in openings[1:4])):
+            return question_turn(filters, catalog_question(scene),
+                                 [{"label": label, "query": label, "action": "answer"} for label in labels])
+    elif initial.complete or (initial.label_hits and any(w.isascii() and w.isalpha() for w in source.split())):
+        # Only conversational class browsing is eligible. Named models,
+        # specifications and additional required properties use the main search.
+        if not index.simple_request(source, initial.topic):
+            return None
+        return SearchTurn(original, {**resolved, "category_id": initial.topic.category_id}, topic=initial.topic)
+    return None
+
+
+def browse_result(conn, turn, limit, settings):
+    started = perf_counter()
+    inventory = "unavailable" if turn.scope.get("available") is False else "priced"
+    params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
+    params["title_anchors"] = list(turn.title_anchors)
+    rows, _ = _topic_offers(conn, params, turn.topic, False, deadline=started + settings.query_budget_ms / 1000,
+                            allow_outside_scope=False)
+    result = {"status": "ok" if rows else "no_match", "reason": "catalog_match" if rows else "no_eligible_offers",
+              "route": "catalog_capability", "primary": [], "alternatives": [], "complements": [], "bought_together": [],
+              "inventory": inventory, "suggestions": [], "next_limit": None, "minimum_products": 4}
+    result["primary"] = _primary_page(result, diverse_browse_rows(rows), limit, turn.topic.label)
+    result["facets"] = _facet_values(result["primary"])
+    result["top_four"] = top_four(result)
+    result["distinct_products"] = len({p["doc_key"] for p in result["primary"]})
+    result["minimum_distinct_met"] = result["distinct_products"] >= 4
+    result["minimum_met"] = len(result["top_four"]) == 4
+    result["timings_ms"] = {"total": round((perf_counter() - started) * 1000, 2)}
+    return result
+
+
+def create_app(settings: Settings):
+    assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
+                 if settings.assistant_url else None)
+    @asynccontextmanager
+    async def lifespan(app):
+        pool = ConnectionPool(settings.dsn, min_size=1, max_size=settings.db_pool_size, timeout=0.65,
+                              kwargs={"row_factory": dict_row, "options": "-c statement_timeout=600ms"}, open=False)
+        with pool:
+            pool.wait(timeout=10)
+            profiles = catalog_purposes()
+            semantic = None
+            task_profiles = ()
+            if settings.model_path:
+                encoder = Encoder(settings.model_path, threads=settings.model_threads)
+                purpose_index = None
+                task_catalog = None
+                try:
+                    purpose_index = PurposeIndex(encoder, profiles)
+                except (RuntimeError, MemoryError) as error:
+                    log.warning("Hardware purpose index unavailable: %s", type(error).__name__)
+                try:
+                    task_profiles = load_task_profiles()
+                    with pool.connection() as conn:
+                        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                        conn.execute("SET LOCAL statement_timeout='4s'")
+                        task_catalog = TaskCatalog(encoder, task_profiles, conn=conn, reference=purpose_index)
+                except (DatabaseError, OSError, RuntimeError, ValueError, MemoryError) as error:
+                    log.warning("Hardware task catalog unavailable: %s", type(error).__name__)
+                semantic = Semantic(encoder, purpose_index, task_catalog)
+            app.state.offer_index = None
+            try:
+                task_profiles = task_profiles or load_task_profiles()
+                with pool.connection() as conn:
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    conn.execute("SET LOCAL statement_timeout='4s'")
+                    app.state.offer_index = OfferTaskIndex.load(
+                        conn, semantic.encoder.model_id if semantic else None, task_profiles,
+                    )
+            except (DatabaseError, OSError, RuntimeError, ValueError, MemoryError) as error:
+                log.warning("Offer evidence unavailable: %s", type(error).__name__)
+            app.state.browse_catalog = None
+            try:
+                with pool.connection() as conn:
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    conn.execute("SET LOCAL statement_timeout='4s'")
+                    app.state.browse_catalog = BrowseCatalog.load(conn, task_profiles)
+            except DatabaseError as error:
+                log.warning("Catalog browsing unavailable db_error=%s", type(error).__name__)
+            app.state.settings = settings
+            app.state.pool = pool
+            app.state.semantic = semantic
+            app.state.variant_secret = settings.analytics_token.encode() if settings.analytics_token else token_bytes(32)
+            try:
+                yield
+            finally:
+                if semantic:
+                    semantic.close()
+
+    app = FastAPI(title="Softline catalog search", version="1.0.0", lifespan=lifespan)
+    if settings.allowed_origins:
+        app.add_middleware(CORSMiddleware, allow_origins=list(settings.allowed_origins),
+                           allow_methods=["GET", "POST"], allow_headers=["content-type"])
+    app.include_router(analytics.router)
+    app.mount("/static", StaticFiles(directory=WEB), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def storefront():
+        return FileResponse(WEB / "index.html")
+
+    @app.get("/analytics", include_in_schema=False)
+    def dashboard():
+        return FileResponse(WEB / "analytics.html")
+
+    @app.get("/health/live", include_in_schema=False)
+    def live():
+        return {"status": "ok"}
+
+    @app.get("/health/ready", include_in_schema=False)
+    def ready(request: Request):
+        try:
+            with request.app.state.pool.connection() as conn:
+                semantic = request.app.state.semantic
+                model_id = semantic.encoder.model_id if semantic else None
+                installed = conn.execute("SELECT count(*) AS total FROM schema_migrations WHERE name=ANY(%s::text[])",
+                                         (REQUIRED_MIGRATIONS,)).fetchone()["total"]
+                if installed != len(REQUIRED_MIGRATIONS):
+                    raise HTTPException(503, "Catalog schema requires migration")
+                state = conn.execute("""
+                    SELECT EXISTS(SELECT 1 FROM search_documents WHERE has_available) AS loaded,
+                           EXISTS(SELECT 1 FROM search_vectors v JOIN search_documents d
+                                  ON d.doc_key=v.doc_key AND d.text_hash=v.text_hash
+                                  WHERE v.model_id=%s AND d.has_available) AS semantic
+                """, (model_id,)).fetchone()
+        except (DatabaseError, PoolTimeout):
+            raise HTTPException(503, "Catalog unavailable") from None
+        if not state["loaded"]:
+            raise HTTPException(503, "Catalog is empty")
+        return {"status": "ready", "semantic": state["semantic"],
+                "task_profiles": bool(semantic and semantic.task_catalog),
+                "offer_evidence": bool(request.app.state.offer_index and request.app.state.offer_index.revision)}
+
+    def suggest(query, filters, request, response):
+        response.headers["Cache-Control"] = "no-store"
+        intent = interpret(query)
+        resolved = effective_filters(intent, filters)
+        if resolved is None:
+            return {"suggestions": []}
+        try:
+            with request.app.state.pool.connection() as conn:
+                params = search_parameters(conn, intent, resolved)
+                return {"suggestions": complete(conn, query, intent, params)}
+        except (DatabaseError, PoolTimeout):
+            raise HTTPException(503, "Suggestions temporarily unavailable") from None
+
+    @app.get("/api/v1/suggestions")
+    def suggestions(request: Request, response: Response,
+                    q: Annotated[str, Query(max_length=96)] = "",
+                    kind: Literal["software", "hardware"] | None = None):
+        return suggest(q, {"kind": kind} if kind else {}, request, response)
+
+    @app.post("/api/v1/suggestions")
+    def scoped_suggestions(payload: SuggestInput, request: Request, response: Response):
+        return suggest(payload.query, normalized_filters(payload.filters), request, response)
+
+    @app.post("/api/v1/search")
+    def search_catalog(payload: SearchInput, request: Request, response: Response):
+        started = perf_counter()
+        if payload.mode and not settings.allow_eval_modes:
+            raise HTTPException(400, "Evaluation modes are disabled")
+        state = request.app.state
+        search_id = uuid4()
+        filters = normalized_filters(payload.filters)
+        combined = clarified_query(payload.query, payload.answer)
+
+        def lookup(conn, query, scope):
+            return search(conn, query, scope, payload.limit, payload.mode or "adaptive", state.semantic,
+                          settings, trace=payload.mode is not None, offer_index=getattr(state, "offer_index", None))
+
+        try:
+            with state.pool.connection() as conn:
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                dialog = product_dialog(conn, payload.query, payload.answer, filters, state)
+                turn = dialog or SearchTurn(combined, filters)
+                prompt = turn.prompt
+                result = (browse_result(conn, turn, payload.limit, settings) if turn.topic
+                          else prompt or lookup(conn, turn.query, turn.scope))
+                if (dialog and not prompt and not result["top_four"] and result["status"] in {"clarify", "no_match"}
+                        and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
+                    options = [{"label": "Изменить запрос", "action": "edit"}]
+                    if filters:
+                        options.append({"label": "Проверить условия витрины", "action": "filters"})
+                    result.update(status="no_match", reason="no_eligible_offers", suggestions=[], guidance={
+                        "question": "Не нашли предложений выбранного типа с указанными условиями.", "options": options,
+                    })
+                if (dialog is None and payload.answer and result["status"] in {"no_match", "clarify"}
+                        and result["reason"] != "conflicting_constraints" and standalone_answer(payload.query, payload.answer)
+                        and not supplier_candidates(payload.query) and not stated_vendor(conn, text_key(payload.query))
+                        and not any(word in {"не", "ни", "исключить"} for word in text_key(payload.query).split())):
+                    from_answer = lookup(conn, payload.answer, filters)
+                    if from_answer["status"] == "ok":
+                        result = from_answer
+        except (DatabaseError, PoolTimeout) as error:
+            log.warning("Search unavailable db_error=%s", type(error).__name__)
+            raise HTTPException(503, "Search temporarily unavailable") from None
+        available = dialog is None and assistant is not None and can_assist(combined, result, answered=combined != payload.query)
+        assist = {"available": available, "status": "not_requested"}
+        automatic = auto_assistance_allowed(enabled=settings.assistant_auto, requested=payload.assist,
+                                            mode=payload.mode, available=available, result=result)
+        if payload.assist is True or automatic:
+            if automatic:
+                assist["automatic"] = True
+            phase = perf_counter()
+            if available:
+                plan, status = assistant.plan(combined)
+                assist["status"] = status
+                if plan and plan.action == "outside":
+                    assist["status"] = "no_match" if not result["primary"] else "unchanged"
+                elif plan and plan.action == "clarify":
+                    assist["status"] = "unchanged" if result["primary"] else "clarify"
+                    if plan.question and not result["primary"]:
+                        result["status"] = "clarify"
+                        result["guidance"] = {"question": plan.question, "options": [{"label": "Уточнить запрос", "action": "edit"}]}
+                elif plan and preserves_requirements(combined, plan):
+                    assist["status"] = "no_match" if not result["primary"] else "unchanged"
+                    try:
+                        with state.pool.connection() as conn:
+                            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                            candidate = lookup(conn, plan.query, filters)
+                    except (DatabaseError, PoolTimeout):
+                        assist["status"] = "unavailable"
+                    else:
+                        if candidate["status"] == "ok" and candidate["route"] != "semantic" and (
+                            candidate["minimum_distinct_met"] or not result["primary"]
+                        ):
+                            result = {**candidate, "query": payload.query}
+                            assist.update(status="refined", query=plan.query)
+                elif plan:
+                    assist["status"] = "unchanged" if result["primary"] else "no_match"
+            else:
+                assist["status"] = "unavailable" if assistant is None else "unchanged"
+            result["timings_ms"]["assist"] = round((perf_counter() - phase) * 1000, 2)
+        result["assist"] = assist
+        result["query"] = payload.query
+        if combined != payload.query:
+            result["answer"] = payload.answer.strip()
+        if ((dialog is None or prompt) and result.get("guidance") and not result["primary"] and result["route"] not in {"exact", "navigation"}
+                and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
+            result["guidance"]["follow_up"] = True
+        if dialog is None and payload.mode is None and result["status"] in {"no_match", "clarify"} and not result["top_four"]:
+            phase = perf_counter()
+            try:
+                with state.pool.connection() as conn, conn.transaction():
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    if picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories):
+                        result["discovery"] = picks
+            except (DatabaseError, PoolTimeout) as error:
+                log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
+            result["timings_ms"]["discovery"] = round((perf_counter() - phase) * 1000, 2)
+        result["search_id"] = str(search_id)
+        result["event_tracking"] = False
+        if payload.mode is None:
+            try:
+                with state.pool.connection() as conn:
+                    analytics.record_search(conn, search_id, {"query": combined, "filters": filters,
+                                            "previous_search_id": payload.previous_search_id,
+                                            "variant_scope": variant_scope(state.variant_secret, combined, filters,
+                                                                           inventory=result.get("inventory"))}, result,
+                                            (perf_counter() - started) * 1000)
+                result["event_tracking"] = True
+            except (DatabaseError, PoolTimeout) as error:
+                log.error("Search receipt not recorded db_error=%s", type(error).__name__)
+        response.headers["Cache-Control"] = "no-store"
+        return result
+
+    @app.get("/api/v1/offers/{offer_id}/facts", summary="Inspect the source and published facts for one SKU")
+    def catalog_offer_facts(offer_id: Annotated[str, PathParam(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")],
+                            request: Request, response: Response):
+        """Source parameters retain XML order. Units line up with the corresponding raw values.
+        The source description is the display excerpt. The snapshot digest identifies the full input.
+        Nominal capacity is a decimal string in GB when established. Purchase tiers describe order quantities.
+        """
+        try:
+            with request.app.state.pool.connection() as conn, conn.transaction():
+                conn.execute("SET TRANSACTION READ ONLY")
+                row = conn.execute("""
+                    SELECT o.offer_id, o.family_id, o.title, o.vendor, o.vendor_code, o.kind,
+                           o.category_id, c.name AS category_name, o.available, o.attributes,
+                           o.license_type, o.platform, o.duration, o.price, o.currency, o.purchase_terms,
+                           o.quality_status, o.quality_details,
+                           jsonb_build_object(
+                               'url', o.url, 'snapshot_sha256', s.sha256, 'source_date', s.source_date,
+                               'description', o.description, 'raw_attributes', COALESCE(o.raw_attributes, o.attributes),
+                               'attribute_units', o.attribute_units
+                           ) AS source
+                    FROM catalog_offers o JOIN catalog_categories c USING (category_id)
+                    LEFT JOIN (SELECT sha256, source_date FROM catalog_snapshots
+                               ORDER BY imported_at DESC, sha256 LIMIT 1) s ON true
+                    WHERE o.offer_id = %s
+                """, (offer_id,)).fetchone()
+        except (DatabaseError, PoolTimeout) as error:
+            log.warning("Offer facts unavailable db_error=%s", type(error).__name__)
+            raise HTTPException(503, "Offer facts temporarily unavailable") from None
+        if row is None:
+            raise HTTPException(404, "Offer not found")
+        if row["quality_status"] is None:
+            raise HTTPException(503, "Offer facts awaiting catalog import")
+        details = row.pop("quality_details")
+        response.headers["Cache-Control"] = "no-store"
+        return {**row, "storage_class": details.get("storage_class"),
+                "nominal_capacity_gb": details.get("nominal_capacity_gb"),
+                "capacity_status": details.get("capacity_status", "not_applicable"),
+                "claims": details.get("claims", []), "warnings": details.get("warnings", []),
+                "blocked_fields": details.get("blocked_fields", [])}
+
+    @app.post("/api/v1/families/{family_id}/offers")
+    def catalog_family(family_id: Annotated[str, PathParam(pattern=r"^[a-zA-Z0-9_-]{1,64}$")],
+                       payload: FamilyOfferInput, request: Request, response: Response):
+        state = request.app.state
+        filters = normalized_filters(payload.filters)
+        combined = clarified_query(payload.query, payload.answer)
+        refinements = normalized_filters(payload.refinements)
+        empty = {"offers": [], "total": 0, "next_offset": None, "options": {}, "event_tracking": False}
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            with state.pool.connection() as conn, conn.transaction():
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                query, scope, prompt, topic, anchors = product_dialog(conn, payload.query, payload.answer, filters, state) or SearchTurn(combined, filters)
+                if prompt:
+                    return empty
+                intent, procurement = prepare_intent(conn, interpret(query))
+                resolved = effective_filters(intent, scope, refinements)
+                if resolved is None or procurement.get("unknown_supplier"):
+                    return empty
+                params = search_parameters(conn, intent, resolved, inventory=payload.inventory)
+                if topic:
+                    params.update(topic_title=topic.title_pattern, kind=topic.kind, title_anchors=list(anchors))
+                names = getattr(getattr(state, "offer_index", None), "family_names", None)
+                if names and not intent.explicit_code and resolved.get("kind") != "hardware" and (family := names.match(query)):
+                    if f"family:{family_id}" not in family.docs:
+                        return empty
+                    params = named_family_parameters(conn, intent, resolved, payload.inventory, family,
+                                                     fixed_license="license_type" in scope or "license_type" in refinements)
+                result = family_offers(conn, family_id, params, offset=payload.offset, limit=payload.limit)
+        except (DatabaseError, PoolTimeout) as error:
+            log.warning("Family offers unavailable db_error=%s", type(error).__name__)
+            raise HTTPException(503, "Family offers temporarily unavailable") from None
+        result["event_tracking"] = False
+        if payload.search_id and result["offers"]:
+            try:
+                with state.pool.connection() as conn:
+                    positions = analytics.register_variant_placements(
+                        conn, payload.search_id, family_id,
+                        variant_scope(state.variant_secret, combined, filters, inventory=payload.inventory), result["offers"],
+                    )
+                for offer in result["offers"]:
+                    if position := positions.get(offer["offer_id"]):
+                        offer["event_position"] = position
+                result["event_tracking"] = bool(positions)
+            except (DatabaseError, PoolTimeout) as error:
+                log.error("Family placements not recorded db_error=%s", type(error).__name__)
+        return result
+
+    return app
+
+
+def app_factory():
+    return create_app(Settings.from_env())
