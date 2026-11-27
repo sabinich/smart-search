@@ -545,12 +545,10 @@ def create_app(settings: Settings):
     def scoped_suggestions(payload: SuggestInput, request: Request, response: Response):
         return suggest(payload.query, normalized_filters(payload.filters), request, response)
 
-    @app.post("/api/v1/search")
-    def search_catalog(payload: SearchInput, request: Request, response: Response):
+    def run_search(payload: SearchInput, state, *, track):
         started = perf_counter()
         if payload.mode and not settings.allow_eval_modes:
             raise HTTPException(400, "Evaluation modes are disabled")
-        state = request.app.state
         search_id = uuid4()
         filters = normalized_filters(payload.filters)
         combined = clarified_query(payload.query, payload.answer)
@@ -667,7 +665,7 @@ def create_app(settings: Settings):
         finish_search_turn(result, payload.answer)
         result["search_id"] = str(search_id)
         result["event_tracking"] = False
-        if payload.mode is None:
+        if track and payload.mode is None:
             try:
                 with state.pool.connection() as conn:
                     analytics.record_search(conn, search_id, {"query": combined, "filters": filters,
@@ -678,8 +676,17 @@ def create_app(settings: Settings):
                 result["event_tracking"] = True
             except (DatabaseError, PoolTimeout) as error:
                 log.error("Search receipt not recorded db_error=%s", type(error).__name__)
-        response.headers["Cache-Control"] = "no-store"
         return result
+
+    def search_for_agent(query, filters, limit, answer):
+        return run_search(SearchInput(query=query, filters=filters, limit=limit, answer=answer), app.state, track=False)
+
+    app.state.search_for_agent = search_for_agent
+
+    @app.post("/api/v1/search")
+    def search_catalog(payload: SearchInput, request: Request, response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        return run_search(payload, request.app.state, track=True)
 
     @app.get("/api/v1/offers/{offer_id}/facts", summary="Inspect the source and published facts for one SKU")
     def catalog_offer_facts(offer_id: Annotated[str, PathParam(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")],

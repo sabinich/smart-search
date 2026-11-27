@@ -43,11 +43,11 @@ def state(row=None):
                            offer_index=None)
 
 
-def test_search_catalog_maps_ranked_cards(monkeypatch):
+def test_search_catalog_maps_ranked_cards():
     captured = {}
 
-    def fake_search(conn, query, filters, limit, mode, semantic, settings, *, offer_index=None):
-        captured.update(query=query, filters=filters, limit=limit, mode=mode, offer_index=offer_index)
+    def fake_search(query, filters, limit, answer):
+        captured.update(query=query, filters=filters, limit=limit, answer=answer)
         return {
             "query": query, "status": "ok", "reason": "catalog_match", "route": "lexical",
             "primary": [{"offer_id": "demo-1", "title": "Клавиатура Пример К45", "vendor": "Пример",
@@ -59,9 +59,10 @@ def test_search_catalog_maps_ranked_cards(monkeypatch):
             "search_id": "abc",
         }
 
-    monkeypatch.setattr(mcp_server, "search", fake_search)
+    runtime = state()
+    runtime.search_for_agent = fake_search
     answer = asyncio.run(mcp_server.search_catalog_impl(
-        state(), "клавиатура", limit=8, vendor="Пример", kind="hardware", available=True))
+        runtime, "клавиатура", limit=8, vendor="Пример", kind="hardware", available=True))
 
     assert captured["filters"] == {"vendor": "пример", "kind": "hardware", "available": True}
     assert captured["limit"] == 8
