@@ -28,7 +28,7 @@ bash deploy/forge/package.sh ../runtime .local/model/e5-small softline-local-pg 
 
 ## MCP-сервер в поставке
 
-Source-only обновление добавляет в производный образ зависимость `mcp==2.3.0` из PyPI и переменную `SOFTLINE_MCP_HOST=forge.sabini.ch`. Endpoint доступен по `https://forge.sabini.ch/mcp`, инструменты и ресурс описаны в [search/docs/mcp.md](../../search/docs/mcp.md). Сборка идёт через сеть `edge`; базовый образ, каталог, модель и секреты не пересобираются.
+Source-only обновление добавляет в производный образ зависимость `mcp==2.3.0` из PyPI и переменную `SOFTLINE_MCP_HOST=forge.sabini.ch`. Endpoint доступен по `https://forge.sabini.ch/mcp`, инструменты и ресурс описаны в [search/docs/mcp.md](../../search/docs/mcp.md). Сборка идёт через host-сеть сборщика; базовый образ, каталог, модель и секреты не пересобираются.
 
 Проверка после выкладки: `curl -sS -X POST https://forge.sabini.ch/mcp -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'` должен вернуть три инструмента.
 

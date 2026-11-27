@@ -29,7 +29,7 @@ chmod -R a+rX "$slot/context/searchapp"
 printf '%s\n' 'FROM softline-search:preview-20261127' \
   'RUN pip install --no-cache-dir --disable-pip-version-check mcp==2.3.0' \
   'COPY searchapp/ /opt/smart-search/searchapp/' > "$slot/context/Dockerfile"
-docker build --network edge --pull=false --tag "$tag" "$slot/context"
+docker build --network host --pull=false --tag "$tag" "$slot/context"
 python3 - "$slot" "$tag" "$standby" <<'PY'
 from pathlib import Path
 import re,sys
