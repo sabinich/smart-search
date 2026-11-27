@@ -151,3 +151,13 @@
 - Проверка: 107 тестов в Podman (`test_query_normalization_improvements.py` + `test_query_recovery.py`); на live API `фыекф дштгч` → `ok`, `fcnhf kbyerc` → `ok`, `fcnhf` → `ok`, `купить фыекф дштгч` → `ok` (было `no_match`), `astra linux` → `ok` без расширения. `/health/ready` готов.
 - Ограничение: смешанный запрос `фыекф сервер` по-прежнему уходит в `catalog_capability` по валидному слову `сервер`; лечится только на уровне маршрутизации, а не раскладки. Двойного алфавитного индекса не добавляли.
 
+
+## 2026-11-27, универсальная раскладка + опечатки (выложено 2026-11-27T16:33:38Z)
+
+- Ревизия `def778de1678f352d091cc7fef430c6a79b6536d`, ребейз на `040ead0c` (PR №23). Новых зависимостей, миграций и индексов нет.
+- Исследование готовых решений (делегировано + Context7): `mammothb/symspellpy` и `rapidfuzz/rapidfuzz` дают fuzzy-поиск по собственному словарю, `ybishkek/keytypo` умеет раскладку, `bakwc/JamSpell` требует модель 38 МБ и SWIG, `rin-nas/language-typos` — только PHP и смешанные алфавиты. Все профильные библиотеки требуют смены зависимостей, а симметричные удаления уже реализованы в БД: `catalog_title_terms.typo_keys` + GIN.
+- `normalize.py`: `_typo_canonical()` выделен из `_recover_phrase()` и применяется и к исходным словам, и к словам после переключения раскладки. Появился метод `keyboard_layout_typo`: `dbyljdc → виндовс → виндоус → Windows`, `dbyljdc сервер → Windows Server`. `composed_variant_terms()` добавляет каталог-якоренный fuzzy-результат: точная раскладка > один edit через `typo_keys` > reviewed name, неоднозначные кандидаты отбрасываются.
+- `search.py`: `_layout_term()` запрашивает `typo_keys && %s` deletion-keys для слов, переведённых в другую раскладку, и подмешивает однобуквенные исправления в тот же `plainto_tsquery`-OR. Curated-имена намеренно оставлены в recovery-слое, чтобы не подменять `catalog_capability` коротким OR-термином.
+- Проверка: 112 тестов в Podman; live API: `dbyljdc` → `ok` Windows 10 Pro (было `no_match`), `шиндовс`/`виндовс` → Windows 10 Pro, `fcnhe`/`fcnhf` → Астра, `фыекф дштгч` и `купить фыекф дштгч` → Astra Linux; корректные `astra linux` не расширяются.
+- Ограничения: `dbyljdc сервер` уходит в hardware `catalog_capability` по валидному слову `сервер` и не доходит до recovery; «КриптоПро 5.0 для 10 ПК» тоже даёт `clarify` на текущей ревизии — оба вопроса маршрутизации/каталога, отдельные от исправления раскладки.
+
