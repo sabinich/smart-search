@@ -104,7 +104,7 @@ def test_optional_recommendation_error_leaves_the_search_transaction_usable(monk
     monkeypatch.setattr(engine, "recommend", fail_lookup)
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.transaction():
         conn.execute("SET TRANSACTION READ ONLY")
-        assert engine._supplemental_offers(conn, [{"offer_id": "fixture"}], {}, False) == []
+        assert engine._supplemental_offers(conn, [{"offer_id": "fixture"}], None) == []
         assert conn.execute("SELECT 1 AS still_ready").fetchone()["still_ready"] == 1
 
 
@@ -118,12 +118,12 @@ def test_successful_catalog_addition_survives_failure_of_a_different_source(monk
     def fail(conn, *_args, **_kwargs):
         conn.execute("SELECT 1 / 0")
 
-    card = {"source_offer_id": "base", "offer_id": "addon"}
+    card = {"source_offer_id": "base", "offer_id": "addon", "evidence_detail": {"rule": "printer_model"}}
     monkeypatch.setattr(engine, "catalog_addons", lambda *_a, **_kw: [card])
     monkeypatch.setattr(engine, "recommend", fail)
     monkeypatch.setattr(engine, "recommend_bought_together", fail)
     with psycopg.connect(dsn, row_factory=dict_row) as conn, conn.transaction():
-        assert engine._supplemental_offers(conn, [{"offer_id": "base"}], {}, False) == [
+        assert engine._supplemental_offers(conn, [{"offer_id": "base"}], None) == [
             {**card, "programmatically_verified": True},
         ]
 
@@ -141,8 +141,8 @@ def test_connector_proof_is_insufficient_for_a_requested_video_mode(monkeypatch)
     monkeypatch.setattr(engine, "recommend", lambda *_a, **_kw: [])
     monkeypatch.setattr(engine, "recommend_bought_together", lambda *_a, **_kw: [])
     conn = Connection()
-    assert engine._supplemental_offers(conn, [{}], {}, False, query="монитор 4K 144 Гц") == []
-    assert engine._supplemental_offers(conn, [{}], {}, False, query="монитор для компьютера")
+    assert engine._supplemental_offers(conn, [{}], None, query="монитор 4K 144 Гц") == []
+    assert engine._supplemental_offers(conn, [{}], None, query="монитор для компьютера")
 
 
 def test_named_product_excludes_mentions_from_primary():

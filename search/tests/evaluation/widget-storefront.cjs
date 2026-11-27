@@ -57,6 +57,7 @@ test("mobile suggestion tap and Astra family pagination retain scope and receipt
       searches.push(body);
       return route.fulfill({ json: { status: "ok", search_id: receipt, event_tracking: true,
         primary: [{ ...offer("astra"), family_id: "121231", family: { title: "Astra Linux Special Edition", offer_count: 11 } }],
+        primary_total: 1,
         alternatives: [1, 2, 3].map((id) => ({ ...offer(`alternative-${id}`, `Другой вариант ${id}`), relation: "same_family" })),
         next_limit: null } });
     }
@@ -109,6 +110,7 @@ test("ordered top four use distinct families and original offer placements", asy
   const unavailable = { ...offer("unavailable", "Архивное предложение"), doc_key: "offer:unavailable", availability: false, price: null };
   const addition = { ...offer("addition", "Проверенное дополнение"), doc_key: "offer:addition", evidence_kind: "reviewed_catalog_edge",
     programmatically_verified: true, evidence_url: "https://store.softline.ru/fixture/evidence",
+    anchor: { offer_id: first.offer_id, title: first.title, url: first.url },
     reason: "Расширяет резервное копирование для найденной редакции." };
   const topical = { ...offer("topical", "Тематическая рекомендация"), doc_key: "offer:topical",
     evidence_kind: "reviewed_catalog_edge", programmatically_verified: false, reason: "Тематическая связь." };
@@ -129,7 +131,7 @@ test("ordered top four use distinct families and original offer placements", asy
   const top = page.locator(".slw-top-four");
   await top.waitFor();
   assert.deepEqual(await top.getByRole("heading", { level: 4 }).allTextContents(),
-    [first.title, quote.title, family.family.title, addition.title]);
+    [first.title, family.family.title, extra.title, quote.title, unavailable.title, addition.title]);
   assert.equal(await page.getByRole("heading", { name: variant.title, exact: true }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: duplicate.title, exact: true }).count(), 0);
   assert.equal(await page.getByRole("heading", { name: first.title, exact: true }).count(), 1);
@@ -138,6 +140,7 @@ test("ordered top four use distinct families and original offer placements", asy
   const verified = top.getByRole("region", { name: /Подтверждённые дополнения/ });
   assert.ok((await verified.textContent()).includes(addition.reason));
   assert.match(await verified.textContent(), /связь с найденным товаром/iu);
+  assert.equal(await verified.getByRole("link", { name: first.title, exact: true }).getAttribute("href"), first.url);
   assert.equal(await verified.getByRole("link", { name: /Источник связи/ }).getAttribute("href"), addition.evidence_url);
   await page.getByRole("region", { name: "Дополнения 1", exact: true }).getByRole("heading", { name: topical.title }).waitFor();
   const quoteCard = top.locator(".slw-card").filter({ has: page.getByRole("heading", { name: quote.title, exact: true }) });
@@ -560,4 +563,26 @@ test("an unsuccessful answer closes the dialog and lets the buyer edit the origi
   assert.match(await page.locator(".slw-request").textContent(), /фирменный 12-контактный/);
   await page.getByRole("button", { name: "Изменить запрос", exact: true }).tap();
   assert.equal(await input.evaluate(el => el.getRootNode().activeElement === el), true);
+});
+
+test("one full-width results grid shows the catalog count and keeps the original receipt positions", async (t) => {
+  const primary = Array.from({ length: 8 }, (_, i) => ({ ...offer(String(i + 1)), doc_key: "offer:" + (i + 1) }));
+  const { page, submit } = await storefront(t, (route, endpoint) => {
+    if (endpoint === "suggestions") return route.fulfill({ json: { suggestions: [] } });
+    return route.fulfill({ json: { status: "ok", event_tracking: false, primary, primary_total: 384,
+      top_four: primary.slice(0, 4).map((offer, i) => ({
+        offer_id: offer.offer_id, doc_key: offer.doc_key, position: i + 1, result_group: "primary",
+      })) } });
+  });
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await submit("коммутаторы");
+  const results = page.locator('[data-group="primary"]');
+  await results.getByRole("heading", { name: /Подходящие предложения 384/ }).waitFor();
+  assert.equal(await results.count(), 1);
+  assert.equal(await results.locator(".slw-card").count(), 8);
+  await results.getByText("Показано 8 из 384").waitFor();
+  const boxes = await results.locator(".slw-card").evaluateAll((items) =>
+    items.slice(0, 4).map((item) => [item.offsetTop, item.offsetLeft]));
+  assert.equal(new Set(boxes.map(([top]) => top)).size, 1);
+  assert.equal(new Set(boxes.map(([, left]) => left)).size, 4);
 });

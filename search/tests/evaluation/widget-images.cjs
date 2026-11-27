@@ -52,7 +52,7 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
         offer("blob-фото", `blob:${imageOrigin}/fixture/other.svg`),
         offer("ссылка-на-фото", null, `${imageOrigin}/fixture/other.svg`)];
       return route.fulfill({ json: { status: "ok", search_id: receipt, event_tracking: query !== "без отслеживания",
-        primary, complements: [offer("дополнение")],
+        primary, primary_total: primary.length, complements: [offer("дополнение")],
         bought_together: query === "без покупок" ? [] : [offer("из-корзины-1"), offer("из-корзины-2")],
       } });
     }
@@ -130,7 +130,7 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   assert.equal(passiveExit.search_id, receipt);
   await search("каталог");
 
-  await basket.getByRole("heading", { name: /Покупают вместе 2/ }).waitFor();
+  await basket.getByRole("heading", { name: /Покупали вместе 2/ }).waitFor();
   await page.getByRole("heading", { name: "Подходящие предложения 9", exact: true }).waitFor();
   await page.evaluate(() => document.addEventListener("softline:selection", (event) => {
     window.selected = { detail: event.detail, bubbles: event.bubbles, composed: event.composed };

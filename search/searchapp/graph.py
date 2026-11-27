@@ -150,12 +150,16 @@ _BOUGHT_TOGETHER = _ANCHORS + """
         SELECT offer_a, support_count, lift, count_b
         FROM recommendation_basket_pairs WHERE offer_b = anchor.id
     ) AS pair ON TRUE
-    JOIN catalog_offers AS offer ON offer.offer_id = pair.target_id AND offer.available IS TRUE
+    JOIN catalog_offers AS offer ON offer.offer_id = pair.target_id AND offer.available IS TRUE AND offer.price > 0
     JOIN search_documents AS doc ON doc.doc_key = offer.doc_key AND doc.has_available IS TRUE
     JOIN catalog_categories AS category ON category.category_id = offer.category_id
     WHERE anchor.kind = 'offer' AND snapshot.basket_count > 0
         AND pair.support_count BETWEEN snapshot.min_support AND snapshot.basket_count
         AND pair.lift >= snapshot.min_lift
+        AND (%(verified_sources)s::text[] IS NULL OR EXISTS (
+            SELECT 1 FROM unnest(%(verified_sources)s::text[], %(verified_targets)s::text[]) AS verified(source_id, target_id)
+            WHERE verified.source_id=anchor.id AND verified.target_id=offer.offer_id
+        ))
         AND NOT EXISTS (SELECT 1 FROM primary_docs WHERE primary_docs.doc_key = doc.doc_key)
 ), unique_cards AS (
     SELECT DISTINCT ON (doc_key) * FROM matches
@@ -237,9 +241,15 @@ def recommend(conn, primary: list[dict], *, limit: int = 4,
     return _recommend(conn, query, primary, limit, scope, require_verified=require_verified)
 
 
-def recommend_bought_together(conn, primary: list[dict], *, limit: int = 4) -> list[dict]:
-    """Return available targets with published paid-basket evidence for exact anchor offers."""
-    return _recommend(conn, _BOUGHT_TOGETHER, primary, limit)
+def recommend_bought_together(conn, primary: list[dict], *, limit: int = 4,
+                              verified_pairs: Iterable[tuple[str, str]] | None = None) -> list[dict]:
+    """Filter to proven source/target pairs before applying the recommendations limit."""
+    pairs = None if verified_pairs is None else list(verified_pairs)
+    if pairs == []:
+        return []
+    scope = {"verified_sources": [source for source, _ in pairs] if pairs else None,
+             "verified_targets": [target for _, target in pairs] if pairs else None}
+    return _recommend(conn, _BOUGHT_TOGETHER, primary, limit, scope)
 
 
 def review_candidates(

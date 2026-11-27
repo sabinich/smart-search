@@ -16,7 +16,7 @@
   inset: auto;
   margin: 1rem clamp(1rem, 5vw, 4rem);
 }
-.search-page .shell { width: min(100% - 3rem, 76rem); margin-inline: auto; }
+.search-page .shell { width: min(calc(100% - clamp(1.5rem, 4vw, 5rem)), 112rem); margin-inline: auto; }
 .search-page .site-header { background: #fff; border-bottom: 1px solid #e4dce8; }
 .search-page .header-inner {
   display: flex;
@@ -371,6 +371,23 @@
   letter-spacing: -.02em;
 }
 .slw-group[data-group="primary"] > h3 { font-size: clamp(1.22rem, 1.02rem + .85vw, 1.7rem); }
+.slw-promotion {
+  align-self: flex-start;
+  margin-top: .35rem;
+  padding: .16rem .45rem;
+  border-radius: .35rem;
+  background: var(--slw-accent-tint);
+  color: var(--slw-accent);
+  font-size: .78rem;
+  font-weight: 650;
+  text-underline-offset: .15em;
+}
+.slw-addon-anchor {
+  margin-top: .35rem;
+  padding-inline-start: .55rem;
+  border-inline-start: 2px solid var(--slw-line);
+}
+.slw-addon-anchor a { color: var(--slw-accent); text-underline-offset: .15em; }
 .slw-group-note { margin-top: .35rem; }
 .slw-discovery { margin-top: .45rem; padding-top: 1.2rem; border-top: 1px solid var(--slw-line); }
 .slw-discovery-note { margin-top: .35rem; }
@@ -398,7 +415,7 @@
 .slw-filter-chips > li { padding: .3rem .55rem; border-radius: .375rem; background: var(--slw-tint); font-size: .8125rem; }
 .slw-offers {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(15rem, calc((100% - 2.25rem) / 4))), 1fr));
   gap: .75rem;
   margin-top: .65rem;
 }

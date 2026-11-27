@@ -178,3 +178,22 @@ def test_sql_ups_plug_direction_and_rack_height_require_separate_evidence(pg):
     assert not eligible(pg, "rack-сервер до 2U", {"Высота Rackmount": ["4U"]}, category="86563")
     assert not eligible(pg, "rack-сервер 2U", {"Высота Rackmount": ["2"]}, category="86563", title="сервер 2u")
     assert not eligible(pg, "rack-сервер 2U", {"Высота Rackmount": ["2U"]}, category="87317")
+
+
+def test_display_resolution_and_rate_are_independent_offer_requirements():
+    parsed = parse_specs("монитор 4K 144 Гц")
+    assert parsed.lexical == "монитор"
+    assert parsed.sql_args == {"hardware_specs": ["native_resolution:has:3840x2160", "refresh_hz:eq:144"]}
+    assert parse_specs("монитор 2560 × 1440 от 120 Hz").sql_args == {
+        "hardware_specs": ["native_resolution:has:2560x1440", "refresh_hz:ge:120"],
+    }
+    assert not parse_specs("кабель для монитора 4K 144 Гц").constraints
+
+
+def test_sql_checks_native_screen_resolution_and_declared_refresh_rate(pg):
+    request = "монитор 4k 144 Гц"
+    attrs = {"Разрешение экрана": ["3840 x 2160"], "Частота обновления": ["144 Гц"]}
+    assert eligible(pg, request, attrs)
+    assert not eligible(pg, request, attrs, kind="software")
+    assert not eligible(pg, request, attrs | {"Разрешение экрана": ["FullHD"]})
+    assert not eligible(pg, request, {"Разрешение экрана": ["4K"]}, title="monitor 144 hz")

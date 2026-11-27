@@ -93,6 +93,16 @@ _SCREEN_RULES = (
     _rule(rf"диагонал\w*\s*[:=]?\s*{_quantity(_INCHES)}"),
     _rule(rf"диагонал\w*\s*[:=]?\s*{_quantity()}(?!\s*(?:мм|см|mm|cm)\b)"),
 )
+
+_MONITOR = re.compile(r"\b(?:монитор(?:а|у|ом|е|ы|ов)?|monitors?)\b")
+_REFRESH = _rule(_quantity(r"гц|hz"))
+_RESOLUTIONS = {
+    "4k": "3840x2160", "4к": "3840x2160", "uhd": "3840x2160",
+    "qhd": "2560x1440", "wqhd": "2560x1440", "1440p": "2560x1440",
+    "fullhd": "1920x1080", "fhd": "1920x1080", "1080p": "1920x1080",
+}
+_RESOLUTION = _rule(r"(?:разрешени\w*[ :=]+)?(?P<mode>4[kк]|uhd|w?qhd|full ?hd|fhd|1080p|1440p|"
+                    r"[1-9][0-9]{2,4}\s*[xх×]\s*[1-9][0-9]{2,4})")
 _CONTRADICTORY_SCREEN = re.compile(
     rf"\bровно\s+(?P<first>{_NUMBER})(?:\s*(?:{_INCHES}))?\s+(?:и|а\s+также)\s+"
     rf"ровно\s+(?P<second>{_NUMBER})\s*(?:{_INCHES})"
@@ -206,6 +216,9 @@ def parse_specs(text: str, *, category_id: str | None = None) -> HardwareSpecs:
     rules = list(_CONNECTOR_RULES)
     if category_id in {"70824", "80843", "92427", "73180"} or _SCREEN.search(query):
         rules.extend(("screen_in", rule) for rule in _SCREEN_RULES)
+    native_display = _device_is_requested(query, _MONITOR)
+    if native_display:
+        rules.append(("refresh_hz", _REFRESH))
     if category_id == "85741" or _SWITCH.search(query):
         rules.append(("switch_ports", _SWITCH_PORTS))
     rules.append(("ups_va", _VA))
@@ -215,6 +228,11 @@ def parse_specs(text: str, *, category_id: str | None = None) -> HardwareSpecs:
         rules.append(("ups_w", _W))
 
     candidates = list(_capacity_candidates(query))
+    if native_display:
+        for match in _RESOLUTION.finditer(query):
+            if _can_consume(query, match):
+                mode = re.sub(r"\s+", "", match["mode"]).replace("×", "x").replace("х", "x")
+                candidates.append((*match.span(), Spec("native_resolution", "has", _RESOLUTIONS.get(mode, mode))))
     for field, rule in rules:
         for match in rule.finditer(query):
             if field in {"ups_va", "ups_w", "psu_w"} and not _power_output(query, match):
@@ -323,6 +341,8 @@ _SWITCH_COUNTS = _attributes("Количество портов", "Количе�
 """
 _EVIDENCE = {
     "screen_in": _attributes("Диагональ экрана", "Диагональ"),
+    "native_resolution": _attributes("Разрешение экрана", "Максимальное разрешение экрана"),
+    "refresh_hz": _attributes("Частота обновления", "Частота обновления экрана"),
     "ram_gb": _attributes("Объем установленной ОЗУ", "Оперативная память"),
     "ssd_gb": f"{_SSD} || {_STANDALONE_SSD}",
     "hdd_gb": f"{_HDD} || {_STANDALONE_HDD}",
@@ -369,6 +389,13 @@ CASE
             ELSE bool_or(CASE
                 WHEN req.field IN ('memory_standard','interface_standard') AND req.operator = 'has'
                     THEN regexp_replace(item.value,'[[:space:]]+',' ','g') = req.value
+                WHEN req.field = 'native_resolution' AND req.operator = 'has' THEN
+                    CASE regexp_replace(translate(item.value,'х×','xx'),'[[:space:]]+','','g')
+                        WHEN '4k' THEN '3840x2160' WHEN '4к' THEN '3840x2160' WHEN 'uhd' THEN '3840x2160'
+                        WHEN 'qhd' THEN '2560x1440' WHEN 'wqhd' THEN '2560x1440' WHEN '1440p' THEN '2560x1440'
+                        WHEN 'fhd' THEN '1920x1080' WHEN 'fullhd' THEN '1920x1080' WHEN '1080p' THEN '1920x1080'
+                        ELSE regexp_replace(translate(item.value,'х×','xx'),'[[:space:]]+','','g')
+                    END = req.value
                 WHEN req.field = 'storage_interface' AND req.operator = 'has' THEN
                     CASE req.value
                         WHEN 'sata3' THEN item.value ~ '^sata[ -]?(iii|3(?:[.]0)?)$'
@@ -424,6 +451,7 @@ CASE
                 WHEN req.field = 'ups_va' AND numeric_text.parts[2] IN ('kva','ква','квт·а') THEN 1000
                 WHEN req.field IN ('ups_w','psu_w') AND numeric_text.parts[2] IN ('w','вт','ватт','watts') THEN 1
                 WHEN req.field IN ('ups_w','psu_w') AND numeric_text.parts[2] IN ('kw','квт','киловатт') THEN 1000
+                WHEN req.field = 'refresh_hz' AND numeric_text.parts[2] IN ('hz','гц') THEN 1
                 WHEN req.field = 'screen_in' AND numeric_text.parts[2] IN ('in','inch','inches','"','″','дюйма','дюймов') THEN 1
                 ELSE NULL END AS value) AS measured
         ), FALSE)

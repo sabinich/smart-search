@@ -42,16 +42,18 @@ from .encoder import Encoder
 from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, is_unspecified_product_request, opening_question, purchase_scene, reply_vendors,
                        scene_only, shopping_frame)
 from .hardware_purposes import PurposeIndex, catalog_purposes
+from .hardware_specs import parse_requested_specs
 from .llms_full import render_llms_full
 from .mcp_rate_limit import MCPRateLimitMiddleware, MCPRateLimiter
 from .mcp_server import create_mcp_server, streamable_asgi
 from .normalize import interpret, structured_code, text_key
 from .offer_retrieval import OfferTaskIndex
-from .offers import category_scope, family_counts, family_offers, list_values
+from .offers import OFFER_COLUMNS, category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
 from .product_lookup import stated_vendor
-from .search import (MAX_RESULTS, Semantic, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
-                     named_family_parameters, search, search_parameters, top_four)
+from .promotions import offer_promotion
+from .search import (MAX_RESULTS, Semantic, _cards, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
+                     named_family_parameters, search, search_parameters, supplementary_groups, top_four)
 from .suggestions import BrowseCatalog, complete, diverse_browse_rows
 from .task_catalog import TaskCatalog, load_task_profiles
 from .task_match import task_frames
@@ -143,6 +145,31 @@ class SuggestInput(BaseModel):
     query: Annotated[str, Field(max_length=96)] = ""
     filters: SearchFilters = Field(default_factory=SearchFilters)
     task: TaskPreset | None = None
+
+
+OfferId = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
+
+
+class RecommendationsInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offer_ids: Annotated[list[OfferId], Field(min_length=1, max_length=12)]
+    filters: SearchFilters = Field(default_factory=SearchFilters)
+    limit: Annotated[int, Field(ge=1, le=8)] = 4
+
+
+def recommend_selected(conn, offer_ids, filters, limit):
+    """Resolve exact cart/PDP SKU anchors in the current catalog snapshot."""
+    unique = list(dict.fromkeys(offer_ids))
+    rows = conn.execute(f"""
+        SELECT {OFFER_COLUMNS}
+        FROM catalog_offers o JOIN catalog_categories c USING (category_id)
+        WHERE o.offer_id = ANY(%(ids)s) AND o.available AND o.price > 0
+        ORDER BY array_position(%(ids)s::text[], o.offer_id)
+    """, {"ids": unique}).fetchall()
+    selected = [row["offer_id"] for row in rows]
+    groups = supplementary_groups(conn, rows, (), filters, limit=limit)
+    return {**groups, "anchor_offer_ids": selected,
+            "unresolved_offer_ids": [offer_id for offer_id in unique if offer_id not in selected]}
 
 
 class VariantRefinements(BaseModel):
@@ -303,7 +330,8 @@ def finish_search_turn(result, answered):
         return
     if answered or result["reason"] in {"conflicting_constraints", "filters_excluded_all"}:
         result.update(status="no_match", dialog_complete=True, guidance=None, suggestions=[])
-        result.pop("discovery", None)
+        if result["reason"] in {"conflicting_constraints", "filters_excluded_all"}:
+            result.pop("discovery", None)
         result["assist"]["available"] = False
         return
     guidance = result.get("guidance") or {}
@@ -329,8 +357,14 @@ def catalog_turn(conn, original, answer, filters, intent, state):
     index = getattr(state, "browse_catalog", None)
     overview = getattr(index, "overview", None)
     class_query = intent.lexical if intent.filters.keys() <= {"min_price", "max_price", "available"} else original
-    if (overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code)
-            and (topic := overview.match(class_query))):
+    topic = None
+    if overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code):
+        topic = overview.match(class_query)
+        if topic is None and filters.get("kind") != "software":
+            specs = parse_requested_specs(class_query)
+            if any(spec.field in {"native_resolution", "refresh_hz"} for spec in specs.constraints):
+                topic = overview.match(specs.lexical)
+    if topic:
         resolved = effective_filters(intent, filters)
         if resolved is None:
             return question_turn(filters, "В бюджете и условиях витрины указаны несовместимые ограничения.", [], True)
@@ -468,12 +502,23 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     elif isinstance(turn.topic, Overview):
         params = turn.topic.parameters(params)
         rows = turn.topic.rows(conn, params)
+        if not rows and inventory == "priced" and turn.topic.kind == "software" and not (
+            {"min_price", "max_price"} & turn.scope.keys()
+        ):
+            quoted = {**params, "inventory": "quote", "available": turn.scope.get("available")}
+            if rows := turn.topic.rows(conn, quoted):
+                params, inventory = quoted, "quote"
     else:
         rows, _ = _topic_offers(conn, params, turn.topic, False, deadline=started + settings.query_budget_ms / 1000,
                                 allow_outside_scope=False)
     result = {"status": "ok" if rows else "no_match", "reason": "catalog_match" if rows else "no_eligible_offers",
               "route": "catalog_capability", "primary": [], "alternatives": [], "complements": [], "bought_together": [],
               "inventory": inventory, "suggestions": [], "next_limit": None, "minimum_products": 4}
+    if isinstance(turn.topic, Overview):
+        document_total = rows[0].get("scope_count", len(rows)) if rows else 0
+        complete_scope = len(rows) == document_total
+        for row in rows:
+            row.pop("scope_count", None)
     if isinstance(turn.topic, (Overview, PropertyMatch)):
         selector = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
         families = getattr(selector, "model_families", {})
@@ -485,6 +530,11 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
         rows = list(unique.values())
         if len({row["vendor"] for row in rows}) == 1:
             rows = diversify(rows)
+        if isinstance(turn.topic, Overview):
+            rows.sort(key=lambda row: offer_promotion(row) is None)
+            result["primary_total"] = len(_cards(rows, len(rows), "")) if complete_scope else document_total
+            if not complete_scope:
+                result["primary_total_kind"] = "catalog_documents"
         result["primary"] = _primary_page(result, rows, limit, turn.topic.label)
         if isinstance(turn.topic, Overview):
             family_counts(conn, result["primary"], params)
@@ -959,21 +1009,24 @@ def create_app(settings: Settings):
             phase = perf_counter()
             platform = desktop_platform(payload.query, payload.answer, filters) if dialog else None
             topic = original_topic or (solution_topic(platform.query) if platform else solution_topic(combined) if not dialog else None)
-            if topic or (dialog is None and payload.mode is None):
+            if result["reason"] not in {"conflicting_constraints", "filters_excluded_all", "too_short"} and (
+                    topic or payload.mode is None):
                 try:
                     with state.pool.connection() as conn, conn.transaction():
                         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                         if topic:
-                            if result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}:
-                                nearby = nearby_software(conn, platform.query if platform else combined, filters, topic,
-                                                         platforms=platform.platforms if platform else ())
-                                if nearby:
-                                    result.update(alternatives=nearby, related_only=True, suggestions=[],
-                                                  guidance=None, status="no_match")
-                        elif (not payload.answer and not prompt and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}
+                            nearby = nearby_software(conn, platform.query if platform else combined, filters, topic,
+                                                     platforms=platform.platforms if platform else ())
+                            if nearby:
+                                result.update(alternatives=nearby, related_only=True, suggestions=[],
+                                              guidance=None, status="no_match")
+                        elif (dialog is None and not payload.answer and not prompt
                               and (models := nearby_models(conn, payload.query, filters, getattr(state, "browse_catalog", None)))):
                             result.update(alternatives=models, related_only=True, suggestions=[], guidance=None, status="no_match")
-                        elif not payload.answer and (result.get("guidance") or {}).get("browse_catalog") and (picks := discover(conn, filters, payload.discovery_kind, payload.discovery_categories)):
+                        elif (picks := discover(
+                            conn, dialog.scope if dialog and isinstance(dialog.topic, Overview) else filters,
+                            payload.discovery_kind, payload.discovery_categories,
+                        )):
                             result["discovery"] = picks
                 except (DatabaseError, PoolTimeout) as error:
                     log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
@@ -1004,6 +1057,18 @@ def create_app(settings: Settings):
     def search_catalog(payload: SearchInput, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         return run_search(payload, request.app.state, track=True)
+
+    @app.post("/api/v1/recommendations", summary="Get verified add-ons for selected offers")
+    def product_recommendations(payload: RecommendationsInput, request: Request, response: Response):
+        try:
+            with request.app.state.pool.connection() as conn, conn.transaction():
+                conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                result = recommend_selected(conn, payload.offer_ids, normalized_filters(payload.filters), payload.limit)
+        except (DatabaseError, PoolTimeout) as error:
+            log.warning("Product recommendations unavailable db_error=%s", type(error).__name__)
+            raise HTTPException(503, "Recommendations temporarily unavailable") from None
+        response.headers["Cache-Control"] = "no-store"
+        return result
 
     @app.get("/api/v1/offers/{offer_id}/facts", summary="Inspect the source and published facts for one SKU")
     def catalog_offer_facts(offer_id: Annotated[str, PathParam(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")],

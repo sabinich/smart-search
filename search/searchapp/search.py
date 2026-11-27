@@ -26,12 +26,14 @@ from .offers import ELIGIBLE as _ELIGIBLE, OFFER_COLUMNS as _OFFER_COLUMNS
 from .offers import OFFER_FILTERS, category_scope, family_counts, list_values, public_offer
 from .procurement import capability, prepare_intent, product_text, same_alias, title_evidence
 from .product_lookup import embedded_model, owned_title, prefer_product_titles, stated_vendor, title_words
+from .promotions import mark_promotion, offer_promotion
 from .task_catalog import load_task_profiles, select_task, task_subject
 from .structured_facets import incompatible_factory_os, requested_values
 from .software_addons import software_addons
 from .software_choices import software_choice
 from .task_match import hardware_choice, has_search_choices, task_frames, task_matches
 from .topics import TAXONOMY_STOPWORDS, Topic, describes_task, has_unbound_name, topics_for
+from .workplace_addons import red_workplace_addons, workplace_addons
 
 
 SERVER_LEAVES = ("86563", "87093", "87268", "87276")
@@ -381,7 +383,7 @@ def _cards(rows, limit, reason):
         seen.update(keys)
         if repeated:
             continue
-        result.append({**public_offer(row), "reason": reason})
+        result.append(mark_promotion({**public_offer(row), "reason": reason}))
         if len(result) == limit:
             break
     return result
@@ -619,12 +621,17 @@ def _fact_offers(conn, params, topic, domestic, index, query, embedding, demand,
 
 
 _SPECIAL_VIDEO_MODE = re.compile(
-    r"(?<!\w)(?:[48][kк]|uhd|hdr\d*|vrr|3840\s*[xх×]\s*2160|7680\s*[xх×]\s*4320|"
-    r"hdmi\s+\d(?:\.\d)?|(?:120|144|165|180|200|240|360)\s*(?:hz|гц))(?!\w)", re.I,
+    r"(?<!\w)(?:[48][kк]|[uw]?qhd|uhd|full ?hd|fhd|1080p|1440p|hdr\d*|vrr|\d{3,5}\s*[xх×]\s*\d{3,5}|"
+    r"(?:hdmi|display\s?port)\s+\d(?:\.\d)?|[1-9]\d{1,3}\s*(?:hz|гц))(?!\w)", re.I,
 )
 
 
-def _supplemental_offers(conn, primary, scope, filtered, *, query=""):
+_CONNECTOR_ONLY_VIDEO = frozenset({"native_hdmi_cable", "native_displayport_cable", "external_display"})
+_NETWORK_MODE = re.compile(r"(?<!\w)(?:poe(?:\+{1,2})?|cat\.?\s*[5-8][ea]?|"
+                           r"\d+(?:[.,]\d+)?\s*(?:gbe|gbps|гбит|mbps|мбит))(?!\w)", re.I)
+
+
+def _supplemental_offers(conn, primary, target_scope, *, query=""):
     def read(source, load):
         try:
             with conn.transaction():
@@ -633,24 +640,33 @@ def _supplemental_offers(conn, primary, scope, filtered, *, query=""):
             log.warning("Recommendation source unavailable source=%s db_error=%s", source, type(error).__name__)
             return []
 
-    target_scope = {**scope, "title_anchors": []} if filtered else None
-    catalog = read("catalog", lambda: catalog_addons(conn, primary, limit=12))
+    if not primary:
+        return []
+    catalog = read("catalog", lambda: catalog_addons(conn, primary, limit=12, scope=target_scope))
+    blocked_rules = set()
     if _SPECIAL_VIDEO_MODE.search(query):
-        catalog = [item for item in catalog if (item.get("evidence_detail") or {}).get("rule") != "native_hdmi_cable"]
+        blocked_rules.update(_CONNECTOR_ONLY_VIDEO)
+    if _NETWORK_MODE.search(query):
+        blocked_rules.add("ethernet_patch_cord")
+    catalog = [item for item in catalog if item["evidence_detail"]["rule"] not in blocked_rules]
     software = read("software", lambda: software_addons(conn, primary))
+    workplace = read("workplace", lambda: workplace_addons(conn, primary, query))
+    workplace += read("red-workplace", lambda: red_workplace_addons(conn, primary, query))
     reviewed = read("vendor", lambda: recommend(conn, primary, limit=12, scope=target_scope, require_verified=True))
     verified = {(item["source_offer_id"], item["offer_id"]): {**item, "programmatically_verified": True}
-                for item in catalog + software + reviewed}
+                for item in workplace + catalog + software + reviewed}
     if not verified:
         return []
-    paid = read("baskets", lambda: recommend_bought_together(conn, primary, limit=4))
+    paid = read("baskets", lambda: recommend_bought_together(
+        conn, primary, limit=8, verified_pairs=verified,
+    ))
     observed = []
     for item in paid:
         if match := verified.pop((item["source_offer_id"], item["offer_id"]), None):
             observed.append({**match, **item, "reason": match["reason"] + " " + item["reason"],
                              "evidence_url": match["evidence_url"], "source_url": match["source_url"]})
     offers = [*verified.values(), *observed]
-    if not filtered:
+    if target_scope is None:
         return offers
     try:
         with conn.transaction():
@@ -1044,20 +1060,32 @@ def named_family_parameters(conn, intent, resolved, inventory, family, *, fixed_
     return params
 
 
-def add_supplements(conn, result, filters, query):
-    target_scope = search_parameters(conn, interpret(""), filters, inventory="priced") if filters else {}
-    supplemental = _supplemental_offers(
-        conn, result["primary"], target_scope, bool(filters), query=query,
-    )
-    occupied = {item["doc_key"] for item in result["primary"] + result["alternatives"]}
+def supplementary_groups(conn, primary, alternatives, filters, query="", limit=4):
+    groups = {"complements": [], "bought_together": []}
+    if not primary:
+        return groups
+    target_scope = search_parameters(conn, interpret(""), filters, inventory="priced") if filters else None
+    supplemental = _supplemental_offers(conn, primary, target_scope, query=query)
+    supplemental.sort(key=lambda item: offer_promotion(item) is None)
+    sources = {item["offer_id"]: item for item in primary}
+    occupied = {item["doc_key"] for item in chain(primary, alternatives)}
     for item in supplemental:
-        if not item.get("offer_id") or item["doc_key"] in occupied:
+        source = sources.get(item["source_offer_id"])
+        if source is None or not item.get("offer_id") or item["doc_key"] in occupied:
             continue
         section = "bought_together" if item.get("relation") == "bought_together" else "complements"
-        if len(result[section]) >= 4:
+        if len(groups[section]) >= limit:
             continue
         occupied.add(item["doc_key"])
-        result[section].append({**item, "availability": True, "evidence_url": item.get("source_url")})
+        groups[section].append(mark_promotion({
+            **item, "availability": True, "evidence_url": item.get("evidence_url") or item.get("source_url"),
+            "anchor": {"offer_id": source["offer_id"], "title": source["title"], "url": source.get("url")},
+        }))
+    return groups
+
+
+def add_supplements(conn, result, filters, query):
+    result.update(supplementary_groups(conn, result["primary"], result["alternatives"], filters, query))
 
 
 def _attach_family_counts(conn, cards, params, demand):
@@ -1219,6 +1247,13 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
     if resolved is None:
         result.update(reason="conflicting_constraints")
         return finish()
+    if not intent.explicit_code and any(spec.field in {"refresh_hz", "native_resolution"}
+                                        for spec in parse_requested_specs(intent.lexical).constraints):
+        if resolved.get("kind") == "software":
+            result.update(reason="conflicting_constraints")
+            return finish()
+        resolved["kind"] = "hardware"
+        intent = replace(intent, kind="hardware")
     if conn is not None and not intent.explicit_code and not structured_code(intent.exact_code):
         if embedded := embedded_model(conn, intent.literal):
             intent = replace(intent, exact_code=embedded, explicit_code=True,
@@ -1235,6 +1270,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             return finish()
         params = named_family_parameters(conn, intent, resolved, inventory, family, fixed_license="license_type" in filters)
         rows = conn.execute(_NAMED_FAMILIES, params).fetchall()
+        result["primary_total"] = len(rows)
         result["primary"] = _primary_page(result, rows, limit, "Семейство и условия лицензии из каталога")
         if rows:
             result.update(status="ok", reason="catalog_match", route="catalog_title", facets=_facet_values(result["primary"]))

@@ -22,7 +22,7 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
   { timeout: 35000 }, async t => {
     const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
     page.setDefaultTimeout(5000);
     const requests = [];
     const errors = [];
@@ -31,7 +31,7 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     await page.route("**/*", async request => {
       const parsed = new URL(request.request().url());
       if (parsed.pathname === "/analytics/private") return request.fulfill({ path: path.join(web, "analytics.html") });
-      if (["/static/site.css", "/static/analytics.js"].includes(parsed.pathname)) {
+      if (["/static/site.css", "/static/analytics.js", "/static/analytics-chart.js", "/static/analytics-chart.css"].includes(parsed.pathname)) {
         return request.fulfill({ path: path.join(web, path.basename(parsed.pathname)) });
       }
       const name = parsed.pathname.split("/").at(-1);
@@ -49,8 +49,11 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
             product_positions: empty ? [] : [offer],
             placement_groups: empty ? [] : [{ ...offer, result_group: "primary" }, offer],
             series: empty ? [] : [0, 2, 0, 0, 3, 0, 0].map((searches, day) =>
-              ({ date: "2026-11-" + (21 + day), searches })),
+              ({ date: "2026-11-" + (21 + day), searches, ctr: day === 4 ? 0.5 : day === 5 ? 0 : null,
+                impressions: day === 4 ? 2 : day === 5 ? 1 : 0, rendered_clicks: day === 4 ? 1 : 0,
+                p95_ms: day === 4 ? 192.4 : null })),
             routes: empty ? [] : [{ route: "hybrid", ...counts }],
+            statuses: empty ? [] : [{ status: "ok", searches: 3 }, { status: "no_match", searches: 1 }],
             reasons: empty ? [] : [{ status: "no_match", reason: "filters_excluded_all", route: "hybrid", searches: 1 },
               { status: "clarify", reason: "ambiguous", route: "hybrid", searches: 1 }],
             chart_options: { routes: ["hybrid"] },
@@ -84,6 +87,7 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     await page.getByRole("button", { name: "Загрузить отчёт" }).click();
     await page.locator("#report-empty").waitFor();
     assert.equal(await page.locator("#search-losses .loss-strip").count(), 0);
+    await page.locator("#private-chart").getByText("За выбранный период по этому показателю нет данных.").waitFor();
 
     await page.locator("#days").selectOption("7");
     await page.getByRole("button", { name: "Загрузить отчёт" }).click();
@@ -91,6 +95,57 @@ test("private analyst follows a filtered snapshot to a placement and loses acces
     assert.match(await page.locator("#report-period").textContent(), /UTC.*Гибридный поиск.*С фильтрами/);
     assert.match(await page.locator("#freshness").textContent(), /Более суток/);
     assert.deepEqual(await page.locator(".loss-list strong").allTextContents(), ["1", "2", "1", "1"]);
+    const graph = page.locator("#private-chart");
+    const mark = graph.locator(".analytics-chart-mark");
+    const points = graph.getByRole("radio");
+    const detail = graph.locator(".analytics-chart-readout");
+    const value = detail.locator(".analytics-chart-value strong");
+    assert.equal(await points.last().isChecked(), true);
+    assert.match(await detail.textContent(), /27 ноября.*00:00–14:00 UTC/);
+    await page.locator("#chart-group").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await points.last().evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await points.nth(5).isChecked(), true);
+    assert.match(await detail.textContent(), /26 ноября/);
+    assert.equal(await value.textContent(), "0");
+    await mark.nth(4).hover();
+    assert.equal(await points.nth(5).isChecked(), true);
+    assert.equal(await value.textContent(), "3");
+    await page.locator("#chart-heading").hover();
+    assert.equal(await value.textContent(), "0");
+    await mark.nth(4).tap();
+    assert.equal(await points.nth(4).isChecked(), true);
+
+    await page.locator("#chart").selectOption("ctr");
+    assert.deepEqual((await graph.locator(".analytics-chart-scale span").allTextContents())
+      .map(text => text.replace(/\s/g, "")), ["0%", "25%", "50%", "75%", "100%"]);
+    assert.equal(await value.textContent(), "Нет данных");
+    assert.equal(await mark.last().getAttribute("data-measure"), "missing");
+    await mark.nth(5).tap();
+    assert.match(await value.textContent(), /^0\s*%$/);
+    assert.equal(await mark.nth(5).getAttribute("data-measure"), "zero");
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await value.textContent(), /^50\s*%$/);
+    assert.match(await detail.textContent(), /1 из 2 видимых показов/);
+
+    await page.locator("#chart").selectOption("p95_ms");
+    await mark.nth(4).tap();
+    assert.equal(await value.textContent(), "192,4 мс");
+    assert.match(await graph.locator(".analytics-chart-scale span").last().textContent(), /мс$/);
+    await page.locator("#chart-group").selectOption("route");
+    assert.match(await detail.textContent(), /Гибридный поиск/);
+    await page.locator("#chart-content summary").click();
+    assert.equal(await page.locator("#chart-content tbody tr").count(), 1);
+    await page.locator("#chart-group").selectOption("day");
+    assert.equal(await page.locator("#chart-content details").getAttribute("open"), "");
+    assert.match(await detail.textContent(), /27 ноября.*14:00 UTC/);
+
+    await page.locator("#chart-group").selectOption("status");
+    await mark.nth(1).tap();
+    assert.match(await detail.textContent(), /Без совпадений/);
+    assert.equal(await value.textContent(), "1");
+
     await page.locator("#reason-status").selectOption("no_match");
     assert.match(await page.locator("#reasons").textContent(), /Все предложения исключены фильтрами/);
     assert.doesNotMatch(await page.locator("#reasons").textContent(), /Неоднозначный запрос/);

@@ -37,7 +37,7 @@ def test_correct_and_unknown_words_are_not_broadened():
 
 
 def test_layout_and_typo_are_composed_for_reviewed_names():
-    assert [(item.query, item.method) for item in recovery_candidates("dbyljdc")] == [
+    assert [(item.query, item.method) for item in recovery_candidates("dbyljdv")] == [
         ("Windows", "keyboard_layout_typo")
     ]
     assert [(item.query, item.method) for item in recovery_candidates("dbyljdc сервер")] == [

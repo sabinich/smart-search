@@ -88,10 +88,10 @@ function windowFor(days) {
   return { from: from.toISOString(), to: to.toISOString() };
 }
 
-async function fixturePage(t, commerce, { ignoreAbort = false } = {}) {
+async function fixturePage(t, commerce, { ignoreAbort = false, chartSeries, touch = false } = {}) {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage(touch ? { viewport: { width: 390, height: 844 }, hasTouch: true } : {});
   page.setDefaultTimeout(5000);
   const errors = [];
   const calls = [];
@@ -105,7 +105,7 @@ async function fixturePage(t, commerce, { ignoreAbort = false } = {}) {
   await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/analytics") return route.fulfill({ path: path.join(web, "public-analytics.html") });
-    if (["/static/site.css", "/static/public-analytics.js"].includes(url.pathname)) {
+    if (["/static/site.css", "/static/public-analytics.js", "/static/analytics-chart.js", "/static/analytics-chart.css"].includes(url.pathname)) {
       return route.fulfill({ path: path.join(web, path.basename(url.pathname)) });
     }
     if (!url.pathname.startsWith(endpoint)) return route.fulfill({ status: 404 });
@@ -117,7 +117,7 @@ async function fixturePage(t, commerce, { ignoreAbort = false } = {}) {
     const period = windowFor(days);
     if (name === "dashboard") {
       return route.fulfill({ json: { period, overview: { searches: days },
-        series: [{ date: "2026-11-27", searches: days }] } });
+        series: chartSeries?.(days) ?? [{ date: "2026-11-27", searches: days }] } });
     }
     if (name === "products") return route.fulfill({ json: { period, items: [{ title: "Поиск " + days }] } });
     if (name === "search-queries") {
@@ -169,7 +169,7 @@ test("commerce reorders only its table using both rankings from the displayed UT
   assert.equal(snapshot.length, 5);
   assert.deepEqual(snapshot.filter(call => call.name === "commerce").map(({ sort, asOf }) => [sort, asOf]).sort(),
     [["reviews", windowFor(7).to], ["sales", windowFor(7).to]]);
-  const unchanged = ["#period", "#overview .metric", "#bars .chart-bar", "#daily tbody tr", "#ranked tbody tr"];
+  const unchanged = ["#period", "#overview .metric", "#public-chart .analytics-chart-mark", "#daily tbody tr", "#ranked tbody tr"];
   const nodes = await Promise.all(unchanged.map(selector => page.locator(selector).first().elementHandle()));
   await page.locator("#dashboard").evaluate(dashboard => {
     window.dashboardVisibility = [];
@@ -231,5 +231,76 @@ test("public search remains available if the commerce feed fails", { timeout: 15
   assert.equal(await page.locator("#sort").isVisible(), false);
   assert.equal(await page.locator("#status").textContent(), "");
   assert.deepEqual(calls.map(call => call.name).sort(), ["commerce", "dashboard", "products", "search-queries"]);
+  assert.deepEqual(errors, []);
+});
+
+test("public chart previews with a mouse and selects with touch or the keyboard in the loaded UTC period", { timeout: 20000 }, async t => {
+  const chartSeries = days => {
+    const values = days === 1 ? [4, 6] : days === 7 ? [0, 17, 2] : Array.from({ length: days }, (_, index) => index % 8);
+    const last = Date.parse("2026-11-27");
+    return values.map((searches, index) => ({
+      date: new Date(last - (values.length - index - 1) * 86400000).toISOString().slice(0, 10), searches,
+    }));
+  };
+  const { page, calls, errors } = await fixturePage(t, () => [], { chartSeries, touch: true });
+  await page.goto(fixture + "/analytics");
+  const graph = page.locator("#public-chart");
+  const marks = graph.locator(".analytics-chart-mark");
+  const points = graph.getByRole("radio");
+  const detail = graph.locator(".analytics-chart-readout");
+  const value = detail.locator(".analytics-chart-value strong");
+  await detail.waitFor();
+  assert.equal(await points.last().isChecked(), true);
+  assert.match(await detail.textContent(), /27 ноября.*00:00–10:07 UTC/);
+  assert.deepEqual(await graph.locator(".analytics-chart-scale span").allTextContents(), ["0", "5", "10", "15", "20"]);
+  assert.equal(await graph.evaluate(node => {
+    const labels = node.querySelectorAll(".analytics-chart-scale span");
+    const lines = node.querySelectorAll(".analytics-chart-grid span");
+    return Array.from(labels).every((label, index) => {
+      const { top, height } = label.getBoundingClientRect();
+      return Math.abs(top + height / 2 - lines[index].getBoundingClientRect().top) < 2;
+    });
+  }), true);
+  const snapshot = calls.slice();
+
+  await marks.nth(1).hover();
+  assert.equal(await value.textContent(), "17");
+  assert.equal(await points.last().isChecked(), true);
+  await page.locator("#public-chart-heading").hover();
+  assert.equal(await value.textContent(), "2");
+  await page.getByRole("button", { name: "Обновить" }).focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await points.last().evaluate(node => node === document.activeElement), true);
+  assert.equal(await marks.last().evaluate(node => getComputedStyle(node).outlineStyle), "solid");
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await points.nth(1).isChecked(), true);
+  await marks.first().tap();
+  assert.equal(await points.first().isChecked(), true);
+  assert.equal(await value.textContent(), "0");
+  await graph.getByRole("button", { name: "Следующая точка" }).tap();
+  assert.equal(await points.nth(1).isChecked(), true);
+  assert.equal(await value.textContent(), "17");
+  assert.deepEqual(calls, snapshot);
+  if (process.env.ANALYTICS_FIXTURE_SCREENSHOTS) {
+    await graph.screenshot({ path: path.join(process.env.ANALYTICS_FIXTURE_SCREENSHOTS, "analytics-public-chart.png") });
+  }
+
+  await page.locator("#days").selectOption("1");
+  await detail.getByText(/00:00–10:01 UTC/).waitFor();
+  assert.equal(await value.textContent(), "6");
+  await marks.first().tap();
+  assert.match(await detail.textContent(), /26 ноября.*10:01–24:00 UTC/);
+
+  await page.locator("#days").selectOption("90");
+  await detail.getByText(/00:00–11:30 UTC/).waitFor();
+  const scroller = graph.locator(".analytics-chart-scroll");
+  await page.waitForFunction(() => document.querySelector(".analytics-chart-scroll").scrollLeft > 0);
+  assert.equal(await points.count(), 90);
+  assert.equal(await points.last().isChecked(), true);
+  assert.equal(await scroller.evaluate(node => node.scrollWidth > node.clientWidth), true);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  assert.ok((await marks.last().boundingBox()).width >= 24);
+  await marks.nth(88).tap();
+  assert.equal(await points.nth(88).isChecked(), true);
   assert.deepEqual(errors, []);
 });

@@ -45,7 +45,8 @@ def test_unsuccessful_answer_finishes_the_turn_for_every_product_domain(reason):
                   suggestions=["retry"])
     finish_search_turn(result, "условия уже указаны")
     assert result["status"] == "no_match" and result["dialog_complete"]
-    assert result["guidance"] is None and not result["suggestions"] and "discovery" not in result
+    assert result["guidance"] is None and not result["suggestions"]
+    assert ("discovery" in result) == (reason != "conflicting_constraints")
     assert not result["assist"]["available"]
 
 

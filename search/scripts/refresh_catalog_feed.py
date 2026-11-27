@@ -29,6 +29,7 @@ JOB_PREFIX = ".softline-refresh-job-"
 CONFIG = Path("/opt/forge-infra/catalog-refresh/catalog-refresh.json")
 RELEASE = Path("/opt/forge-infra/releases/softline-preview-20261127")
 COMPOSE = ["docker", "--host", "unix:///var/run/docker.sock", "compose", "-f", "docker-compose.yml"]
+FIELD_CHANGES = ("price", "availability", "url", "image", "description")
 
 
 class RefreshError(Exception):
@@ -59,7 +60,8 @@ def config_for(path, check):
     if not cfg["enabled"] and not check:
         return None
     allowed = {"enabled", "source", "rules", "max_removal", "max_wire_bytes", "max_xml_bytes",
-               "download_seconds", "sha256", "sha256_file", "source_key", "mode", "format", "source_date"}
+               "download_seconds", "sha256", "sha256_file", "source_key", "mode", "format", "source_date",
+               "min_snapshot_offers"}
     if cfg.keys() - allowed:
         raise RefreshError("unknown configuration key")
     source_key = cfg.setdefault("source_key", "softline")
@@ -67,6 +69,10 @@ def config_for(path, check):
         raise RefreshError("invalid source_key")
     if cfg.setdefault("mode", "upsert") not in ("snapshot", "upsert"):
         raise RefreshError("mode must be snapshot or upsert")
+    if "min_snapshot_offers" in cfg:
+        minimum = cfg["min_snapshot_offers"]
+        if cfg["mode"] != "snapshot" or type(minimum) is not int or minimum < 1:
+            raise RefreshError("min_snapshot_offers requires snapshot mode and a positive integer")
     if cfg.setdefault("format", "xml") not in ("xml", "csv", "jsonl"):
         raise RefreshError("format must be xml, csv or jsonl")
     if cfg.get("source_date") is not None and (
@@ -364,6 +370,8 @@ def worker(work, cfg, digest, check, infra):
                "--name", "softline-catalog-refresh", "--volume", bind("feed.xml")]
     args = ["/catalog-refresh-feed.xml", "--max-removal", str(cfg["max_removal"]),
             "--source-key", cfg["source_key"], "--mode", cfg["mode"]]
+    if "min_snapshot_offers" in cfg:
+        args.extend(["--min-snapshot-offers", str(cfg["min_snapshot_offers"])])
     if (work / "rules.json").is_file():
         command.extend(["--volume", bind("rules.json")])
         args.extend(["--rules", "/catalog-refresh-rules.json"])
@@ -387,6 +395,13 @@ def worker(work, cfg, digest, check, infra):
     for key in ("previous", "added", "updated", "removed"):
         if not isinstance(data.get("changes"), dict) or not nonnegative_int(data["changes"].get(key)):
             raise RefreshError("invalid refresh worker diff")
+    if "field_changes" in data:
+        details = data["field_changes"]
+        if (not isinstance(details, dict) or any(
+            not nonnegative_int(details.get(key)) or details[key] > data["changes"]["updated"]
+            for key in FIELD_CHANGES
+        )):
+            raise RefreshError("invalid refresh worker field diff")
     if not check and (not isinstance(data.get("vectors"), dict) or not nonnegative_int(data["vectors"].get("processed"))):
         raise RefreshError("invalid refresh worker vector count")
     return data
@@ -399,6 +414,8 @@ def nonnegative_int(value):
 def log_receipt(data, check):
     report = {key: data["changes"][key] for key in ("previous", "added", "updated", "removed")}
     report.update(status=data["status"], offers=data["offers"])
+    if "field_changes" in data:
+        report["field_changes"] = {key: data["field_changes"][key] for key in FIELD_CHANGES}
     if not check:
         report.update(vectors_processed=data["vectors"]["processed"], reload_required=data["reload_required"])
     print(json.dumps(report, separators=(",", ":")), flush=True)
@@ -466,22 +483,26 @@ def run_for_source(cfg, state, check, release, scheduled):
         work = Path(name)
         digest = stage(cfg, work)
         rules_digest = stage_rules(cfg["rules"], work)
-        publication = None
         if not check:
-            if "file" in cfg["source"]:
-                identity = [cfg["source_key"], cfg["mode"], digest, rules_digest, *rollover[2:4]]
-                publication = hashlib.sha256(json.dumps(identity).encode("ascii")).hexdigest()
-                last = state / ("last-published-" + cfg["mode"])
-                if (scheduled and phase is None
-                        and last.exists() and last.read_text(encoding="ascii") == publication):
-                    print("catalog unchanged")
-                    return
+            identity = [cfg["source_key"], cfg["mode"], digest, rules_digest, cfg["max_removal"],
+                        cfg.get("min_snapshot_offers")]
+            publication = hashlib.sha256(json.dumps(identity).encode("ascii")).hexdigest()
+            receipt_name = "last-published-" + cfg["mode"]
+            last = state / receipt_name
+            accepted = {publication}
+            if cfg.get("min_snapshot_offers") is None:
+                legacy = [cfg["source_key"], cfg["mode"], digest, rules_digest, *rollover[2:4]]
+                accepted.add(hashlib.sha256(json.dumps(legacy).encode("ascii")).hexdigest())
+            if (scheduled and phase is None
+                    and last.exists() and last.read_text(encoding="ascii") in accepted):
+                print("catalog unchanged")
+                return
             # Written before invoking the worker so a lost receipt cannot lose a reload.
             set_phase(state, "publishing")
         result = worker(work, cfg, digest, check, release.parents[1])
     log_receipt(result, check)
     if not check:
-        write_state(state, "last-published-" + cfg["mode"], publication)
+        write_state(state, receipt_name, publication)
         if result["reload_required"] or phase == "publishing":
             set_phase(state, "reload")
             reload_storefront(state, release)

@@ -106,6 +106,29 @@ def test_check_rolls_back_offer_removal_snapshot_and_projection(revisions, tmp_p
     assert visible_state(reader) == before
 
 
+def test_snapshot_offer_floor_rolls_back_before_encoding(revisions):
+    writer, reader, changed = revisions
+    before = visible_state(reader)
+    with pytest.raises(ValueError, match="Snapshot offer minimum"):
+        publish(writer, changed, None, encoder_factory=lambda: pytest.fail("must not encode"),
+                batch_size=1, max_removal=1, min_snapshot_offers=3, mode="snapshot")
+    assert visible_state(reader) == before
+
+
+def test_refresh_diff_separates_display_and_index_fields(revisions, tmp_path):
+    writer, reader, _ = revisions
+    updated = feed(tmp_path, 11, [("501", "Монитор Aster Alpha")], "details", price="350")
+    root = ET.parse(updated)
+    offer = root.find(".//offer")
+    ET.SubElement(offer, "picture").text = "https://img.softline.com/example/501.png"
+    offer.find("description").text = "Монитор с новой панелью."
+    root.write(updated, encoding="utf-8")
+    before = visible_state(reader)
+    result = apply(writer, updated, check=True, mode="upsert")
+    assert result["field_changes"] == {"price": 1, "availability": 0, "url": 0, "image": 1, "description": 1}
+    assert visible_state(reader) == before
+
+
 def test_embedding_failure_after_first_batch_rolls_back_everything(revisions):
     writer, reader, changed = revisions
     before = visible_state(reader)

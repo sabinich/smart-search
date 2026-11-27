@@ -315,3 +315,92 @@ def test_exact_compatible_match_through_postgresql_queries():
         assert [(r['source_offer_id'], r['offer_id'], r['relation']) for r in cards] == [
             ('p', 'good', 'compatible_with'), ('u', 'b', 'compatible_with'), ('m', 'c', 'complements'),
         ]
+
+
+def test_notebook_can_have_a_verified_monitor_video_cable_and_wired_network():
+    notebook = offer('n', 'Ноутбук Acme X10', 'Ноутбуки', {
+        'Разъёмы HDMI': ['1'], 'Разъемы DisplayPort': ['1'], 'Разъемы RJ45': ['1'],
+    })
+    dp_cable = offer('dp', 'Кабель Acme DisplayPort (m) - DisplayPort (m)', 'Кабели, переходники, разъемы', {})
+    network = offer('net', 'Патч-корд Acme', 'Кабели, переходники, разъемы', {
+        'Тип кабеля': ['Патч-корд'], 'Входной разъем': ['RJ45'], 'Выходной разъем': ['RJ45'],
+        'Тип входного разъема': ['штекер'], 'Тип выходного разъема': ['штекер'],
+    })
+    targets = [cable('c1'), cable('c2'), cable('c3'), monitor(), dp_cable, network]
+    cards = catalog_addons(Catalog([notebook], targets), [{'offer_id': 'n'}], 3)
+    assert {card['offer_id'] for card in cards} == {'c1', 'm', 'net'}
+    assert {card['evidence_detail']['rule'] for card in cards} == {
+        'native_hdmi_cable', 'external_display', 'ethernet_patch_cord',
+    }
+    assert all(card['source_offer_id'] == 'n' for card in cards)
+    assert next(card for card in cards if card['offer_id'] == 'm')['evidence_detail']['target']['fields'] == {
+        'Интерфейсы': ['HDMI'],
+    }
+
+
+@pytest.mark.parametrize(('fields', 'title', 'attrs', 'matched'), [
+    ({'Интерфейсы': ['DisplayPort 1.4']}, 'Кабель Acme DisplayPort (m) - DisplayPort (m)', {}, True),
+    ({'Интерфейсы': ['DisplayPort']}, 'Кабель Acme miniDisplayPort (m) - DisplayPort (m)', {}, False),
+    ({'Интерфейсы': ['DisplayPort']}, 'Кабель Acme DisplayPort (m) - DisplayPort (m)', {'Выходной разъем': ['USB-C']}, False),
+    ({'Интерфейсы': ['DisplayPort по USB-C']}, 'Кабель Acme DisplayPort (m) - DisplayPort (m)', {}, False),
+    ({'Интерфейсы': ['DisplayPort', 'без DisplayPort']}, 'Кабель Acme DisplayPort (m) - DisplayPort (m)', {}, False),
+])
+def test_full_size_displayport_needs_connector_evidence_at_both_ends(fields, title, attrs, matched):
+    base = {**monitor(), 'attributes': fields}
+    target = offer('dp', title, 'Кабели, переходники, разъемы', attrs)
+    cards = catalog_addons(Catalog([base], [target]), [{'offer_id': 'm'}])
+    assert bool(cards) is matched
+
+
+def test_notebook_hdmi_count_cannot_override_a_different_declared_connector():
+    base = offer('n', 'Ноутбук Acme X10', 'Ноутбуки', {
+        'Разъемы HDMI': ['1'], 'Выходной разъем': ['Micro HDMI'],
+    })
+    assert catalog_addons(Catalog([base], [cable('c'), monitor()]), [{'offer_id': 'n'}]) == []
+
+
+def test_canon_ink_uses_documented_models_and_canonical_parts_as_one_family():
+    base = {**printer(model="Canon G2410"), "title": "Canon PIXMA G2410", "attributes": {
+        "Тип устройства": ["МФУ"], "Модель принтера": ["Canon G2410"], "Печать": ["Цветная"],
+        "Тип принтера": ["Струйный"],
+    }}
+    def ink(oid, sku, color, **kwargs):
+        return offer(oid, f"Картридж {color} Canon GI-490, {sku}", "Расходные материалы", {
+            "Тип товара": ["Картридж"], "Модель принтера": ["Canon"],
+            "Производитель принтера": ["Canon"], "Цвет": [color],
+        }, sku=sku, **kwargs)
+
+    black = ink("black", "0663C001", "Черный", vendor="Canon")
+    yellow = ink("yellow", "0666C001", "Желтый", vendor="Canon")
+    targets = [black, yellow, ink("wrong-sku", "0666C002", "Желтый", vendor="Canon"),
+               ink("wrong-color", "0664C001", "Желтый", vendor="Canon"),
+               ink("third-party", "0665C001", "Пурпурный", vendor="Other")]
+    cards = catalog_addons(Catalog([base], targets), [{"offer_id": base["offer_id"]}])
+    assert {card["offer_id"] for card in cards} == {"black", "yellow"}
+    assert {card["hardware_family"] for card in cards} == {"canon:gi-490"}
+    assert cards[0]["evidence_url"].endswith("/pixma-g2410/specifications/")
+    base["attributes"]["Модель принтера"] = ["Canon G2410B"]
+    assert catalog_addons(Catalog([base], targets), [{"offer_id": base["offer_id"]}]) == []
+
+
+def test_switch_requires_rj45_not_an_optical_ethernet_interface():
+    copper = offer("switch", "Коммутатор Acme", "Коммутаторы", {"Интерфейсы Uplink": ["RJ45", "SFP+"]})
+    optical = {**copper, "attributes": {"Интерфейсы Uplink": ["SFP", "Gigabit Ethernet"]}}
+    wire = offer("wire", "Патч-корд Acme", "Кабели, переходники, разъемы", {
+        "Тип кабеля": ["Патч-корд"], "Входной разъем": ["RJ-45"], "Выходной разъем": ["RJ45"],
+        "Тип входного разъема": ["штекер"], "Тип выходного разъема": ["штекер"],
+    })
+    [card] = catalog_addons(Catalog([copper], [wire]), [{"offer_id": "switch"}])
+    assert card["evidence_detail"]["source"]["fields"] == {"Интерфейсы Uplink": ["RJ45"]}
+    assert catalog_addons(Catalog([optical], [wire]), [{"offer_id": "switch"}]) == []
+
+
+def test_input_mini_hdmi_never_proves_a_full_size_output_and_contradictory_rj45_abstains():
+    base = offer("nb", "Ноутбук Acme", "Ноутбуки", {"Разъёмы HDMI": ["1"], "Входной разъём": ["Micro HDMI"]})
+    assert catalog_addons(Catalog([base], [cable("hdmi"), monitor()]), [{"offer_id": "nb"}]) == []
+    switch = offer("switch", "Коммутатор Acme", "Коммутаторы", {"Интерфейсы Uplink": ["RJ45", "без RJ45"]})
+    patch = offer("patch", "Патч-корд Acme", "Кабели, переходники, разъемы", {
+        "Тип кабеля": ["Патч-корд"], "Входной разъем": ["RJ45"], "Выходной разъем": ["RJ45"],
+        "Тип входного разъема": ["штекер"], "Тип выходного разъема": ["штекер"],
+    })
+    assert catalog_addons(Catalog([switch], [patch]), [{"offer_id": "switch"}]) == []
