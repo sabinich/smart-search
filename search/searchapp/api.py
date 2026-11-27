@@ -36,6 +36,7 @@ from .encoder import Encoder
 from .guidance import (answer_clauses, branch_query, branch_reply, catalog_question, positive_answer, has_unstructured_conditions, is_unspecified_product_request, opening_question, purchase_scene, reply_vendors,
                        scene_only, shopping_frame)
 from .hardware_purposes import PurposeIndex, catalog_purposes
+from .mcp_server import create_mcp_server, streamable_asgi
 from .normalize import interpret, text_key
 from .offer_retrieval import OfferTaskIndex
 from .offers import category_scope, family_counts, family_offers, list_values
@@ -409,6 +410,9 @@ def browse_result(conn, turn, limit, settings, state=None):
 def create_app(settings: Settings):
     assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
                  if settings.assistant_url else None)
+    mcp_server = create_mcp_server(lambda: app.state)
+    mcp_asgi = streamable_asgi(mcp_server)
+
     @asynccontextmanager
     async def lifespan(app):
         pool = ConnectionPool(settings.dsn, min_size=1, max_size=settings.db_pool_size, timeout=0.65,
@@ -459,7 +463,8 @@ def create_app(settings: Settings):
             app.state.semantic = semantic
             app.state.variant_secret = settings.analytics_token.encode() if settings.analytics_token else token_bytes(32)
             try:
-                yield
+                async with mcp_server.session_manager.run():
+                    yield
             finally:
                 if semantic:
                     semantic.close()
@@ -767,6 +772,9 @@ def create_app(settings: Settings):
             except (DatabaseError, PoolTimeout) as error:
                 log.error("Family placements not recorded db_error=%s", type(error).__name__)
         return result
+
+    # Keep this last: Mount("/") is a catch-all, but earlier FastAPI routes win.
+    app.mount("/", mcp_asgi, name="mcp")
 
     return app
 
