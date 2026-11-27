@@ -373,12 +373,15 @@ def test_checksum_dedup_and_mode_are_source_scoped(run_config, monkeypatch, tmp_
 
     monkeypatch.setattr(refresh.subprocess, "run", run)
     for config in (cfg, cfg, {**cfg, "mode": "snapshot"}, {**cfg, "source_key": "parts"}, cfg):
-        refresh.refresh(config, state, False, release)
+        refresh.refresh(config, state, False, release, scheduled=True)
     assert calls == [("softline", "upsert"), ("softline", "snapshot"), ("parts", "upsert")]
+    # An explicit replay reconciles PostgreSQL even if this input was already scheduled.
+    refresh.refresh(cfg, state, False, release)
+    assert calls[-1] == ("softline", "upsert")
     checksum.write_text("0" * 64 + "\n")
     with pytest.raises(refresh.RefreshError, match="incoming file SHA-256 mismatch"):
         refresh.refresh(cfg, state, False, release)
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 @pytest.mark.parametrize("fmt", ["csv", "jsonl"])
