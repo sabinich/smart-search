@@ -14,6 +14,7 @@
   if (!mount || !script?.src || !["http:", "https:"].includes(api.protocol)) return;
   const endpoint = (path) => new URL(api.pathname.replace(/\/+$/, "") + "/" + path, api.origin);
   const assistantSelector = script.dataset.assistantTarget;
+  const storefront = script.dataset.storefront === "true";
 
   const filterSpecs = [
     ["kind", "Раздел каталога", [["hardware", "Оборудование"], ["software", "Программное обеспечение"]]],
@@ -56,6 +57,7 @@
     ["hardware", "Коммутаторы", "switches"],
     ["software", "Astra Linux", "astra-linux"],
   ];
+  const storefrontTaskLabels = { antivirus: "Антивирус", backup: "Резервные копии" };
   const kindLabels = { hardware: "Оборудование", software: "ПО" };
   const discoveryLabels = { popular: "Популярные товары", catalog: "Из каталога", personalized: "Подборка для вас" };
   const statuses = {
@@ -276,6 +278,7 @@
   style.rel = "stylesheet";
   style.href = new URL("widget.css", script.src).href;
   const widget = node("div", "slw");
+  if (storefront) widget.classList.add("slw--storefront");
   widget.lang = "ru";
   root.append(style, widget);
 
@@ -292,7 +295,7 @@
   query.required = true;
   query.maxLength = 240;
   query.autocomplete = "off";
-  query.placeholder = "Например, Astra Linux";
+  query.placeholder = storefront ? "Например, ноутбук" : "Например, Astra Linux";
   const suggestionList = node("ul", "slw-autocomplete");
   suggestionList.id = query.id + "-suggestions";
   suggestionList.hidden = true;
@@ -320,13 +323,27 @@
   const helperList = node("ul", "slw-pills");
   helperList.setAttribute("role", "list");
   helper.append(helperSummary, helperList);
-  helper.open = true;
+  helper.open = !storefront || !window.matchMedia("(max-width: 37rem)").matches;
   form.append(queryLabel, searchLine, draftFeedback, filterChips, helper);
   const status = node("p", "slw-status");
   status.setAttribute("role", "status");
   status.setAttribute("aria-atomic", "true");
   const results = node("div", "slw-results");
-  widget.append(form, status, results);
+  if (storefront && root !== host) {
+    const searchArea = node("div", "slw-storefront-search");
+    const intro = node("slot");
+    const companion = node("slot");
+    intro.name = "intro";
+    companion.name = "companion";
+    for (const content of mount.querySelectorAll(':scope > [slot="intro"], :scope > [slot="companion"]')) {
+      host.append(content);
+    }
+    searchArea.append(intro, form, companion);
+    widget.append(searchArea);
+  } else {
+    widget.append(form);
+  }
+  widget.append(status, results);
 
   let activeRequest;
   let currentSearch;
@@ -361,7 +378,7 @@
   function renderTaskChoices() {
     const scoped = hostFilters.kind ? taskQueries.filter(([kind]) => kind === hostFilters.kind) : taskQueries;
     helperList.replaceChildren(...scoped.map(([, label, value]) => {
-      const choice = button(label, "slw-button slw-outline");
+      const choice = button(storefront ? storefrontTaskLabels[value] ?? label : label, "slw-button slw-outline");
       choice.addEventListener("click", () => {
         const draft = query.value.trim();
         const original = { query: draft };
@@ -625,6 +642,14 @@
       evidence.rel = "noopener noreferrer";
       evidence.setAttribute("aria-label", label + ": " + title + " (новая вкладка)");
       actions.append(evidence);
+    }
+    if (storefront && productUrl) {
+      const share = button("Поделиться", "slw-button slw-outline slw-share");
+      share.setAttribute("aria-label", "Поделиться товаром: " + title);
+      share.addEventListener("click", () => mount.dispatchEvent(new CustomEvent("softline:share-offer", {
+        detail: { title, url: productUrl },
+      })));
+      actions.append(share);
     }
     if (searchId && offer.offer_id !== undefined && offer.offer_id !== null && offer.offer_id !== "") {
       const quote = button("Нужно КП", "slw-button slw-quote");
@@ -1493,6 +1518,16 @@
       profileCategories = discoveryCategories(event.detail.categories);
     }
   });
+  if (storefront) {
+    mount.addEventListener("softline:storefront-search", (event) => {
+      const value = event.detail?.query;
+      query.focus();
+      if (typeof value === "string" && value.trim()) {
+        setInputs({ query: value.trim().slice(0, query.maxLength) });
+        form.requestSubmit();
+      }
+    });
+  }
   query.addEventListener("focus", () => queueSuggestions());
   query.addEventListener("blur", closeSuggestions);
   query.addEventListener("compositionstart", () => {

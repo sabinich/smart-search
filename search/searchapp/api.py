@@ -21,7 +21,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import analytics
+from . import analytics, configurator
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
 from .category_overview import Overview
 from .cable_selection import CableSelection
@@ -32,6 +32,7 @@ from .purpose_recovery import PurposeRequest, model_purposes, select_purpose
 from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .family_identity import conflicting_purchases
+from .function_intent import function_topic
 from .config import Settings
 from .database import MIGRATIONS
 from .discovery import discover
@@ -54,6 +55,7 @@ from .product_lookup import stated_vendor
 from .promotions import offer_promotion
 from .search import (MAX_RESULTS, Semantic, _cards, _facet_values, _fact_offers, _primary_page, _topic_offers, add_supplements, effective_filters,
                      named_family_parameters, search, search_parameters, supplementary_groups, top_four)
+from .showcase import catalog_showcase
 from .suggestions import BrowseCatalog, complete, diverse_browse_rows
 from .task_catalog import TaskCatalog, load_task_profiles
 from .task_match import task_frames
@@ -250,6 +252,8 @@ def product_dialog(conn, query, answer, filters, state=None):
         scope = {**filters, "kind": "software", "platform": list(platform.platforms)}
         return SearchTurn(platform.query, scope)
     intent = interpret(query)
+    if not answer and (known_task := function_topic(query)) and filters.get("kind", known_task.kind) == known_task.kind:
+        return None
     opening = opening_question(conn, intent)
     if not opening:
         return catalog_turn(conn, query, answer, filters, intent, state)
@@ -724,6 +728,7 @@ def create_app(settings: Settings):
                            allow_methods=["GET", "POST"], allow_headers=["content-type"])
     app.add_middleware(MCPRateLimitMiddleware, limiter=MCPRateLimiter.from_env())
     app.include_router(analytics.router)
+    app.include_router(configurator.router)
     public_analytics = getattr(settings, "public_analytics", False)
     if public_analytics:
         app.include_router(analytics.public_router)
@@ -1057,6 +1062,17 @@ def create_app(settings: Settings):
     def search_catalog(payload: SearchInput, request: Request, response: Response):
         response.headers["Cache-Control"] = "no-store"
         return run_search(payload, request.app.state, track=True)
+
+    @app.get("/api/v1/showcase", summary="Browse selected in-stock catalog offers")
+    def showcase(request: Request, response: Response):
+        try:
+            with request.app.state.pool.connection() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                result = catalog_showcase(conn)
+        except (DatabaseError, PoolTimeout):
+            raise HTTPException(503, "Catalog showcase temporarily unavailable") from None
+        response.headers["Cache-Control"] = "public, max-age=90"
+        return result
 
     @app.post("/api/v1/recommendations", summary="Get verified add-ons for selected offers")
     def product_recommendations(payload: RecommendationsInput, request: Request, response: Response):

@@ -3,31 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Поиск по каталогу — Softline</title>
-  <link rel="stylesheet" href="static/widget.css">
-  <script defer src="static/widget.js" data-target="#search" data-api="api/v1"></script>
+  <meta name="description" content="Оборудование и программное обеспечение для бизнеса. Поиск по каталогу Softline по названию, артикулу или задаче.">
+  <title>Каталог для бизнеса — Softline</title>
+  <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/storefront.css">
+  <link rel="preload" href="static/widget.css" as="style">
+  <script defer src="static/widget.js" data-target="#search" data-api="api/v1" data-storefront="true"></script>
+  <script defer src="static/storefront.js"></script>
 </head>
-<body class="search-page">
-  <header class="site-header">
-    <div class="shell header-inner">
-      <a class="brand" href="./" aria-label="Softline, поиск по каталогу">Softline</a>
-      <nav aria-label="Разделы">
+<body class="storefront">
+  <a class="storefront-skip" href="#catalog">К поиску</a>
+  <header class="storefront-header">
+    <div class="storefront-shell storefront-header-inner">
+      <a class="storefront-brand" href="./" aria-label="Softline, главная">
+        <img src="static/favicon.svg" width="28" height="28" alt="">
+        <span>Softline</span>
+      </a>
+      <nav class="storefront-nav" aria-label="Разделы">
         <a href="./" aria-current="page">Каталог</a>
-        <a href="analytics">Аналитика</a>
+        <a href="configure">Конфигуратор</a>
         <a href="ai">ИИ-агент</a>
+        <a href="analytics">Аналитика</a>
       </nav>
     </div>
   </header>
-  <main>
-    <header class="catalog-intro">
-      <div class="shell page-heading">
-        <h1>Поиск по каталогу</h1>
-        <p>Оборудование и программное обеспечение для бизнеса</p>
-      </div>
-    </header>
-    <div id="search" class="shell search-workspace">
-      <noscript><p>Для поиска по каталогу включите JavaScript.</p></noscript>
+  <main id="catalog" tabindex="-1">
+    <div id="search" class="storefront-shell storefront-workspace">
+      <header class="storefront-intro" slot="intro">
+        <h1>Каталог для бизнеса</h1>
+        <p>Оборудование и ПО. Ищите по названию, артикулу или задаче.</p>
+      </header>
+      <aside class="storefront-companion" slot="companion" aria-labelledby="voice-title">
+        <h2 class="storefront-visually-hidden" id="voice-title">Ключик</h2>
+        <button type="button" class="storefront-voice-trigger" id="voice-toggle" aria-labelledby="voice-title voice-action-label"
+                aria-expanded="false" aria-controls="voice-panel" hidden>
+          <span class="storefront-mascot" aria-hidden="true">
+            <pixel-assistant position="inline" scale="3" autostart="false" inert aria-hidden="true">
+              <img src="static/keychik.png" width="48" height="48" alt="">
+            </pixel-assistant>
+          </span>
+          <span class="storefront-companion-copy">
+            <span class="storefront-companion-name" aria-hidden="true">Ключик</span>
+            <span id="voice-action-label">Говорить</span>
+          </span>
+          <span class="storefront-voice-glyph" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <rect x="9" y="2.5" width="6" height="12" rx="3"/>
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/>
+            </svg>
+          </span>
+        </button>
+        <a class="storefront-text-action" href="/assistant/">Об ассистенте</a>
+        <p id="voice-status" class="storefront-voice-status" role="status" aria-atomic="true"></p>
+        <div id="voice-panel" class="storefront-voice-panel" hidden>
+          <form id="voice-review" class="storefront-voice-review" hidden>
+            <label for="voice-transcript">Распознанный запрос</label>
+            <textarea id="voice-transcript" rows="2" maxlength="240" required></textarea>
+            <button type="submit" class="storefront-button storefront-primary">Найти по этому запросу</button>
+          </form>
+          <div class="storefront-voice-actions">
+            <button type="button" id="voice-stop" class="storefront-text-action" hidden>Остановить</button>
+            <button type="button" id="voice-retry" class="storefront-text-action" hidden>Повторить</button>
+            <button type="button" id="voice-manual" class="storefront-text-action">Ввести вручную</button>
+          </div>
+        </div>
+      </aside>
+      <noscript><p>Для поиска по каталогу включите JavaScript или <a href="https://store.softline.ru/">откройте магазин Softline</a>.</p></noscript>
     </div>
+    <section class="storefront-shelf" aria-labelledby="showcase-title" hidden>
+      <div class="storefront-shell">
+        <h2 id="showcase-title" tabindex="-1">Подборка из каталога</h2>
+        <p class="storefront-shelf-status" id="showcase-status" role="status"></p>
+        <ul class="storefront-products" id="showcase-items" role="list"></ul>
+        <button type="button" class="storefront-button" id="showcase-retry" hidden>Обновить подборку</button>
+      </div>
+    </section>
   </main>
+  <template id="showcase-card">
+    <li class="storefront-product">
+      <a class="storefront-product-link" target="_blank" rel="noopener noreferrer">
+        <div class="storefront-product-media">
+          <img width="168" height="168" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" hidden>
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.15" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 2 8.5 5v10L12 22l-8.5-5V7L12 2Zm0 20V12m8.5-5L12 12 3.5 7m4.25-2.5 8.5 5"/>
+          </svg>
+        </div>
+        <div class="storefront-product-copy">
+          <p class="storefront-product-category"></p>
+          <h3></h3>
+        </div>
+      </a>
+      <button type="button" class="storefront-share-button" hidden>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 15V3m-4 4 4-4 4 4M6 11H4v10h16V11h-2"/>
+        </svg>
+      </button>
+      <div class="storefront-product-terms">
+        <strong></strong>
+        <span>В наличии</span>
+      </div>
+    </li>
+  </template>
+  <p class="storefront-share-status" id="share-status" role="status" aria-atomic="true"></p>
+  <dialog class="storefront-share-dialog" id="share-dialog" aria-labelledby="share-title">
+    <h2 id="share-title">Ссылка на товар</h2>
+    <p id="share-help" role="status">Вы можете скопировать ссылку вручную.</p>
+    <label class="storefront-visually-hidden" for="share-url">Ссылка на товар</label>
+    <input id="share-url" type="url" readonly autofocus aria-describedby="share-help">
+    <form method="dialog">
+      <button class="storefront-button storefront-primary" type="button" id="share-copy">Скопировать</button>
+      <button class="storefront-button" type="submit">Закрыть</button>
+    </form>
+  </dialog>
 </body>
 </html>

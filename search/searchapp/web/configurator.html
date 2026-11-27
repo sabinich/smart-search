@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Комплект сервера и ПО · Softline</title>
+  <link rel="stylesheet" href="/static/site.css">
+  <link rel="stylesheet" href="/static/configurator.css">
+  <script defer src="/static/configurator.js"></script>
+</head>
+<body class="configurator-page">
+  <a href="#configurator" class="cfg-skip">К конфигуратору</a>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="/" aria-label="Softline, каталог">Softline</a>
+      <nav aria-label="Разделы">
+        <a href="/">Каталог</a>
+        <a href="/configure" aria-current="page">Собрать решение</a>
+      </nav>
+    </div>
+  </header>
+  <main id="configurator" class="shell cfg-main">
+    <header class="cfg-intro">
+      <h1>Комплект сервера и ПО по ТЗ</h1>
+      <p>Вставьте требования, проверьте параметры и сравните варианты из каталога Softline.</p>
+    </header>
+    <div class="cfg-workbench">
+      <div class="cfg-workflow">
+        <form id="brief-form" class="cfg-panel" action="/api/configurator/extract" method="post" aria-labelledby="brief-heading">
+          <div class="cfg-panel-heading">
+            <h2 id="brief-heading">Техническое задание</h2>
+            <button type="button" class="cfg-link-button" id="use-example">Подставить пример</button>
+          </div>
+          <label class="cfg-visually-hidden" for="brief">Текст технического задания</label>
+          <textarea name="brief" id="brief" rows="7" maxlength="10000" required
+                    autocomplete="off" spellcheck="false" aria-describedby="brief-hint"
+                    placeholder="Например, сервер 2U, от 128 ГБ ОЗУ, SSD от 480 ГБ и лицензия ОС."></textarea>
+          <p id="brief-hint" class="cfg-hint">До 10 000 символов. Исходный текст остаётся за пределами ссылки на комплект.</p>
+          <div class="cfg-actions">
+            <button class="cfg-primary" type="submit">Разобрать требования</button>
+            <button type="button" class="cfg-secondary" id="edit-manually">Заполнить вручную</button>
+          </div>
+          <noscript><p>Включите JavaScript, чтобы разобрать ТЗ и проверить комплект.</p></noscript>
+        </form>
+
+        <form id="requirements-form" class="cfg-panel" action="/api/configurator/variants" method="post"
+              aria-labelledby="requirements-heading" hidden>
+          <div class="cfg-panel-heading">
+            <h2 id="requirements-heading" tabindex="-1">Требования к комплекту</h2>
+          </div>
+          <p class="cfg-hint">Проверьте значения перед подбором. Пустое поле оставляет параметр открытым.</p>
+          <details id="extracted-evidence" class="cfg-evidence" hidden>
+            <summary>Фрагменты ТЗ и открытые условия</summary>
+            <ul id="extracted-snippets"></ul>
+          </details>
+
+          <fieldset class="cfg-fields">
+            <legend>Сервер</legend>
+            <label>Оборудование
+              <select name="host_mode">
+                <option value="new">Подобрать новый сервер</option>
+                <option value="existing">У нас уже есть сервер</option>
+              </select>
+            </label>
+            <label id="reference-field">Закрепить артикул
+              <input name="host_ref" type="text" maxlength="120" autocomplete="off" spellcheck="false"
+                     placeholder="Например, SYS-621P-TRT." aria-describedby="reference-hint">
+            </label>
+            <p class="cfg-hint cfg-field-wide" id="reference-hint">Укажите артикул из каталога, если модель уже выбрана.</p>
+            <label class="cfg-checkbox cfg-field-wide" id="existing-config" hidden>
+              <input name="existing_as_catalogued" type="checkbox">
+              Комплектация моего сервера совпадает с карточкой этого артикула
+            </label>
+            <label>Форм-фактор
+              <select name="host_form">
+                <option value="">Любой</option><option value="rack">Стоечный</option>
+                <option value="tower">Башенный</option><option value="blade">Блейд</option>
+              </select>
+            </label>
+            <label>Высота в стойке, U
+              <input name="rack_units" type="number" min="1" max="48" step="1">
+            </label>
+            <label>Архитектура
+              <select name="architecture">
+                <option value="">Любая</option><option value="x86_64">x86-64</option>
+                <option value="arm64">ARM64</option><option value="x86">x86</option>
+                <option value="elbrus">Эльбрус / E2K</option>
+              </select>
+            </label>
+            <label>Установленная ОЗУ, ГБ
+              <input name="ram_gb" type="number" min="0.000001" max="100000000" step="any" inputmode="decimal">
+            </label>
+            <label>Условие по ОЗУ
+              <select name="ram_operator">
+                <option value="min">Не менее</option><option value="exact">Ровно</option>
+                <option value="max">Не более</option><option value="gt">Более</option><option value="lt">Менее</option>
+              </select>
+            </label>
+            <label>Объём дисков, ГБ
+              <input name="storage_gb" type="number" min="0.000001" max="100000000" step="any" inputmode="decimal">
+            </label>
+            <label>Условие по объёму
+              <select name="storage_operator">
+                <option value="min">Не менее</option><option value="exact">Ровно</option>
+                <option value="max">Не более</option><option value="gt">Более</option><option value="lt">Менее</option>
+              </select>
+            </label>
+            <label>Тип объёма
+              <select name="storage_kind">
+                <option value="any">Номинальный, любые диски</option><option value="ssd">Номинальный, SSD</option>
+                <option value="hdd">Номинальный, HDD</option><option value="usable">Полезный объём массива</option>
+              </select>
+            </label>
+          </fieldset>
+
+          <fieldset class="cfg-fields">
+            <legend>Операционная система и лицензии</legend>
+            <label>Операционная система
+              <select name="os_family">
+                <option value="unspecified">Уточнить</option><option value="none">Без покупки ОС</option>
+                <option value="windows_server">Windows Server</option><option value="astra">Astra Linux Special Edition</option>
+                <option value="alt_server">Альт Сервер</option><option value="red_os">РЕД ОС</option>
+                <option value="other">Другая ОС</option>
+              </select>
+            </label>
+            <label data-os-detail>Выпуск
+              <input name="os_release" type="text" inputmode="decimal" pattern="[0-9]{1,4}(\.[0-9]{1,2}){0,2}"
+                     maxlength="10" placeholder="Например, 2025 или 1.8">
+            </label>
+            <label data-os-detail>Редакция
+              <select name="os_edition">
+                <option value="">Уточнить</option><option value="standard" data-os="windows_server red_os">Standard / Стандартная</option>
+                <option value="datacenter" data-os="windows_server">Datacenter</option>
+                <option value="essentials" data-os="windows_server">Essentials</option>
+                <option value="smolensk" data-os="astra">Смоленск</option><option value="voronezh" data-os="astra">Воронеж</option>
+                <option value="orel" data-os="astra">Орёл</option><option value="certified" data-os="red_os">Сертифицированная</option>
+              </select>
+            </label>
+            <label data-os-detail>Тип организации
+              <select name="organization">
+                <option value="">Уточнить</option><option value="commercial">Коммерческая</option>
+                <option value="government">Государственная</option><option value="education">Образовательная</option>
+              </select>
+            </label>
+            <label data-red-os>Инсталляций РЕД ОС
+              <input name="installations" type="number" min="1" max="100000" step="1">
+            </label>
+          </fieldset>
+
+          <details class="cfg-windows" id="windows-fields" hidden>
+            <summary>Ядра, виртуальные машины и доступ Windows</summary>
+            <fieldset class="cfg-fields">
+              <legend class="cfg-visually-hidden">Лицензирование Windows Server</legend>
+              <label>База расчёта
+                <select name="windows_basis">
+                  <option value="">Уточнить</option><option value="physical">Физические ядра</option>
+                  <option value="virtual">Виртуальные машины</option>
+                </select>
+              </label>
+              <label>Установлено CPU
+                <input name="cpu_sockets" type="number" min="1" max="64" step="1">
+              </label>
+              <label>Физических ядер на CPU
+                <input name="cores_per_cpu" type="number" min="1" max="512" step="1">
+              </label>
+              <label>ВМ с Windows, шт.
+                <input name="windows_vms" type="number" min="0" max="1000" step="1">
+              </label>
+              <label>Роль физического Windows-хоста
+                <select name="windows_host_role">
+                  <option value="">Уточнить</option><option value="management">Только управление ВМ</option>
+                  <option value="workload">Выполняет рабочую нагрузку</option>
+                </select>
+              </label>
+              <label>Тип CAL
+                <select name="access_type">
+                  <option value="">Уточнить</option><option value="user">На пользователя</option>
+                  <option value="device">На устройство</option>
+                </select>
+              </label>
+              <label>Пользователей или устройств
+                <input name="access_count" type="number" min="1" max="100000" step="1">
+              </label>
+              <label>Удалённый рабочий стол (RDS)
+                <select name="rds">
+                  <option value="">Уточнить</option><option value="true">Требуется</option><option value="false">Не требуется</option>
+                </select>
+              </label>
+            </fieldset>
+          </details>
+
+          <fieldset class="cfg-fields cfg-addons">
+            <legend>Дополнения</legend>
+            <label class="cfg-checkbox"><input name="backup" type="checkbox"> Резервное копирование</label>
+            <label class="cfg-checkbox"><input name="support" type="checkbox"> Техническая поддержка ПО</label>
+            <label id="backup-volume" hidden>Объём исходных данных, ГБ
+              <input name="backup_gb" type="number" min="0.000001" max="100000000" step="any" inputmode="decimal">
+            </label>
+            <label class="cfg-checkbox cfg-field-wide">
+              <input name="review_required" type="checkbox" aria-describedby="review-hint">
+              В ТЗ есть условия для ручной сверки
+            </label>
+            <p id="review-hint" class="cfg-hint cfg-field-wide">Отметьте, если нужное условие осталось за пределами формы.</p>
+          </fieldset>
+          <button class="cfg-primary" type="submit">Подобрать варианты</button>
+        </form>
+
+        <section id="result-panel" class="cfg-panel" aria-labelledby="result-heading" hidden>
+          <div class="cfg-panel-heading">
+            <h2 id="result-heading" tabindex="-1">Варианты комплекта</h2>
+            <span id="variant-count" class="cfg-hint"></span>
+          </div>
+          <div id="variant-list" class="cfg-variant-list" aria-label="Варианты"></div>
+          <form id="selection-form" action="/api/configurator/validate" method="post" aria-labelledby="selection-heading">
+            <h3 id="selection-heading">Выбранные позиции</h3>
+            <div id="selected-offers"></div>
+            <div class="cfg-actions">
+              <button type="submit" class="cfg-secondary">Проверить выбранные позиции</button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <aside class="cfg-summary" aria-labelledby="summary-heading">
+        <header class="cfg-summary-header">
+          <h2 id="summary-heading">Проверка комплекта</h2>
+          <p id="check-intro">После подбора здесь появятся факты по артикулам, конфликты и вопросы для уточнения.</p>
+          <div id="config-status" hidden></div>
+        </header>
+        <div id="check-body" class="cfg-summary-body" hidden>
+          <ul id="check-list" class="cfg-check-list"></ul>
+          <div class="cfg-cost" id="cost"></div>
+          <div class="cfg-actions cfg-handoff">
+            <button type="button" id="share-button" class="cfg-secondary">Получить ссылку</button>
+            <button type="button" id="quote-button" class="cfg-primary" hidden>Подготовить запрос КП</button>
+          </div>
+          <div id="share-result" class="cfg-transfer" hidden>
+            <label for="share-link">Ссылка на выбранные позиции и параметры</label>
+            <input type="url" id="share-link" readonly>
+            <button type="button" id="copy-link" class="cfg-link-button">Скопировать ссылку</button>
+          </div>
+          <div id="quote-result" class="cfg-transfer" hidden>
+            <label for="quote-text">Черновик для менеджера</label>
+            <textarea id="quote-text" rows="5" readonly></textarea>
+            <div class="cfg-actions">
+              <button type="button" id="copy-quote" class="cfg-link-button">Скопировать состав</button>
+              <a id="open-quote" class="cfg-secondary" target="_blank" rel="noopener noreferrer">Открыть Softline B2B</a>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+    <p id="config-notice" class="cfg-notice" role="status" tabindex="-1"></p>
+  </main>
+</body>
+</html>
