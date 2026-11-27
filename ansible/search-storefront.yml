@@ -34,9 +34,9 @@
       delegate_to: localhost
       register: archive
     - block:
-        - name: Archive only committed application code
+        - name: Archive committed application code and migrations
           ansible.builtin.command:
-            argv: [git, archive, --format=tar.gz, --prefix=searchapp/, -o, "{{ archive.path }}", "{{ revision.stdout }}:search/searchapp"]
+            argv: [git, archive, --format=tar.gz, -o, "{{ archive.path }}", "{{ revision.stdout }}:search", searchapp, migrations]
           args:
             chdir: "{{ repo }}"
           delegate_to: localhost

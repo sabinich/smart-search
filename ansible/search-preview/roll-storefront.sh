@@ -10,6 +10,10 @@ sha=${2:?supply source archive checksum}
 [[ "$rev" =~ ^[0-9a-f]{40}$ && "$sha" =~ ^[0-9a-f]{64}$ && -f "$release/active" ]]
 exec 8>"$release/.install.lock"
 flock 8
+if [[ ${3:-} == --refresh ]] && ! grep -Fqx "$rev $sha" "$release/storefront-revision"; then
+    echo 'Storefront revision changed; retry catalog reload with the current revision.' >&2
+    exit 1
+fi
 if [[ ${3:-} == --deploy ]]; then
     read -r current _ < "$release/storefront-revision"
     [[ "$current" == "${4:?expected live revision}" ]] || { echo "Live revision changed during delivery" >&2; exit 1; }
@@ -29,7 +33,7 @@ cp "$basefile" "$slot/before.service.yml"
 cp "$conf" "$slot/before.nginx"
 mkdir "$slot/context"
 tar -xzf "$update/source.tar.gz" -C "$slot/context"
-chmod -R a+rX "$slot/context/searchapp"
+chmod -R a+rX "$slot/context/searchapp" "$slot/context/migrations"
 cat > "$slot/context/Dockerfile" <<'DOCKER'
 FROM softline-search:preview-20261127
 USER root
@@ -41,6 +45,7 @@ RUN pip install --no-cache-dir --disable-pip-version-check --no-deps --target /o
     opentelemetry-api==1.45.2 truststore==0.10.5 attrs==26.1.0
 USER 65532
 COPY searchapp/ /opt/smart-search/searchapp/
+COPY migrations/ /opt/smart-search/migrations/
 DOCKER
 docker build --network host --pull=false --tag "$tag" "$slot/context"
 python3 - "$slot" "$tag" "$standby" <<'PY'
@@ -104,6 +109,11 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
+# Additive migrations run on the candidate while the previous release still serves traffic.
+# A failed migration rolls back before any upstream is changed.
+if [[ ${3:-} != --refresh ]]; then
+    "${temp[@]}" run --rm --no-deps -T -e "PGOPTIONS=-c lock_timeout=5s" "$standby" python -m searchapp.cli migrate
+fi
 "${temp[@]}" up -d --no-deps "$standby"
 ready "$standby"
 switch_proxy "$slot/before.nginx" "$slot/standby.nginx"

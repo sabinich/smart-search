@@ -25,6 +25,9 @@ def main():
     commands.add_parser("migrate")
     importer = commands.add_parser("import")
     importer.add_argument("feed", type=Path)
+    importer.add_argument("--mode", choices=("snapshot", "upsert"), default="snapshot",
+                          help="Snapshot replaces missing offers from this source; upsert keeps them")
+    importer.add_argument("--source-key", default="softline")
     embed = commands.add_parser("embed")
     embed.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     embed.add_argument("--batch-size", type=int, default=64)
@@ -82,7 +85,7 @@ def main():
             migrate(conn)
             output = {"status": "migrated"}
         elif args.command == "import":
-            output = import_catalog(conn, args.feed)
+            output = import_catalog(conn, args.feed, source_key=args.source_key, mode=args.mode)
         elif args.command == "embed":
             if not settings.model_path or args.batch_size < 1 or (args.limit is not None and args.limit < 1):
                 parser.error("Configure SOFTLINE_MODEL_PATH and use positive batch sizes and limits")
@@ -118,6 +121,12 @@ def main():
                 output["status"] = "published" if publish_basket_report(conn, report) else "unchanged"
         else:
             output = {"snapshot": conn.execute("SELECT * FROM catalog_snapshots ORDER BY imported_at DESC LIMIT 1").fetchone(),
+                      "sources": conn.execute("""
+                          SELECT s.source_key, i.mode, i.sha256, i.source_date,
+                            (SELECT count(*) FROM catalog_offers o WHERE o.source_key=s.source_key) AS catalog_offers
+                          FROM catalog_sources s LEFT JOIN catalog_source_imports i ON s.current_import_id=i.import_id
+                          ORDER BY s.source_key
+                      """).fetchall(),
                       "vectors": conn.execute("""
                           SELECT model_id,count(*) FILTER (WHERE d.has_available AND v.text_hash=d.text_hash) AS current,
                               count(*) AS stored FROM search_vectors v JOIN search_documents d USING (doc_key)

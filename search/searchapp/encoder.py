@@ -2,23 +2,33 @@ from pathlib import Path
 
 
 class Encoder:
-    def __init__(self, path: Path, device: str = "cpu", threads: int = 2):
-        import torch
-        from transformers import AutoModel, AutoTokenizer
-
+    def __init__(self, path: Path, device: str = "cpu", threads: int = 2, *, lazy=False):
         revision = (path / "REVISION").read_text(encoding="utf-8").strip()
         if len(revision) != 40 or any(char not in "0123456789abcdef" for char in revision):
             raise ValueError("Missing a valid model revision")
         self.model_id = f"e5-small:{revision}:mean128-v1"
-        self.device = torch.device(device)
+        self.path = path
+        self.device_name = device
+        self.threads = threads
+        self.model = None
+        if not lazy:
+            self._load()
+
+    def _load(self):
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+
+        self.device = torch.device(self.device_name)
         self.torch = torch
-        torch.set_num_threads(threads)
-        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
-        self.model = AutoModel.from_pretrained(path, local_files_only=True, use_safetensors=True).eval().to(self.device)
+        torch.set_num_threads(self.threads)
+        self.tokenizer = AutoTokenizer.from_pretrained(self.path, local_files_only=True)
+        self.model = AutoModel.from_pretrained(self.path, local_files_only=True, use_safetensors=True).eval().to(self.device)
         if self.model.config.hidden_size != 384:
             raise ValueError("The search index requires 384 dimensions")
 
     def encode(self, texts, *, query=False):
+        if self.model is None:
+            self._load()
         prefix = "query: " if query else "passage: "
         inputs = self.tokenizer([prefix + text for text in texts], max_length=128,
                                 padding=True, truncation=True, return_tensors="pt").to(self.device)
@@ -33,18 +43,25 @@ def vector_literal(vector):
     return "[" + ",".join(f"{value:.8g}" for value in vector) + "]"
 
 
-def refresh_vectors(conn, encoder, *, batch_size, limit=None, on_batch=None):
+def refresh_vectors(conn, encoder, *, batch_size, limit=None, on_batch=None, atomic=False, source_key=None):
+    scope = ""
+    source_args = ()
+    if source_key is not None:
+        scope = """ AND EXISTS (SELECT 1 FROM catalog_offers o
+                                 WHERE o.doc_key = d.doc_key AND o.source_key = %s)"""
+        source_args = (source_key,)
     position = ""
     attempted = written = 0
     while limit is None or attempted < limit:
         count = batch_size if limit is None else min(batch_size, limit - attempted)
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             SELECT d.doc_key,d.document_text,d.text_hash FROM search_documents d
             LEFT JOIN search_vectors v ON v.doc_key=d.doc_key AND v.model_id=%s AND v.text_hash=d.text_hash
-            WHERE d.has_available AND d.doc_key > %s AND v.doc_key IS NULL
+            WHERE d.has_available AND d.doc_key > %s AND v.doc_key IS NULL {scope}
             ORDER BY d.doc_key LIMIT %s
-        """, (encoder.model_id, position, count)).fetchall()
-        conn.commit()
+        """, (encoder.model_id, position, *source_args, count)).fetchall()
+        if not atomic:
+            conn.commit()
         if not rows:
             break
         vectors = encoder.encode([row["document_text"] for row in rows])
@@ -62,10 +79,10 @@ def refresh_vectors(conn, encoder, *, batch_size, limit=None, on_batch=None):
         position = rows[-1]["doc_key"]
         if on_batch:
             on_batch(attempted, written)
-    missing = conn.execute("""
+    missing = conn.execute(f"""
         SELECT count(*) AS missing FROM search_documents d
-        WHERE d.has_available AND NOT EXISTS (
+        WHERE d.has_available {scope} AND NOT EXISTS (
             SELECT 1 FROM search_vectors v WHERE v.doc_key=d.doc_key AND v.model_id=%s AND v.text_hash=d.text_hash
         )
-    """, (encoder.model_id,)).fetchone()["missing"]
+    """, (*source_args, encoder.model_id)).fetchone()["missing"]
     return {"processed": written, "skipped": attempted - written, "missing_current": missing}
