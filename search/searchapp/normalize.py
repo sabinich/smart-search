@@ -488,13 +488,9 @@ def composed_variant_terms(query, known_terms, doc_count=None, nearby=None):
 
         ranked = []
         for mapped in variants:
-            canonical = _typo_canonical((mapped,))
-            if not canonical:
-                continue
-            target = text_key(canonical).split()[0]
-            if target not in known:
-                continue
-            ranked.append((-counts.get(target, 0), target))
+            target = reviewed_target(mapped)
+            if target and target in known:
+                ranked.append((-counts.get(target, 0), target))
         if ranked:
             replacements[word] = min(ranked)[1]
     return " ".join(replacements.get(word, word) for word in words) if replacements else ""

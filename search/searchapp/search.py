@@ -20,7 +20,7 @@ from .hardware_purposes import purpose_topics
 from .hardware_specs import conflicting_screen_sizes, parse_requested_specs
 from .hardware_topics import HARDWARE_TOPICS, hardware_request, hardware_subject, typed_purchase_topic
 from .model_diversity import diversify
-from .normalize import Recovery, compact_query, composed_variant_terms, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, reviewed_target, structured_code, text_key, tokens
+from .normalize import Recovery, compact_query, composed_variant_terms, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, structured_code, text_key, tokens
 from .offer_retrieval import OfferDemand, demand_topic, offer_demand
 from .offers import ELIGIBLE as _ELIGIBLE, OFFER_COLUMNS as _OFFER_COLUMNS
 from .offers import OFFER_FILTERS, category_scope, family_counts, list_values, public_offer
@@ -767,7 +767,8 @@ def _recover(conn, query, intent, params, filters, *, missing, deadline):
             break
         alternate, _ = prepare_intent(conn, interpret(candidate.query))
         resolved = effective_filters(alternate, filters)
-        if alternate.filters != intent.filters or resolved is None:
+        if resolved is None or (alternate.filters != intent.filters
+                                and candidate.method != "keyboard_layout_typo"):
             continue
         repaired = search_parameters(conn, alternate, resolved, inventory=params["inventory"])
         term = _shopper_term(repaired["term"])
@@ -831,8 +832,6 @@ def _layout_term(conn, term):
     for word in tuple(probes):
         for candidate in layout_candidates(word):
             probes.add(candidate.query)
-            if target := reviewed_target(candidate.query):
-                probes.add(target)
     if not probes:
         return term
     rows = conn.execute(
