@@ -10,6 +10,12 @@
   font: 1rem / 1.5 "Segoe UI", system-ui, sans-serif;
 }
 .search-page *, .search-page *::before, .search-page *::after { box-sizing: border-box; }
+/* The standalone assistant has its own place below search results, including on touch screens. */
+.search-page > pixel-assistant[position] {
+  position: relative;
+  inset: auto;
+  margin: 1rem clamp(1rem, 5vw, 4rem);
+}
 .search-page .shell { width: min(100% - 3rem, 76rem); margin-inline: auto; }
 .search-page .site-header { background: #fff; border-bottom: 1px solid #dbe6e7; }
 .search-page .header-inner {

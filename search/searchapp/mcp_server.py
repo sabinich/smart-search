@@ -15,7 +15,7 @@ import anyio
 from pydantic import BaseModel, Field
 
 from .normalize import interpret, text_key
-from .search import effective_filters, search, search_parameters
+from .search import effective_filters, search_parameters
 from .suggestions import complete
 
 try:
@@ -36,6 +36,8 @@ class RuntimeState(Protocol):
     settings: Any
     offer_index: Any
 
+    def search_for_agent(self, query, filters, limit, answer): ...
+
 
 class OfferCard(BaseModel):
     offer_id: str
@@ -48,6 +50,8 @@ class OfferCard(BaseModel):
     license_type: str | None = None
     url: str | None = None
     score: float | None = None
+    reason: str | None = None
+    evidence_url: str | None = None
 
 
 class Guidance(BaseModel):
@@ -61,6 +65,8 @@ class SearchAnswer(BaseModel):
     status: str
     reason: str | None = None
     route: str | None = None
+    dialog_complete: bool = False
+    related_only: bool = False
     cards: list[OfferCard] = Field(default_factory=list)
     alternatives: list[OfferCard] = Field(default_factory=list)
     guidance: Guidance | None = None
@@ -114,7 +120,7 @@ def _card(row: dict[str, Any]) -> OfferCard:
         available=row.get("availability") if row.get("availability") is not None else row.get("available"),
         license_type=row.get("license_type"),
         url=row.get("url"),
-        score=row.get("score"),
+        score=row.get("score"), reason=row.get("reason"), evidence_url=row.get("evidence_url"),
     )
 
 
@@ -137,16 +143,11 @@ async def search_catalog_impl(
     license_type: str | None = None,
     kind: str | None = None,
     available: bool | None = None,
+    answer: str | None = None,
 ) -> SearchAnswer:
     filters = _filters(vendor, category_id, license_type, kind, available)
 
-    def run():
-        with state.pool.connection() as conn:
-            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            return search(conn, query, filters, limit, None, state.semantic, state.settings,
-                          offer_index=getattr(state, "offer_index", None))
-
-    result = await anyio.to_thread.run_sync(run)
+    result = await anyio.to_thread.run_sync(state.search_for_agent, query, filters, limit, answer)
     return SearchAnswer(
         query=str(result.get("query") or query),
         status=str(result.get("status") or "no_match"),
@@ -155,6 +156,7 @@ async def search_catalog_impl(
         cards=[_card(dict(row)) for row in result.get("primary") or []],
         alternatives=[_card(dict(row)) for row in result.get("alternatives") or []],
         guidance=_guidance(result.get("guidance")),
+        related_only=bool(result.get("related_only")), dialog_complete=bool(result.get("dialog_complete")),
         search_id=result.get("search_id"),
     )
 
@@ -238,10 +240,11 @@ def create_mcp_server(get_state):
         license_type: Annotated[str | None, Field(max_length=96)] = None,
         kind: Annotated[str | None, Field(pattern=r"^(software|hardware)$")] = None,
         available: bool | None = None,
+        answer: Annotated[str | None, Field(max_length=160)] = None,
     ) -> SearchAnswer:
         return await search_catalog_impl(get_state(), query, limit=limit, vendor=vendor,
                                          category_id=category_id, license_type=license_type,
-                                         kind=kind, available=available)
+                                         kind=kind, available=available, answer=answer)
 
     @server.tool(name="get_offer", description="Return published facts for one catalog offer by its identifier.")
     async def get_offer(offer_id: Annotated[str, Field(min_length=1, max_length=256)]) -> OfferDetail:
@@ -266,8 +269,7 @@ def create_mcp_server(get_state):
 def streamable_asgi(server, host=None):
     """Expose the endpoint at /mcp without session stickiness.
 
-    The app is mounted at the host root after every other route, so the SDK
-    default path /mcp stays public while earlier FastAPI routes win first.
+    The host forwards the exact /mcp path to the SDK router.
     """
     host = host or os.getenv("SOFTLINE_MCP_HOST", "127.0.0.1")
     hosts = [host, f"{host}:*", "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]

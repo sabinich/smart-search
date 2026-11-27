@@ -4,15 +4,16 @@ import re
 from dataclasses import dataclass
 
 from .normalize import text_key
+from .topics import topics_for
 
 
 _NAMES = {"линукс": "linux", "linux": "linux", "виндовс": "windows", "виндоус": "windows",
           "windows": "windows", "macos": "macos", "макос": "macos"}
 _LABEL = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
 _OS = r"(?:" + "|".join(_NAMES) + r")"
-_NEGATED = re.compile(r"\b(?:не\s+(?:(?:на|для|под)\s+)?|кроме\s+|за\s+исключением\s+)(" + _OS + r")\b")
+_NEGATED = re.compile(r"\b(?:не\s+(?:(?:на|для|под)\s+)?|(?:кроме|без|исключая)\s+|за\s+исключением\s+)(" + _OS + r")\b")
 _NAMED = re.compile(r"\b(" + _OS + r")\b")
-_APP = re.compile(r"\b(?:программ\w*|приложени\w*|ассистент\w*|редактор\w*|антивирус\w*|браузер\w*|софт|утилит\w*)\b")
+_APP = re.compile(r"\b(?:программ\w*|приложени\w*|ассистент\w*|помощник\w*|assistant|copilot|редактор\w*|антивирус\w*|браузер\w*|софт|утилит\w*)\b")
 _EQUIPMENT = re.compile(r"\b(?:ноутбук\w*|монитор\w*|принтер\w*|видеокарт\w*|системн\w* блок\w*)\b")
 
 
@@ -28,10 +29,10 @@ class PlatformChoice:
 def desktop_platform(query, answer, filters):
     source = text_key(query)
     detail = text_key(answer or "")
-    if not _APP.search(source) or _EQUIPMENT.search(source) or filters.get("kind") == "hardware":
+    if _EQUIPMENT.search(source) or filters.get("kind") == "hardware":
         return None
     excluded = {_NAMES[v] for v in _NEGATED.findall(source + " " + detail)}
-    if not excluded:
+    if not excluded or (not _APP.search(source) and not topics_for(source)[0]):
         return None
     base, detail = (_NEGATED.sub(" ", value) for value in (source, detail))
     host = filters.get("platform")
@@ -40,9 +41,6 @@ def desktop_platform(query, answer, filters):
     named = {_NAMES[v] for v in _NAMED.findall(base + " " + detail)}
     if not allowed or named - allowed:
         return PlatformChoice("", (), "Указанные условия по операционной системе противоречат друг другу. Какое условие изменить?", conflict=True)
-    if not named and not host:
-        choices = tuple(label for key, label in _LABEL.items() if key in allowed)
-        return PlatformChoice("", (), "На какой операционной системе будет работать программа?", choices)
     # Keep product names and all non-platform conditions for the next lookup.
     # Positive requirements are enforced by the existing SKU-level platform filter.
     cleaned = re.sub(r"\(\s*\)", " ", base)

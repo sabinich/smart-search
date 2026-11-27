@@ -10,6 +10,10 @@ sha=${2:?supply source archive checksum}
 [[ "$rev" =~ ^[0-9a-f]{40}$ && "$sha" =~ ^[0-9a-f]{64}$ && -f "$release/active" ]]
 exec 8>"$release/.install.lock"
 flock 8
+if [[ ${3:-} == --deploy ]]; then
+    read -r current _ < "$release/storefront-revision"
+    [[ "$current" == "${4:?expected live revision}" ]] || { echo "Live revision changed during delivery" >&2; exit 1; }
+fi
 update="$release/updates/$rev"
 tag="softline-search:storefront-${rev:0:12}"
 standby="softline-standby-${rev:0:12}"

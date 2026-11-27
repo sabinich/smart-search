@@ -334,7 +334,7 @@ test("follow-up answers keep the original query, scoped filters, and question re
     assert.equal(await page.getByRole("button", { name: "Уточнить запрос", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "Проверить условия витрины", exact: true }).count(), 1);
     assert.equal(await page.locator(".slw-question").textContent(), assisted ? "Для скольких сотрудников нужна лицензия?"
-      : "Укажите название, производителя, артикул или задачу для подбора.");
+      : "Не нашли подходящих предложений. Укажите название, производителя, артикул или задачу для подбора.");
     assert.equal(await answer.getAttribute("maxlength"), "160");
     const send = page.getByRole("button", { name: "Найти с уточнением", exact: true });
     await answer.fill("   ");
@@ -344,7 +344,7 @@ test("follow-up answers keep the original query, scoped filters, and question re
     await answer.press("Enter");
     await page.getByRole("heading", { name: "Результат уточнения", exact: true }).waitFor();
     assert.equal(await input.inputValue(), query);
-    assert.ok((await page.locator(".slw-request").textContent()).includes(query));
+    assert.ok((await page.locator(".slw-request").first().textContent()).includes(query));
     assert.deepEqual(searches.at(-1), { query, filters, limit: 10, answer: "На 15 сотрудников",
       previous_search_id: receipt, ...(assisted ? { assist: true } : {}) });
     if (assisted) {
@@ -539,4 +539,23 @@ test("slow catalog request preserves the draft and gives an independent route to
   await page.getByText("На какой системе будет работать программа?").waitFor();
   assert.equal(await shop.count(), 0);
   assert.equal(attempts, 2);
+});
+
+test("an unsuccessful answer closes the dialog and lets the buyer edit the original query", async (t) => {
+  const { page, input, submit } = await storefront(t, (route, endpoint) => {
+    if (endpoint !== "search") return route.fulfill({ json: { suggestions: [] } });
+    const { answer } = route.request().postDataJSON();
+    return route.fulfill({ json: answer
+      ? { status: "no_match", reason: "no_eligible_offers", dialog_complete: true, primary: [] }
+      : { status: "clarify", guidance: { follow_up: true, question: "Какой разъём нужен?" }, primary: [] } });
+  });
+  await submit("Кабель для крейдла");
+  const answer = page.getByRole("textbox", { name: "Ваше уточнение", exact: true });
+  await answer.fill("фирменный 12-контактный");
+  await answer.press("Enter");
+  await page.getByRole("heading", { name: "Подходящих предложений не найдено" }).waitFor();
+  assert.equal(await answer.count(), 0);
+  assert.match(await page.locator(".slw-request").textContent(), /фирменный 12-контактный/);
+  await page.getByRole("button", { name: "Изменить запрос", exact: true }).tap();
+  assert.equal(await input.evaluate(el => el.getRootNode().activeElement === el), true);
 });

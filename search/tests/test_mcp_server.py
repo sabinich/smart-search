@@ -43,11 +43,11 @@ def state(row=None):
                            offer_index=None)
 
 
-def test_search_catalog_maps_ranked_cards(monkeypatch):
+def test_search_catalog_maps_ranked_cards():
     captured = {}
 
-    def fake_search(conn, query, filters, limit, mode, semantic, settings, *, offer_index=None):
-        captured.update(query=query, filters=filters, limit=limit, mode=mode, offer_index=offer_index)
+    def fake_search(query, filters, limit, answer):
+        captured.update(query=query, filters=filters, limit=limit, answer=answer)
         return {
             "query": query, "status": "ok", "reason": "catalog_match", "route": "lexical",
             "primary": [{"offer_id": "demo-1", "title": "Клавиатура Пример К45", "vendor": "Пример",
@@ -59,9 +59,10 @@ def test_search_catalog_maps_ranked_cards(monkeypatch):
             "search_id": "abc",
         }
 
-    monkeypatch.setattr(mcp_server, "search", fake_search)
+    runtime = state()
+    runtime.search_for_agent = fake_search
     answer = asyncio.run(mcp_server.search_catalog_impl(
-        state(), "клавиатура", limit=8, vendor="Пример", kind="hardware", available=True))
+        runtime, "клавиатура", limit=8, vendor="Пример", kind="hardware", available=True))
 
     assert captured["filters"] == {"vendor": "пример", "kind": "hardware", "available": True}
     assert captured["limit"] == 8
@@ -146,7 +147,7 @@ def test_streamable_http_exposes_tools():
         assert "DEMO" in read_payload["result"]["contents"][0]["text"]
 
 
-def test_app_routes_are_registered_before_mcp_mount(monkeypatch):
+def test_mcp_only_owns_its_public_endpoint(monkeypatch):
     from starlette.routing import Mount
 
     from searchapp.api import create_app
@@ -154,13 +155,8 @@ def test_app_routes_are_registered_before_mcp_mount(monkeypatch):
 
     monkeypatch.setenv("SOFTLINE_DSN", "postgresql://demo:demo@127.0.0.1:1/demo")
     app = create_app(Settings.from_env())
-    mounts = [index for index, route in enumerate(app.routes) if isinstance(route, Mount)]
-    root_mounts = [index for index, route in enumerate(app.routes)
-                   if isinstance(route, Mount) and route.path in ("", "/")]
-    root_routes = [index for index, route in enumerate(app.routes)
-                   if getattr(route, "path", None) == "/" and not isinstance(route, Mount)]
-    assert mounts and root_mounts and root_routes
-    assert min(root_routes) < min(root_mounts)
+    assert any(getattr(route, "name", None) == "mcp" and route.path == "/mcp" for route in app.routes)
+    assert not any(isinstance(route, Mount) and route.path in ("", "/") for route in app.routes)
 
 
 def test_llms_full_has_fifty_cards():
