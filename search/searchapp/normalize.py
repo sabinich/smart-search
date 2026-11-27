@@ -398,6 +398,7 @@ class Intent:
     navigation: str | None = None
     equipment_only: bool = False
     explicit_code: bool = False
+    constraints_only: bool = False
 
 
 def interpret(value: str) -> Intent:
@@ -480,7 +481,9 @@ def interpret(value: str) -> Intent:
         filters.setdefault("license_type", "полная версия")
     if query in {"сервер", "серверы", "купить сервер", "серверное оборудование"}:
         lexical = "сервер"
-    lexical = SPACE.sub(" ", lexical).strip() or query
+    content = SPACE.sub(" ", lexical).strip()
+    constraints_only = bool(filters) and not tokens(content)
+    lexical = content or query
     normalized = lexical
     for pattern, replacement in ALIAS_PATTERNS:
         normalized = pattern.sub(replacement, normalized)
@@ -488,4 +491,4 @@ def interpret(value: str) -> Intent:
         normalized = "microsoft 365"
     accessory = re.search(r"\b(?:опци\w*|шасси|адаптер\w*|платформ\w*)\b|\bсерверн\w+\s+стойк\w*|\bстойк\w*\s+для\s+сервер\w*", query)
     return Intent(query, lexical, normalized if normalized != lexical else None, kind, filters, code,
-                  equipment_only=kind == "hardware" and not accessory, explicit_code=explicit_code)
+                  equipment_only=kind == "hardware" and not accessory, explicit_code=explicit_code, constraints_only=constraints_only)

@@ -49,12 +49,12 @@
     ["suggestions", "Подсказки к запросу"],
   ];
   const taskQueries = [
-    ["hardware", "Серверы", "сервер"],
-    ["software", "Антивирус", "антивирус"],
-    ["software", "Резервное копирование", "резервное копирование"],
-    ["hardware", "Ноутбуки", "ноутбук"],
-    ["hardware", "Коммутаторы", "коммутатор"],
-    ["software", "Astra Linux", "Astra Linux"],
+    ["hardware", "Серверы", "servers"],
+    ["software", "Антивирус для организации", "antivirus"],
+    ["software", "Резервное копирование", "backup"],
+    ["hardware", "Ноутбуки", "laptops"],
+    ["hardware", "Коммутаторы", "switches"],
+    ["software", "Astra Linux", "astra-linux"],
   ];
   const kindLabels = { hardware: "Оборудование", software: "ПО" };
   const discoveryLabels = { popular: "Популярные товары", catalog: "Из каталога", personalized: "Подборка для вас" };
@@ -362,7 +362,12 @@
     const scoped = hostFilters.kind ? taskQueries.filter(([kind]) => kind === hostFilters.kind) : taskQueries;
     helperList.replaceChildren(...scoped.map(([, label, value]) => {
       const choice = button(label, "slw-button slw-outline");
-      choice.addEventListener("click", () => applyGuidedQuery(value));
+      choice.addEventListener("click", () => {
+        const draft = query.value.trim();
+        const original = { query: draft };
+        const request = { ...original, original, task: value, taskLabel: label };
+        void search(request);
+      });
       const row = node("li");
       row.append(choice);
       return row;
@@ -445,7 +450,7 @@
         const response = await fetch(endpoint("suggestions"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ query: draft, filters }),
+          body: JSON.stringify({ query: draft, filters, task: currentSearch?.task }),
           signal: controller.signal,
           credentials: "omit",
           cache: "no-store",
@@ -488,7 +493,8 @@
   function chooseQuery(value, categoryId) {
     const draft = query.value.trim();
     const selected = Boolean(draft && draft !== value);
-    const request = { query: value, original: { query: draft || value }, selected, categoryId };
+    const { task, taskLabel } = currentSearch ?? {};
+    const request = { query: value, original: { query: draft || value }, selected, categoryId, task, taskLabel };
     setInputs(request);
     query.focus();
     void search(request);
@@ -770,6 +776,7 @@
       try {
         const payload = { query: request.query, filters, refinements: localFilters, offset, limit: variantPageSize };
         if (request.answer) payload.answer = request.answer;
+        if (request.task) payload.task = request.task;
         if (inventory === "quote") payload.inventory = inventory;
         if (searchId) payload.search_id = searchId;
         const response = await fetch(endpoint("families/" + encodeURIComponent(id) + "/offers"), {
@@ -853,36 +860,18 @@
   }
 
   function runReplacement(value, request, categoryId) {
-    const replacement = { query: value, original: request.original, selected: true, clarificationSelected: true, categoryId };
+    const { task, taskLabel } = request;
+    const replacement = { query: value, original: request.original, selected: true, clarificationSelected: true, categoryId, task, taskLabel };
     setInputs(replacement);
     query.focus();
     void search(replacement);
   }
 
-  function applyGuidedQuery(value, request) {
-    const draft = query.value.trim() || request?.query || "";
-    const original = draft.toLocaleLowerCase("ru-RU");
-    const proposed = value.toLocaleLowerCase("ru-RU");
-    const containsDraft = proposed === original || proposed.endsWith(" " + original);
-    if (!draft || (containsDraft && (!request || draft === request.query))) {
-      if (request) runReplacement(value, request);
-      else chooseQuery(value);
-      return;
-    }
-
-    let combined = draft;
-    if (containsDraft) combined = value;
-    else if (!original.endsWith(" " + proposed)) combined += " " + value;
-    if (combined.length <= query.maxLength) {
-      setInputs({ query: combined });
-      draftFeedback.textContent = "Уточнение добавлено. Проверьте запрос и нажмите «Найти».";
-    } else {
-      setInputs({ query: draft });
-      draftFeedback.textContent = "Уточнение не помещается. Сократите запрос в строке поиска.";
-    }
+  function guidanceIsCurrent(request) {
+    if (query.value.trim() === request.query) return true;
+    draftFeedback.textContent = "Запрос изменился. Нажмите «Найти», чтобы получить новое уточнение.";
     query.focus();
-    query.setSelectionRange(query.value.length, query.value.length);
-    closeSuggestions();
+    return false;
   }
 
   function assistantTarget() {
@@ -919,7 +908,7 @@
   }
 
   function submitChoice(value, request, data, limit, action) {
-    if (query.value.trim() !== request.query) return applyGuidedQuery(value, request);
+    if (!guidanceIsCurrent(request)) return;
     const answer = combinedAnswer(request, value);
     if (!answer) {
       draftFeedback.textContent = "Уточнения не помещаются. Объедините условия в строке поиска.";
@@ -958,7 +947,7 @@
         input.reportValidity();
         return;
       }
-      if (query.value.trim() !== request.query) return applyGuidedQuery(detail, request);
+      if (!guidanceIsCurrent(request)) return;
       const previousId = isSearchId(data.search_id) ? data.search_id : undefined;
       void search(request, { limit, assist: data.assist?.available === true, action: submit, followUp: { answer, previousId } });
     });
@@ -996,10 +985,8 @@
           query.focus();
         } else if (action === "select" && !request.answer && query.value.trim() === request.query) {
           if (!activeRequest && request === currentSearch) runReplacement(value, request);
-        } else if (action === "answer" || action === "select") {
-          submitChoice(value, request, data, limit, choice);
         } else {
-          applyGuidedQuery(value, request);
+          submitChoice(value, request, data, limit, choice);
         }
       });
       const row = node("li");
@@ -1132,8 +1119,30 @@
     const submitted = node("p", "slw-request");
     submitted.append(node("span", "", "Исходный запрос: "), node("bdi", "", request.original.query));
     if (request.answer) submitted.append(" · Ваше уточнение: ", node("bdi", "", request.answer));
-    summary.append(submitted);
-    if (data.related_only) {
+    if (request.original.query || request.answer) summary.append(submitted);
+    if (request.task) {
+      const selected = node("div", "slw-summary-actions");
+      selected.append(node("p", "slw-request", "Подбор: " + request.taskLabel));
+      const clear = button("Снять подбор", "slw-button slw-subtle");
+      clear.addEventListener("click", () => {
+        const value = query.value.trim();
+        const original = { query: value };
+        if (value) void search({ ...original, original });
+        else {
+          currentSearch = undefined;
+          disposeResults();
+          results.replaceChildren();
+          status.textContent = "";
+          helper.open = true;
+          query.focus();
+        }
+      });
+      selected.append(clear);
+      summary.append(selected);
+    }
+    if (typeof data.selection_note === "string" && data.selection_note.trim()) {
+      summary.append(node("p", "slw-reason", data.selection_note.trim()));
+    } else if (data.related_only) {
       summary.append(node("p", "slw-reason", "В точности такого продукта у нас нет, но, возможно, Вас заинтересуют похожие решения."));
     }
     if (request.selected) {
@@ -1150,7 +1159,8 @@
     }
     if (typeof data.correction?.query === "string" && data.correction.query.trim()) {
       const correction = node("p", "slw-request slw-correction");
-      correction.append("Показаны результаты по запросу «", node("bdi", "", data.correction.query.trim()), "»");
+      correction.append("Возможно, вы имели в виду «", node("bdi", "", data.correction.query.trim()),
+        "». Показаны результаты по этому запросу.");
       summary.append(correction);
     }
     const guided = !data.dialog_complete && showGuidance(summary, data, request, filters, limit);
@@ -1159,7 +1169,7 @@
       if (categories) summary.append(categories);
     }
     const suggestions = !guided && Array.isArray(data.suggestions) ? data.suggestions.map(suggestionText).filter(Boolean) : [];
-    if (!data.related_only && !followUp && (!guided || data.status === "no_match") && Object.hasOwn(reasonLabels, data.reason)) {
+    if (!data.selection_note && !data.related_only && !followUp && (!guided || data.status === "no_match") && Object.hasOwn(reasonLabels, data.reason)) {
       summary.append(node("p", "slw-reason", reasonLabels[data.reason]));
     }
     const actions = node("div", "slw-summary-actions");
@@ -1242,7 +1252,9 @@
             row.append(node("p", "slw-empty", item));
           } else {
             const suggestion = button(item, "slw-button slw-outline");
-            suggestion.addEventListener("click", () => applyGuidedQuery(item, request));
+            suggestion.addEventListener("click", () => {
+              if (guidanceIsCurrent(request)) runReplacement(item, request);
+            });
             row.append(suggestion);
           }
           list.append(row);
@@ -1337,6 +1349,7 @@
       : assist ? "Помощник уточняет поиск…" : "Ищем в каталоге…";
     try {
       const payload = { query: request.query, filters, limit, session_id: sessionId };
+      if (request.task) payload.task = request.task;
       const answer = followUp?.answer ?? request.answer;
       const previousId = followUp ? followUp.previousId : previousSearchId;
       if (request.clarificationSelected) payload.clarification_selected = true;
@@ -1493,13 +1506,14 @@
     event.preventDefault();
     if (composing) return;
     const value = query.value.trim();
-    if (!value) {
+    const { task, taskLabel } = currentSearch ?? {};
+    if (!value && !task) {
       query.setCustomValidity("Введите запрос для поиска.");
       query.reportValidity();
       return;
     }
     const original = { query: value };
-    void search({ ...original, original });
+    void search({ ...original, original, task, taskLabel });
   });
   window.addEventListener("pagehide", sendExitBeacon);
   document.addEventListener("visibilitychange", () => {

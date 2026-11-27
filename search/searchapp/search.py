@@ -834,6 +834,7 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
     inventory = inventory or ("unavailable" if resolved.get("available") is False else "priced")
     default_stock = None if inventory == "quote" else True
     params = {"term": term, "kind": query_kind, "available": resolved.get("available", default_stock),
+              "offer_family": resolved.get("offer_family"),
               "inventory": inventory,
               "prefer_base_license": not (resolved.get("license_type") or re.search(
                   r"\b(?:поддержк\w*|поддержани\w*|продлен\w*|обновлен\w*|продлить|обновить|upgrade|renewal|support)\b",

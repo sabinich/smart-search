@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from searchapp.api import catalog_turn
+from searchapp.api import catalog_turn, task_scope
 from searchapp.category_overview import CategoryOverview
 from searchapp.normalize import interpret
 
@@ -43,3 +43,34 @@ def test_corroborating_offer_text_only_applies_to_the_named_hardware_section():
     assert not sections.match("Linux").exact_section
     mixed = CategoryOverview([dict(category_id="a", name="Шнуры и переходники", kind="hardware")], {})
     assert not mixed.match("шнуры").exact_section
+
+
+def test_transliterated_edit_and_wrong_layout_keep_the_original_budget():
+    index = overview()
+    for raw in ("линус", "linus", "дштгч", "kbyerc", "линyкс"):
+        topic = index.match(raw)
+        assert topic.category_ids == ("a", "b")
+        assert topic.correction(f"{raw} до 15000 рублей") == "Linux до 15000 рублей"
+    for raw in ("Linux", "линукс"):
+        assert index.match(raw).correction(raw) is None
+    for raw in ("артикул LIN-1000", "Kali Linux", "линукс или unix", "ли"):
+        assert index.match(raw) is None
+
+
+def test_task_selection_intersects_host_category_and_preserves_draft(monkeypatch):
+    roots = {"rooms": ["rooms", "70824", "subtype"], "70824": ["70824", "subtype"], "subtype": ["subtype"]}
+    monkeypatch.setattr("searchapp.api.category_scope", lambda conn, ids: [
+        sub for cid in ids for sub in roots.get(cid, [cid])
+    ])
+    query = "Lenovo до 60000 рублей"
+    selected, filters = task_scope(None, "laptops", query, {"category_id": "rooms", "available": True})
+    assert selected == query
+    assert filters == {"kind": "hardware", "category_id": ["70824"], "available": True}
+    assert task_scope(None, "laptops", query, {"category_id": "subtype"})[1]["category_id"] == ["subtype"]
+    assert task_scope(None, "laptops", query, {"category_id": "650"}) == (query, None)
+    assert task_scope(None, "laptops", query, {"kind": "software"}) == (query, None)
+    assert task_scope(None, "laptops", "Нужен товар", {})[0] == "ноутбук"
+
+    for draft in ("Нужен товар до 15000 рублей", "до 15000 рублей"):
+        resolved, scoped = task_scope(None, "laptops", draft, {"max_price": 19000})
+        assert resolved == "ноутбук" and scoped["max_price"] == 15000

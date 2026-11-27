@@ -66,7 +66,7 @@ test("storefront guidance and Keychik adapter in Chromium", async (t) => {
       const body = request.postDataJSON();
       searches.push(body);
       const common = { status: "ok", primary: [], event_tracking: false };
-      if (body.query === subtype || body.query.endsWith(` ${subtype}`)) return route.fulfill({ json: common });
+      if (body.answer === subtype || body.task === "servers") return route.fulfill({ json: common });
       if (body.query === unknown) return route.fulfill({ json: { ...common, status: "no_match", reason: "no_named_offer",
         guidance: { question: "Уточните модель", options: [{ label: "Изменить запрос", action: "edit" }] },
       } });
@@ -109,42 +109,46 @@ test("storefront guidance and Keychik adapter in Chromium", async (t) => {
 
   await load();
   await submit(hardQuery);
-  const before = searches.length;
   await scope.tap();
-  await scope.tap();
-  assert.equal(searches.length, before);
-  assert.equal(await input.inputValue(), `${hardQuery} ${subtype}`);
-  await page.getByText(/Проверьте запрос и нажмите/).waitFor();
-  await input.press("Enter");
   await page.locator('.slw-summary[data-status="ok"]').waitFor();
-  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: `${hardQuery} ${subtype}`, filters, limit: 10 });
+  assert.equal(await input.inputValue(), hardQuery);
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: hardQuery, answer: subtype, assist: false, filters, limit: 10 });
   assert.equal(await help.count(), 0);
 
   await submit("сервер");
   await scope.tap();
   await page.locator('.slw-summary[data-status="ok"]').waitFor();
-  assert.equal(searches.at(-1).query, subtype);
+  assert.equal(searches.at(-1).query, "сервер");
+  assert.equal(searches.at(-1).answer, subtype);
 
   await submit("сервер");
   await input.fill(hardQuery);
   const beforeEdited = searches.length;
   await scope.tap();
+  await page.getByText(/Запрос изменился/).waitFor();
   assert.equal(searches.length, beforeEdited);
-  assert.equal(await input.inputValue(), `${hardQuery} ${subtype}`);
+  assert.equal(await input.inputValue(), hardQuery);
 
   const capped = "Ж".repeat(240);
   await submit(capped);
   await scope.tap();
+  await page.locator('.slw-summary[data-status="ok"]').waitFor();
   assert.equal(await input.inputValue(), capped);
-  await page.getByText(/Уточнение не помещается/).waitFor();
+  assert.equal(searches.at(-1).query, capped);
+  assert.equal(searches.at(-1).answer, subtype);
 
   await input.fill(unknown);
   await input.press("Enter");
   await page.getByRole("button", { name: "Начать подбор по задаче" }).tap();
   const beforeTask = searches.length;
   await page.getByRole("button", { name: "Серверы", exact: true }).tap();
-  assert.equal(searches.length, beforeTask);
-  assert.equal(await input.inputValue(), `${unknown} сервер`);
+  await page.getByText("Подбор: Серверы", { exact: true }).waitFor();
+  assert.equal(searches.length, beforeTask + 1);
+  assert.equal(await input.inputValue(), unknown);
+  assert.deepEqual(searches.at(-1), { session_id: sessionId, query: unknown, task: "servers", filters, limit: 10 });
+  await page.getByRole("button", { name: "Снять подбор", exact: true }).tap();
+  await page.getByRole("button", { name: "Начать подбор по задаче" }).waitFor();
+  assert.equal(searches.at(-1).task, undefined);
 
   await load("missing");
   await submit(hardQuery);

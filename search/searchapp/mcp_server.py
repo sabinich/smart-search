@@ -74,6 +74,8 @@ class SearchAnswer(BaseModel):
     route: str | None = None
     dialog_complete: bool = False
     related_only: bool = False
+    correction: dict[str, str] | None = None
+    selection_note: str | None = None
     cards: list[OfferCard] = Field(default_factory=list)
     alternatives: list[OfferCard] = Field(default_factory=list)
     complements: list[RecommendedOffer] = Field(default_factory=list)
@@ -167,6 +169,8 @@ async def search_catalog_impl(
     result = await anyio.to_thread.run_sync(state.search_for_agent, query, filters, limit, answer)
     return SearchAnswer(
         query=str(result.get("query") or query),
+        correction=result.get("correction"),
+        selection_note=result.get("selection_note"),
         status=str(result.get("status") or "no_match"),
         reason=result.get("reason"),
         route=result.get("route"),

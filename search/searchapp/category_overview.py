@@ -4,9 +4,9 @@ from dataclasses import dataclass
 import re
 
 from .inventory_selection import stem
-from .normalize import one_edit, text_key
+from .normalize import layout_candidates, one_edit, text_key
 from .offers import ELIGIBLE, OFFER_COLUMNS
-from .procurement import same_alias
+from .procurement import alias_key
 from .topics import Topic
 
 
@@ -47,6 +47,15 @@ class Overview(Topic):
     category_ids: tuple = ()
     licenses: tuple = ()
     exact_section: bool = False
+    spelling: tuple[str, str] | None = None
+
+    def correction(self, query):
+        if self.spelling:
+            typed, proposed = self.spelling
+            pattern = r"(?<!\w)" + re.escape(typed).replace("е", "[её]") + r"(?!\w)"
+            if match := re.search(pattern, query, re.IGNORECASE):
+                return query[:match.start()] + proposed + query[match.end():]
+        return None
 
     def parameters(self, params):
         scope = params["category_scope"]
@@ -129,20 +138,50 @@ class CategoryOverview:
             if topic.kind == "hardware" and 1 <= len(label) <= 3 and topic.title_pattern.startswith("^"):
                 self.entries[label].add((topic.category_id, names[topic.category_id], topic.kind, topic.title_pattern))
 
+        self.keywords = {words[0]: alias_key(words[0]) for words in self.entries
+                         if len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4}
+
+    def _recover_keyword(self, word):
+        folded = alias_key(word)
+        aliases = [key for key, form in self.keywords.items() if form == folded]
+        if aliases:
+            return (aliases[0], False) if len(aliases) == 1 else (None, False)
+
+        for candidate in layout_candidates(word):
+            mapped = text_key(candidate.query)
+            key = _words(mapped)
+            if key in self.entries:
+                return key[0], True
+            aliases = [key for key, form in self.keywords.items() if form == alias_key(mapped)]
+            if len(aliases) == 1:
+                return aliases[0], True
+
+        if len(word) >= 5:
+            nearby = [key for key, form in self.keywords.items()
+                      if len(key) >= 5 and (one_edit(word, key)
+                          or (word.isascii() != key.isascii() and one_edit(folded, form)))]
+            if len(nearby) == 1:
+                return nearby[0], True
+        return None, False
+
     def match(self, query):
         literal = text_key(query).strip(" .!?")
         if not re.fullmatch(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}", literal):
             return None
         words = _words(literal)
         choices = self.entries.get(words)
-        if not choices and len(words) == 1 and len(words[0]) >= 4:
-            # Resolve cross-script spelling or a single unambiguous edit in a class name.
-            word = words[0]
-            near = [key for key in self.entries if len(key) == 1 and
-                    ((word.isascii() != key[0].isascii() and same_alias(word, key[0]))
-                     or (len(word) >= 5 and one_edit(word, key[0])))]
-            if len(near) == 1:
-                choices = self.entries[near[0]]
+        spelling = None
+        if not choices and len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4:
+            recovered, show = self._recover_keyword(words[0])
+            if recovered:
+                words = (recovered,)
+                choices = self.entries.get(words)
+                if choices and show:
+                    # Use a catalog label where Russian stemming removed an ending.
+                    label = recovered.capitalize() if recovered.isascii() else min(
+                        (name for _, name, _, _ in choices), key=lambda name: (len(name), name)
+                    ).lower()
+                    spelling = literal, label
         if not choices or len({row[2] for row in choices}) != 1:
             return None
         kind = next(iter(choices))[2]
@@ -151,4 +190,5 @@ class CategoryOverview:
         patterns = "|".join(sorted({p for _, _, _, p in choices}))
         return Overview(literal, "^(?:" + sections + ")$", re.compile(""), "(?:" + patterns + ")", kind,
                         ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else (),
-                        kind == "hardware" and len(ids) == 1 and all(_words(name) == words for _, name, _, _ in choices))
+                        kind == "hardware" and len(ids) == 1 and all(_words(name) == words for _, name, _, _ in choices),
+                        spelling)

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from secrets import token_bytes
@@ -25,6 +26,7 @@ from .assistance import Assistant, auto_assistance_allowed, can_assist, clarifie
 from .category_overview import Overview
 from .cable_selection import CableSelection
 from .property_graph import PropertyMatch
+from .workload_selection import NotebookWorkload
 from .property_planner import PropertyPlanner
 from .model_diversity import diversify
 from .catalog_intent import requested_text
@@ -77,6 +79,44 @@ class SearchFilters(BaseModel):
     available: bool | None = None
 
 
+TaskPreset = Literal["servers", "antivirus", "backup", "laptops", "switches", "astra-linux"]
+
+# Catalog category IDs used by the storefront's task shortcuts.
+_TASK_PRESETS = {
+    "servers": ("сервер", "hardware", ("86563", "87093", "87268", "87276")),
+    "antivirus": ("антивирус для организаций", "software", ("650",)),
+    "backup": ("резервное копирование", "software", ("1033",)),
+    "laptops": ("ноутбук", "hardware", ("70824",)),
+    "switches": ("коммутатор", "hardware", ("85741",)),
+    "astra-linux": ("Astra Linux", "software", ("222320",)),
+}
+
+
+def task_scope(conn, task, query, filters):
+    if task is None:
+        return query, filters
+    default, kind, roots = _TASK_PRESETS[task]
+    if filters.get("kind", kind) != kind:
+        return query, None
+    selected = list(roots)
+    if host := list_values(filters.get("category_id")):
+        host_scope = set(category_scope(conn, host))
+        task_categories = set(category_scope(conn, selected))
+        # Keep only roots of shared subtrees, whether the host chose an
+        # ancestor of a task category or a more specific descendant.
+        selected = sorted((set(selected) & host_scope) | (set(host) & task_categories))
+        if not selected:
+            return query, None
+    query = query.strip()
+    scoped = {**filters, "kind": kind, "category_id": selected}
+    if task == "astra-linux":
+        scoped["offer_family"] = "121231"
+    intent = interpret(query)
+    if not query or intent.constraints_only or is_unspecified_product_request(intent):
+        return default, effective_filters(intent, scoped)
+    return query, scoped
+
+
 class SearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: Annotated[str, Field(max_length=240)]
@@ -87,6 +127,7 @@ class SearchInput(BaseModel):
     session_id: UUID | None = None
     clarification_selected: bool = False
     assist: bool | None = None
+    task: TaskPreset | None = None
     answer: Annotated[str, Field(max_length=160)] | None = None
     discovery_kind: Literal["software", "hardware"] | None = None
     discovery_categories: Annotated[list[CatalogId], Field(max_length=6)] = Field(default_factory=list)
@@ -96,6 +137,7 @@ class SuggestInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: Annotated[str, Field(max_length=96)] = ""
     filters: SearchFilters = Field(default_factory=SearchFilters)
+    task: TaskPreset | None = None
 
 
 class VariantRefinements(BaseModel):
@@ -115,6 +157,7 @@ class FamilyOfferInput(BaseModel):
     offset: Annotated[int, Field(ge=0, le=1_000_000)] = 0
     limit: Annotated[int, Field(ge=1, le=24)] = 6
     search_id: UUID | None = None
+    task: TaskPreset | None = None
     answer: Annotated[str, Field(max_length=160)] | None = None
     inventory: Literal["quote"] | None = None
 
@@ -142,7 +185,7 @@ class SearchTurn(NamedTuple):
     query: str | None
     scope: dict
     prompt: dict | None = None
-    topic: Topic | CableSelection | PropertyMatch | None = None
+    topic: Topic | CableSelection | PropertyMatch | NotebookWorkload | None = None
     title_anchors: tuple[str, ...] = ()
 
 
@@ -153,6 +196,20 @@ def product_dialog(conn, query, answer, filters, state=None):
         scope = effective_filters(interpret(query), filters)
         if scope is not None:
             return SearchTurn(subject, {**scope, "kind": "hardware"}, topic=cable)
+    if filters.get("kind") != "software":
+        intent = interpret(clarified_query(query, answer))
+        scoped_notebooks = list_values(filters.get("category_id")) == ["70824"]
+        if not intent.explicit_code and (workload := NotebookWorkload.match(intent.lexical, scoped=scoped_notebooks)):
+            index = getattr(state, "browse_catalog", None)
+            vendors = index.brand(workload.remainder) if index else None
+            if not vendors and re.search(r"[a-z]", workload.remainder):
+                vendors = stated_vendor(conn, workload.remainder)
+            resolved = scoped_brands(effective_filters(intent, filters), vendors)
+            if resolved is None:
+                return question_turn(filters, "Какие условия подбора ноутбука нужно применить?", [], True)
+            if workload.unverified_terms(vendors):
+                return question_turn(filters, "Какие параметры ноутбука обязательны для вашей задачи?", [])
+            return SearchTurn(intent.literal, {**resolved, "kind": "hardware"}, topic=workload)
     platform = desktop_platform(query, answer, filters)
     if platform:
         if platform.question:
@@ -273,6 +330,11 @@ def catalog_turn(conn, original, answer, filters, intent, state):
             return question_turn(filters, "В бюджете и условиях витрины указаны несовместимые ограничения.", [], True)
         scope = category_scope(conn, filters.get("category_id"))
         ids = [cid for cid in topic.category_ids if scope is None or cid in scope]
+        if not ids and scope:
+            descendants = set(category_scope(conn, list(topic.category_ids)))
+            ids = sorted(set(scope) & descendants)
+            if ids:
+                topic = replace(topic, category_ids=tuple(ids))
         if filters.get("kind") == "software" and topic.kind == "hardware":
             names = getattr(getattr(state, "offer_index", None), "family_names", None)
             if names and names.match(original):
@@ -381,6 +443,8 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     parsed = interpret("") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
     params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
+    if isinstance(turn.topic, NotebookWorkload):
+        return browse_workload(conn, turn, params, state, limit, started)
     if isinstance(turn.topic, (CableSelection, PropertyMatch)):
         rows = turn.topic.rows(conn, params)
         if isinstance(turn.topic, PropertyMatch) and not rows and inventory == "priced" and not (
@@ -421,6 +485,8 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
             card["reason"] = "; ".join(f"{field} — {value}" for field, value in facts)
     if isinstance(turn.topic, PropertyMatch) and result["primary"] and inventory == "priced":
         add_supplements(conn, result, host_filters or {}, turn.query)
+    if result["primary"] and isinstance(turn.topic, Overview) and (corrected := turn.topic.correction(turn.query)):
+        result["correction"] = {"query": corrected, "label": corrected}
     result["facets"] = _facet_values(result["primary"])
     result["top_four"] = top_four(result)
     result["distinct_products"] = len({p["doc_key"] for p in result["primary"]})
@@ -429,6 +495,42 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     result["timings_ms"] = {"total": round((perf_counter() - started) * 1000, 2)}
     return result
 
+
+
+def browse_workload(conn, turn, params, state, limit, started):
+    workload = turn.topic
+    ranked, basic = workload.rank(workload.rows(conn, params))
+    selector = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
+    families = getattr(selector, "model_families", {})
+    unique = {}
+    for _, _, row, reason in ranked:
+        unique.setdefault(families.get(row["offer_id"]) or row["doc_key"], (row, reason))
+    result = {"status": "ok" if unique and not basic else "no_match", "route": "catalog_workload",
+              "reason": "catalog_match" if unique and not basic else "no_eligible_offers",
+              "primary": [], "alternatives": [], "complements": [], "bought_together": [], "suggestions": [],
+              "inventory": params["inventory"], "minimum_products": 4, "next_limit": None}
+    result["selection_note"] = (f"{workload.profile.label}. Доступны варианты для простых сцен. "
+                                "Ускоренный рендер на видеокарте для них не подтверждён."
+                                if basic else workload.note)
+    if not unique:
+        result["selection_note"] = ("По этим условиям нет ноутбуков с подтверждённым объёмом памяти "
+                                    "и подходящей видеокартой для выбранной нагрузки.")
+    cards = list(unique.values())
+    reasons = {row["offer_id"]: reason for row, reason in cards}
+    shown = _primary_page(result, [row for row, _ in cards], limit, "")
+    for card in shown:
+        card.update(reason=reasons[card["offer_id"]], evidence_url=workload.profile.source_url)
+    if basic:
+        result.update(alternatives=shown, related_only=True, next_limit=None)
+    else:
+        result["primary"] = shown
+    result["top_four"] = top_four(result)
+    result["facets"] = _facet_values(result["primary"])
+    result["distinct_products"] = len(result["primary"])
+    result["minimum_distinct_met"] = result["distinct_products"] >= 4
+    result["minimum_met"] = len(result["top_four"]) == 4
+    result["timings_ms"] = {"total": round((perf_counter() - started) * 1000, 2)}
+    return result
 
 def create_app(settings: Settings):
     assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
@@ -565,7 +667,7 @@ def create_app(settings: Settings):
                 "task_profiles": bool(semantic and semantic.task_catalog),
                 "offer_evidence": bool(request.app.state.offer_index and request.app.state.offer_index.revision)}
 
-    def suggest(query, filters, request, response):
+    def suggest(query, filters, request, response, *, task=None):
         response.headers["Cache-Control"] = "no-store"
         intent = interpret(query)
         resolved = effective_filters(intent, filters)
@@ -573,8 +675,13 @@ def create_app(settings: Settings):
             return {"suggestions": []}
         try:
             with request.app.state.pool.connection() as conn:
-                params = search_parameters(conn, intent, resolved)
-                return {"suggestions": complete(conn, query, intent, params)}
+                _, scoped = task_scope(conn, task, query, resolved)
+                if scoped is None:
+                    return {"suggestions": []}
+                params = search_parameters(conn, intent, scoped)
+                overview = getattr(getattr(request.app.state, "browse_catalog", None), "overview", None)
+                kwargs = {"overview": overview} if overview else {}
+                return {"suggestions": complete(conn, query, intent, params, **kwargs)}
         except (DatabaseError, PoolTimeout):
             raise HTTPException(503, "Suggestions temporarily unavailable") from None
 
@@ -586,7 +693,7 @@ def create_app(settings: Settings):
 
     @app.post("/api/v1/suggestions")
     def scoped_suggestions(payload: SuggestInput, request: Request, response: Response):
-        return suggest(payload.query, normalized_filters(payload.filters), request, response)
+        return suggest(payload.query, normalized_filters(payload.filters), request, response, task=payload.task)
 
     def run_search(payload: SearchInput, state, *, track):
         started = perf_counter()
@@ -610,7 +717,7 @@ def create_app(settings: Settings):
             payload.query if not payload.answer else "")
         if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
             matched = properties.match(subject)
-            if not matched and planner and payload.assist is not False and not payload.clarification_selected:
+            if not matched and planner and not payload.task and payload.assist is not False and not payload.clarification_selected:
                 matched = planner.match(properties, subject)
             if matched:
                 scope = effective_filters(interpret(subject), filters)
@@ -619,13 +726,23 @@ def create_app(settings: Settings):
         try:
             with state.pool.connection() as conn:
                 conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                dialog = graph_turn or product_dialog(conn, payload.query, payload.answer, filters, state)
+                requested, scoped = task_scope(conn, payload.task, payload.query, filters)
+                if scoped is None:
+                    dialog = question_turn(filters, "Подбор недоступен с текущими фильтрами.", [], True)
+                else:
+                    filters = scoped
+                    combined = clarified_query(requested, payload.answer)
+                    if graph_turn and payload.task:
+                        scope = effective_filters(interpret(subject), filters)
+                        graph_turn = (graph_turn._replace(scope={**scope, "kind": "hardware"})
+                                      if scope is not None and filters["kind"] == "hardware" else None)
+                    dialog = graph_turn or product_dialog(conn, requested, payload.answer, filters, state)
                 turn = dialog or SearchTurn(combined, filters)
                 prompt = turn.prompt
                 result = (browse_result(conn, turn, payload.limit, settings, state, host_filters=filters) if turn.topic
                           else prompt or lookup(conn, turn.query, turn.scope))
                 if prompt and not payload.answer and prompt["reason"] == "ambiguous_query":
-                    label = re.sub(r"^(?:купить|ищу|ищем|нужен|нужна|нужны|покажите)\s+", "", text_key(payload.query)).strip(" !?.")
+                    label = re.sub(r"^(?:купить|ищу|ищем|нужен|нужна|нужны|покажите)\s+", "", text_key(requested)).strip(" !?.")
                     overview = getattr(getattr(state, "browse_catalog", None), "overview", None)
                     if overview and overview.match(label):
                         direct = catalog_turn(conn, label, None, filters, interpret(label), state)
@@ -633,7 +750,7 @@ def create_app(settings: Settings):
                             cards = browse_result(conn, direct, payload.limit, settings, state)
                             if cards["primary"]:
                                 result = cards
-                if (dialog and not prompt and not result["top_four"] and result["status"] in {"clarify", "no_match"}
+                if (dialog and not prompt and not result.get("selection_note") and not result["top_four"] and result["status"] in {"clarify", "no_match"}
                         and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
                     options = [{"label": "Изменить запрос", "action": "edit"}]
                     if filters:
@@ -642,9 +759,9 @@ def create_app(settings: Settings):
                         "question": "Не нашли предложений выбранного типа с указанными условиями.", "options": options,
                     })
                 if (dialog is None and payload.answer and not original_topic and result["status"] in {"no_match", "clarify"}
-                        and result["reason"] != "conflicting_constraints" and standalone_answer(payload.query, payload.answer)
-                        and not supplier_candidates(payload.query) and not stated_vendor(conn, text_key(payload.query))
-                        and not any(word in {"не", "ни", "исключить"} for word in text_key(payload.query).split())):
+                        and result["reason"] != "conflicting_constraints" and standalone_answer(requested, payload.answer)
+                        and not supplier_candidates(requested) and not stated_vendor(conn, text_key(requested))
+                        and not any(word in {"не", "ни", "исключить"} for word in text_key(requested).split())):
                     from_answer = lookup(conn, payload.answer, filters)
                     if from_answer["status"] == "ok":
                         result = from_answer
@@ -691,7 +808,7 @@ def create_app(settings: Settings):
             result["timings_ms"]["assist"] = round((perf_counter() - phase) * 1000, 2)
         result["assist"] = assist
         result["query"] = payload.query
-        if combined != payload.query:
+        if payload.answer and payload.answer.strip():
             result["answer"] = payload.answer.strip()
         if ((dialog is None or prompt) and result.get("guidance") and not result["primary"] and result["route"] not in {"exact", "navigation"}
                 and result["reason"] not in {"conflicting_constraints", "filters_excluded_all"}):
@@ -800,7 +917,11 @@ def create_app(settings: Settings):
         try:
             with state.pool.connection() as conn, conn.transaction():
                 conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                query, scope, prompt, topic, anchors = product_dialog(conn, payload.query, payload.answer, filters, state) or SearchTurn(combined, filters)
+                requested, filters = task_scope(conn, payload.task, payload.query, filters)
+                if filters is None:
+                    return empty
+                combined = clarified_query(requested, payload.answer)
+                query, scope, prompt, topic, anchors = product_dialog(conn, requested, payload.answer, filters, state) or SearchTurn(combined, filters)
                 if prompt:
                     return empty
                 intent, procurement = prepare_intent(conn, interpret(query))
