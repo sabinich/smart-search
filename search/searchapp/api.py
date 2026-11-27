@@ -717,7 +717,9 @@ def create_app(settings: Settings):
             payload.query if not payload.answer else "")
         if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
             matched = properties.match(subject)
-            if not matched and planner and not payload.task and payload.assist is not False and not payload.clarification_selected:
+            if (not matched and planner and not payload.task and payload.assist is not False
+                    and not payload.clarification_selected
+                    and not NotebookWorkload.match(interpret(subject).lexical)):
                 matched = planner.match(properties, subject)
             if matched:
                 scope = effective_filters(interpret(subject), filters)
@@ -769,7 +771,9 @@ def create_app(settings: Settings):
             log.warning("Search unavailable db_error=%s", type(error).__name__)
             raise HTTPException(503, "Search temporarily unavailable") from None
         answered = payload.clarification_selected or bool((payload.answer or "").strip())
-        available = dialog is None and assistant is not None and can_assist(combined, result, answered=answered)
+        can_refine_dialog = prompt and not (prompt.get("guidance") or {}).get("options")
+        available = (assistant is not None and (dialog is None or can_refine_dialog)
+                     and can_assist(combined, result, answered=answered))
         assist = {"available": available, "status": "not_requested"}
         automatic = auto_assistance_allowed(enabled=settings.assistant_auto, requested=payload.assist,
                                             mode=payload.mode, available=available, result=result)
@@ -792,11 +796,17 @@ def create_app(settings: Settings):
                     try:
                         with state.pool.connection() as conn:
                             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                            candidate = lookup(conn, plan.query, filters)
+                            planned = product_dialog(conn, plan.query, None, filters, state)
+                            if planned and planned.topic:
+                                candidate = browse_result(conn, planned, payload.limit, settings, state, host_filters=filters)
+                            elif planned:
+                                candidate = planned.prompt or lookup(conn, planned.query, planned.scope)
+                            else:
+                                candidate = lookup(conn, plan.query, filters)
                     except (DatabaseError, PoolTimeout):
                         assist["status"] = "unavailable"
                     else:
-                        if candidate["status"] == "ok" and candidate["route"] != "semantic" and (
+                        if candidate["status"] == "ok" and candidate["primary"] and candidate["route"] != "semantic" and (
                             candidate["minimum_distinct_met"] or not result["primary"]
                         ):
                             result = {**candidate, "query": payload.query}
@@ -922,7 +932,7 @@ def create_app(settings: Settings):
                     return empty
                 combined = clarified_query(requested, payload.answer)
                 query, scope, prompt, topic, anchors = product_dialog(conn, requested, payload.answer, filters, state) or SearchTurn(combined, filters)
-                if prompt:
+                if prompt or isinstance(topic, (CableSelection, NotebookWorkload, PropertyMatch)):
                     return empty
                 intent, procurement = prepare_intent(conn, interpret(query))
                 resolved = effective_filters(intent, scope, refinements)

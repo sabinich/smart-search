@@ -49,3 +49,9 @@ def test_distinguishes_rendering_from_basic_work_and_proves_memory_on_the_same_o
     assert [item[2] for item in edit.rank([dedicated, workstation])[0]] == [workstation]
     revit = NotebookWorkload.match("ноутбук для Revit")
     assert revit.rank([offer("NVIDIA GeForce RTX 5060", "32 ГБ", "8", os="Linux")]) == ([], False)
+
+
+def test_leading_software_goal_does_not_leave_part_of_gpu_requirement_unparsed():
+    selection = NotebookWorkload.match("Для Cycles нужен ноутбук с рендером на видеокарте")
+    assert selection is not None and selection.gpu_render
+    assert not selection.unverified_terms(None)

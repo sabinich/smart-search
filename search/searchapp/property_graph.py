@@ -20,7 +20,11 @@ _FILLER = set(
     "предложите покажите варианты у вас есть только оба обе условия требования со с и из "
     "мне нам должен должна должны быть параметр параметры характеристика характеристики "
     "значение значением равен равна равно по "
-    "при этом товар устройства".split()
+    "при этом товар устройства коллеги попросили подобрать закупка закупки закупку важен важна важны "
+    "обязательные обязательны учитывать можете можно заказать купить беру берем беремся "
+    "проверьте проверить в карточке еще также что какие подойдут наличию наличии "
+    "на замену замена старому старой раздел раздела подбора "
+    "если где продаже такими параметрами подходят доступны доступные критерии заказа".split()
 )
 _SKIP = set("тип продукта|тип поставки|артикул|быстрый выбор|примечания|комплект поставки".split("|"))
 _OPERATORS = {
@@ -63,15 +67,18 @@ def _quantity(tokens):
 @dataclass(frozen=True)
 class PropertyMatch:
     category_id: str
-    vendor: str
+    vendor: str | None
     ids: tuple
     labels: tuple
     revision: str
     evidence: dict | None = None
     named_fields: bool = False
+    category_name: str = ""
 
     @property
     def label(self):
+        if not self.labels:
+            return f"Раздел каталога: {self.category_name}"
         return "Подтверждено в карточке: " + ", ".join(self.labels)
 
     def rows(self, conn, params):
@@ -94,16 +101,16 @@ class PropertyGraph:
     def __init__(self, rows, revision):
         self.revision = revision
         self.groups = defaultdict(list)
+        self.category_members = defaultdict(list)
         self.brands = defaultdict(set)
         self.categories = {}
         self.category_names = {}
         heads = defaultdict(Counter)
         for row in rows:
             vendor = text_key(row["vendor"] or "")
-            if not vendor:
-                continue
             cid = row["category_id"]
-            self.brands[_tokens(vendor)].add(vendor)
+            if vendor:
+                self.brands[_tokens(vendor)].add(vendor)
             self.category_names[cid] = row["category_name"]
             self.categories[cid] = _words(_tokens(row["category_name"]))
             title = _words(_tokens(row.get("title", "")))
@@ -114,13 +121,10 @@ class PropertyGraph:
                 and title[0] not in _words(_tokens(vendor))
             ):
                 heads[vendor, cid][title[:1]] += 1
-            self.groups[vendor, cid].append(
-                (
-                    row["offer_id"],
-                    row["attributes"] or {},
-                    row.get("attribute_units") or {},
-                )
-            )
+            member = (row["offer_id"], row["attributes"] or {}, row.get("attribute_units") or {})
+            if vendor:
+                self.groups[vendor, cid].append(member)
+            self.category_members[cid].append(member)
         self.heads = defaultdict(set)
         reviewed, _ = reviewed_vocabulary()
         for (vendor, cid), items in self.groups.items():
@@ -131,9 +135,12 @@ class PropertyGraph:
         self.fields = lru_cache(maxsize=64)(self._fields)
         self.implicit = lru_cache(maxsize=64)(lambda vendor, cid: ScopedProperties(self.fields(vendor, cid)))
 
+    def members(self, vendor, cid):
+        return self.groups.get((vendor, cid), ()) if vendor else self.category_members.get(cid, ())
+
     def _fields(self, vendor, cid):
         postings = defaultdict(lambda: defaultdict(set))
-        for oid, attributes, units in self.groups[vendor, cid]:
+        for oid, attributes, units in self.members(vendor, cid):
             for key, values in attributes.items():
                 if text_key(key) in _SKIP:
                     continue
@@ -172,24 +179,24 @@ class PropertyGraph:
             for i in _occurrences(tokens, phrase)
             for v in vendors
         ]
-        if len({v for _, _, v in brands}) != 1:
+        if len({v for _, _, v in brands}) > 1:
             return None
-        brand = brands[0][2]
+        brand = brands[0][2] if brands else None
         categories = [
             (i, label, cid)
             for cid, label in self.categories.items()
-            if (brand, cid) in self.groups
+            if self.members(brand, cid)
             for i in _occurrences(words, label)
         ]
         if not categories:
             for cid, name in self.category_names.items():
-                if (brand, cid) not in self.groups:
+                if not self.members(brand, cid):
                     continue
                 for part in re.split(r"[,;]| и ", text_key(name).split(" для ")[0]):
                     label = _words(_tokens(part))
                     if len(label) == 1 and len(label[0]) >= 4:
                         categories.extend((i, label, cid) for i in _occurrences(words, label))
-        if not categories:
+        if not categories and brand:
             for i in range(len(words)):
                 for width in (3, 2, 1):
                     alias = words[i : i + width]
@@ -198,33 +205,22 @@ class PropertyGraph:
                         categories.append((i, alias, next(iter(ids))))
         if not categories:
             return None
-        # A purchased object can name another category inside a property, e.g.
-        # "adapter, maximum display resolution". Compare against that vendor's schema.
-        if len({cid for _, _, cid in categories}) > 1:
-            adjacent = {
-                cid
-                for i, label, cid in categories
-                for at, phrase, _ in brands
-                if i + len(label) == at or at + len(phrase) == i
-            }
-            if len(adjacent) == 1:
-                scope = next(iter(adjacent))
-                embedded = set()
-                for key in self.fields(brand, scope):
-                    phrase = _words(_tokens(key))
-                    if len(phrase) > 1:
-                        for pos in _occurrences(words, phrase):
-                            embedded.update(range(pos, pos + len(phrase)))
-                categories = [
-                    (pos, label, cid)
-                    for pos, label, cid in categories
-                    if cid == scope or not set(range(pos, pos + len(label))) <= embedded
-                ]
-        size = max(len(label) for _, label, _ in categories)
-        categories = [x for x in categories if len(x[1]) == size]
-        if len({cid for _, _, cid in categories}) != 1:
+        # A category mentioned inside a field name or its value is not a second purchase.
+        # Try each plausible scope and accept it only if its field bindings consume the request.
+        candidates = {}
+        for at, label, cid in sorted(categories, key=lambda x: -len(x[1])):
+            candidates.setdefault(cid, (at, label))
+        if len(candidates) > 4:
             return None
-        ci, label, cid = categories[0]
+        found = []
+        for cid, (at, label) in candidates.items():
+            bound = self._match_category(query, tokens, words, brands, brand, at, label, cid,
+                                         allow_implicit=len(candidates) == 1)
+            if bound is not None:
+                found.append(bound)
+        return found[0] if len(found) == 1 else None
+
+    def _match_category(self, query, tokens, words, brands, brand, ci, label, cid, *, allow_implicit):
         used = set(range(ci, ci + len(label)))
         for i, phrase, _ in brands:
             used.update(range(i, i + len(phrase)))
@@ -241,6 +237,8 @@ class PropertyGraph:
                 chosen.append((i, length, key))
                 used.update(range(i, i + length))
         if len(chosen) < 2:
+            if not brand or not allow_implicit:
+                return None
             grounded = self.implicit(brand, cid).match(
                 query,
                 _terms(brand + " " + self.category_names[cid] + " " + " ".join(tokens[ci : ci + len(label)])),
@@ -259,7 +257,12 @@ class PropertyGraph:
             ids, consumed = bound
             used.update(at + length + i for i in consumed)
             matches = ids if matches is None else matches & ids
-        if any(w not in _FILLER and w not in {"-", "/"} for i, w in enumerate(tokens) if i not in used):
+        if any(
+            word not in _FILLER and word not in {"-", "/"}
+            and not (word == "для" and tokens[i + 1 : i + 2] in {("закупки",), ("подбора",), ("заказа",)})
+            for i, word in enumerate(tokens)
+            if i not in used
+        ):
             return None
         return PropertyMatch(
             cid,

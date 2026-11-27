@@ -13,9 +13,9 @@ from .property_graph_units import measurement
 _NOTEBOOK = re.compile(r"\b(?:ноутбук\w*|ноут(?:а|ы)?|лэптоп\w*|laptop)\b")
 _PREFIX = re.compile(r"(?:нуж\w*|покаж\w*|подб\w*|ищ\w*|хочу|какой|посовет\w*|купить|мне|нам|заказать)")
 _LINK = re.compile(r"\b(?:для|под|в|с)\b")
-_HEAVY = re.compile(r"\b(?:4[kк]|uhd|тяжел\w* сцен\w*|сложн\w* модел\w*|больш\w* проект\w*)\b")
+_HEAVY = re.compile(r"\b(?:4[kк]|uhd|тяжел\w* сцен\w*|сложн\w* модел\w*|сложн\w* сцен\w*|больш\w* проект\w*)\b")
 _GPU_RENDER = re.compile(r"\b(?:cycles|(?:gpu|гпу)[ -]?рендер\w*|рендер\w* на видеокарт\w*)\b")
-_GLUE = re.compile(r"\b(?:для|под|в|с|со|на|и|работ\w*|подойдет|нуж\w*|уточнение покупателя|hd|full hd)\b")
+_GLUE = re.compile(r"\b(?:для|под|в|с|со|на|и|работ\w*|подойдет|нуж\w*|буд\w*|собират\w*|создава\w*|материал\w*|монтаж\w*|уточнение покупателя|hd|full hd)\b")
 _INTEGRATED_BASE = re.compile(
     r"(?:amd )?radeon (?:680m|780m|880m|890m)|intel (?:iris xe graphics|arc graphics 1[34]0t)"
 )
@@ -66,6 +66,15 @@ _PROFILES = (
 )
 
 
+def workload_constraints(query):
+    """Keep workload tiers across a rewrite, even when parsing the full query failed."""
+    text = text_key(query)
+    profiles = tuple(p.label for p in _PROFILES if p.mentions.search(text))
+    if not profiles:
+        return ()
+    return profiles, bool(_HEAVY.search(text)), bool(_GPU_RENDER.search(text))
+
+
 def _value(row, field):
     values = row["attributes"].get(field) or []
     return values[0] if len(values) == 1 else ""
@@ -95,9 +104,15 @@ class NotebookWorkload:
         text = text_key(query)
         subject = _NOTEBOOK.search(text)
         if subject:
-            if any(not _PREFIX.fullmatch(word) for word in re.findall(r"[\w-]+", text[: subject.start()])):
-                return None
+            before = text[: subject.start()]
             purpose = text[subject.end() :]
+            if any(not _PREFIX.fullmatch(word) for word in re.findall(r"[\w-]+", before)):
+                leading_goal = re.fullmatch(
+                    r"((?:для|под)\s+.+?)\s+(?:подберите|нужен|ищу|хочу|посоветуйте)\s*", before
+                )
+                if not leading_goal:
+                    return None
+                purpose = leading_goal[1] + " " + purpose
         elif scoped:
             purpose = text
         else:
@@ -113,8 +128,8 @@ class NotebookWorkload:
         profile = profiles[0]
         gpu_render = profile is _PROFILES[0] and bool(_GPU_RENDER.search(goal))
         rendering = gpu_render or bool(re.search(r"\bрендер\w*\b", goal))
-        purpose = re.sub(r"\bрендер\w*\b", " ", purpose)
-        remainder = profile.mentions.sub(" ", _GPU_RENDER.sub(" ", _HEAVY.sub(" ", purpose)))
+        purpose = re.sub(r"\bрендер\w*\b", " ", _GPU_RENDER.sub(" ", purpose))
+        remainder = profile.mentions.sub(" ", _HEAVY.sub(" ", purpose))
         return cls(profile, bool(_HEAVY.search(goal)), gpu_render, rendering, remainder)
 
     def unverified_terms(self, vendor):
