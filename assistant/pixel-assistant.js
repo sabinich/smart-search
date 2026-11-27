@@ -8,6 +8,7 @@
 
 import { FRAMES, drawAssistant } from './assistant-art.js';
 import { createAssistantBrain } from './assistant-brain.js';
+import { createRewardStore } from './secret-reward.js';
 
 const DEFAULT_MESSAGES = [
   'Привет, я Ключик. Ищете лицензию или технику? Подскажу, куда идти.',
@@ -128,10 +129,13 @@ const STYLE = `
   padding: 0;
   border: 0;
   background: transparent;
-  cursor: pointer;
+  cursor: grab;
   line-height: 0;
+  touch-action: none;
   -webkit-tap-highlight-color: transparent;
 }
+.assistant.dragging { cursor: grabbing; }
+.assistant.hinting { filter: drop-shadow(0 0 8px #ffd166); }
 .assistant:focus-visible { outline: 3px dashed var(--pm-accent); outline-offset: 4px; }
 canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
 
@@ -150,7 +154,7 @@ canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edge
 `;
 
 class PixelAssistant extends HTMLElement {
-  static observedAttributes = ['position', 'scale', 'messages', 'autostart', 'storage-key', 'chat-selector', 'hidden'];
+  static observedAttributes = ['position', 'scale', 'messages', 'autostart', 'storage-key', 'chat-selector', 'keyhole-selector', 'secret-message', 'hidden'];
 
   constructor() {
     super();
@@ -184,6 +188,11 @@ class PixelAssistant extends HTMLElement {
     this.raf = null;
     this.brain = null;
     this.started = false;
+    this.drag = null;
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.suppressClick = false;
+    this.reward = null;
     this.reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   }
 
@@ -200,6 +209,7 @@ class PixelAssistant extends HTMLElement {
     cancelAnimationFrame(this.raf);
     clearInterval(this.typeTimer);
     clearTimeout(this.hideTimer);
+    clearTimeout(this.hintTimer);
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
@@ -221,6 +231,11 @@ class PixelAssistant extends HTMLElement {
       messages: this._messages(),
       storageKey: this.getAttribute('storage-key') ?? 'pixel-assistant-visits',
       greetingMessages: [greeting],
+      secretMessages: [this.getAttribute('secret-message') || 'Нужна дверь. Прямо сейчас!'],
+      secretChance: 0.18,
+      minSecretClicks: 2,
+      minSecretDelayMs: 12000,
+      secretCooldownMs: 60000,
       onSay: (text, meta) => this.say(text, meta),
       onReact: (name) => this.play(name)
     });
@@ -239,6 +254,11 @@ class PixelAssistant extends HTMLElement {
     if (!text) return;
     this._showBubble(String(text), meta.duration ?? 4200);
     this.play('talk', Math.min(2200, 600 + String(text).length * 28));
+    if (meta.reason === 'secret') {
+      this.button.classList.add('hinting');
+      clearTimeout(this.hintTimer);
+      this.hintTimer = setTimeout(() => this.button.classList.remove('hinting'), 8000);
+    }
     this.dispatchEvent(new CustomEvent('assistant:say', {
       detail: { text: String(text), reason: meta.reason ?? 'manual' }
     }));
@@ -275,6 +295,19 @@ class PixelAssistant extends HTMLElement {
     return Boolean(target);
   }
 
+  /** Вернуть ассистента на исходное место и сбросить пасхалку. */
+  resetPosition() {
+    this.offsetX = 0;
+    this.offsetY = 0;
+    this.style.translate = '';
+    this.unlocked = false;
+    this.reward?.clear();
+    this._setNear(null);
+    try {
+      document.querySelectorAll(this._keyholeSelector()).forEach(el => el.classList.remove('unlocked'));
+    } catch { /* неверный селектор */ }
+  }
+
   /* ---------- внутреннее ---------- */
 
   _messages() {
@@ -303,10 +336,54 @@ class PixelAssistant extends HTMLElement {
 
   _bind() {
     this.button.addEventListener('click', () => {
+      if (this.suppressClick) { this.suppressClick = false; return; }
       this.brain?.poke('click');
       if (!this.started) { this.play('happy'); this.say('Нажмите еще раз, и я запущусь.'); }
     });
     this.button.addEventListener('mouseenter', () => this.brain?.poke('hover'));
+
+    this.button.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      this.drag = {
+        id: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        ox: this.offsetX,
+        oy: this.offsetY,
+        moved: false
+      };
+      this.button.setPointerCapture?.(e.pointerId);
+      this.button.classList.add('dragging');
+    });
+
+    this.button.addEventListener('pointermove', (e) => {
+      if (!this.drag || e.pointerId !== this.drag.id) return;
+      const dx = e.clientX - this.drag.startX;
+      const dy = e.clientY - this.drag.startY;
+      if (!this.drag.moved && Math.hypot(dx, dy) > 6) this.drag.moved = true;
+      if (!this.drag.moved) return;
+      this.offsetX = this.drag.ox + dx;
+      this.offsetY = this.drag.oy + dy;
+      this.style.translate = `${this.offsetX}px ${this.offsetY}px`;
+      this._setNear(this._findKeyhole(e.clientX, e.clientY));
+    });
+
+    const finishDrag = (e) => {
+      if (!this.drag || e.pointerId !== this.drag.id) return;
+      const moved = this.drag.moved;
+      const keyhole = moved ? this._findKeyhole(e.clientX, e.clientY) : null;
+      this.button.releasePointerCapture?.(e.pointerId);
+      this.button.classList.remove('dragging');
+      this.drag = null;
+      this._setNear(null);
+      if (moved) {
+        this.suppressClick = true;
+        if (keyhole) this._unlock(keyhole);
+      }
+    };
+    this.button.addEventListener('pointerup', finishDrag);
+    this.button.addEventListener('pointercancel', finishDrag);
+
     this.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.dismiss();
     });
@@ -317,6 +394,57 @@ class PixelAssistant extends HTMLElement {
       e.stopPropagation();
       this.dismiss();
     });
+  }
+
+  _keyholeSelector() {
+    return this.getAttribute('keyhole-selector') || '#secret-keyhole';
+  }
+
+  _findKeyhole(x, y) {
+    const selector = this._keyholeSelector();
+    const stack = document.elementsFromPoint?.(x, y) ?? [];
+    for (const el of stack) {
+      if (el === this || this.contains(el)) continue;
+      if (el.matches?.(selector)) return el;
+      const owner = el.closest?.(selector);
+      if (owner) return owner;
+    }
+    try {
+      const hole = document.querySelector(selector);
+      if (!hole) return null;
+      const r = hole.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      return Math.hypot(x - cx, y - cy) <= 64 ? hole : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _setNear(keyhole) {
+    try {
+      document.querySelectorAll(this._keyholeSelector()).forEach(el => el.classList.remove('near'));
+    } catch { /* неверный селектор */ }
+    keyhole?.classList.add('near');
+  }
+
+  _unlock(keyhole) {
+    if (this.unlocked) return;
+    this.unlocked = true;
+    keyhole?.classList.add('unlocked');
+    this.play('happy', 2200);
+    this.say('Дверь открыта! Держи код.', { reason: 'reward', duration: 8000 });
+    if (!this.reward) {
+      this.reward = createRewardStore({
+        storageKey: 'assistant-secret-reward',
+        codePrefix: 'KEY',
+        onReward: (record) => this.dispatchEvent(new CustomEvent('assistant:reward', { detail: record }))
+      });
+    }
+    const record = this.reward.issue();
+    this.dispatchEvent(new CustomEvent('assistant:unlock', {
+      detail: { reward: record, keyhole: keyhole?.id || null }
+    }));
   }
 
   _showBubble(text, duration) {
@@ -406,6 +534,14 @@ window.PixelAssistant = {
     const el = document.querySelector('pixel-assistant');
     if (!el) throw new Error('На странице нет <pixel-assistant>');
     return el.openChat();
+  },
+  reset() {
+    document.querySelectorAll('pixel-assistant').forEach(el => el.resetPosition());
+  },
+  hint(text) {
+    const el = document.querySelector('pixel-assistant');
+    if (!el) throw new Error('На странице нет <pixel-assistant>');
+    el.say(text || 'Нужна дверь. Прямо сейчас!', { reason: 'secret', duration: 6000 });
   },
   create({ text, position = 'bottom-left', scale = 6, chatSelector } = {}) {
     const el = document.createElement('pixel-assistant');

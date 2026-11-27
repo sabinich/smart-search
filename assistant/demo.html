@@ -43,6 +43,27 @@
     font:700 13px/1.2 ui-monospace, monospace; cursor:pointer;
   }
   #chat-state { max-width:60ch; font-size:13px; opacity:.8; }
+  #secret-keyhole {
+    position:fixed; right:128px; bottom:26px; z-index:9400;
+    width:62px; height:62px; border:3px solid var(--ink); border-radius:50%;
+    background: radial-gradient(circle at 50% 42%, #12142b 0 9px, #d9d5c5 10px 13px, #7a7d93 14px 100%);
+    box-shadow:4px 4px 0 var(--ink); cursor:pointer;
+    transition:transform .15s steps(2), box-shadow .15s;
+  }
+  #secret-keyhole::before {
+    content:""; position:absolute; left:50%; top:18px; width:12px; height:22px;
+    transform:translateX(-50%); background:#12142b;
+    clip-path:polygon(50% 100%, 0 0, 100% 0);
+  }
+  #secret-keyhole.near { transform:scale(1.12); box-shadow:0 0 0 6px #ffd166, 4px 4px 0 var(--ink); }
+  #secret-keyhole.unlocked { background:radial-gradient(circle at 50% 42%, #ffd166 0 9px, #fffdf6 10px 13px, #ffb3d1 14px 100%); }
+  #reward-panel {
+    display:none; position:fixed; right:24px; bottom:96px; z-index:9600;
+    max-width:280px; padding:14px; background:#fffdf6; border:3px solid var(--ink);
+    border-radius:12px; box-shadow:5px 5px 0 var(--ink); font-size:13px;
+  }
+  #reward-panel.visible { display:block; }
+  #reward-code { font-size:20px; font-weight:700; letter-spacing:2px; color:#1b5e20; margin:6px 0 10px; }
 </style>
 <script type="module" src="./pixel-assistant.js"></script>
 </head>
@@ -50,16 +71,18 @@
 <main>
   <span class="tag">КЛЮЧИК · 16 НА 16 ПИКСЕЛЕЙ · БЕЗ ЗАВИСИМОСТЕЙ</span>
   <h1>Ключик<br>для Store Softline</h1>
-  <p>Пиксельный ключ помогает сориентироваться в каталоге и доводит посетителя до менеджера. Он не заменяет чат, а открывает тот самый чат Менеджер Store, который уже есть на сайте.</p>
+  <p>Пиксельный ключ помогает сориентироваться в каталоге и доводит посетителя до менеджера. Он не заменяет чат, а открывает тот самый чат Менеджер Store, который уже есть на сайте. Иногда Ключик просит дверь. Перетащите его мышью на замочную скважину справа внизу и получите промокод.</p>
 
   <h2>Попробуйте прямо тут</h2>
   <div class="card">
-    <p class="hint">Нажмите на Ключика в левом нижнем углу, наведите на него или воспользуйтесь кнопками ниже. Реплика закрывается кликом, кнопкой или клавишей Escape.</p>
+    <p class="hint">Нажмите на Ключика в левом нижнем углу, наведите на него или воспользуйтесь кнопками ниже. Реплика закрывается кликом, кнопкой или клавишей Escape. Ключика можно перетащить на замочную скважину.</p>
     <div class="controls">
       <button class="ctl" id="say">Сказать реплику</button>
       <button class="ctl" id="wave">Поклониться</button>
       <button class="ctl" id="happy">Повернуть ключ</button>
       <button class="ctl" id="chat">Открыть чат</button>
+      <button class="ctl" id="hint">Подсказка про дверь</button>
+      <button class="ctl" id="reset">Сбросить пасхалку</button>
       <button class="ctl" id="move">Сменить угол</button>
       <button class="ctl" id="revisit">Сбросить визит</button>
     </div>
@@ -92,7 +115,13 @@
 </main>
 
 <button id="manager-chat" type="button">Менеджер Store</button>
-<pixel-assistant id="assistant" position="bottom-left" scale="6" chat-selector="#manager-chat"></pixel-assistant>
+<div id="secret-keyhole" data-keyhole role="img" aria-label="Замочная скважина"></div>
+<div id="reward-panel" role="status" aria-live="polite">
+  <div>Тайная дверь открыта. Ваш код:</div>
+  <div id="reward-code"></div>
+  <button class="ctl" id="copy-code" type="button">Скопировать</button>
+</div>
+<pixel-assistant id="assistant" position="bottom-left" scale="6" chat-selector="#manager-chat" keyhole-selector="#secret-keyhole"></pixel-assistant>
 
 <script type="module">
   const assistant = document.getElementById('assistant');
@@ -108,6 +137,14 @@
   assistant.addEventListener('assistant:start', () => add('Ключик запущен'));
   assistant.addEventListener('assistant:chat', e => {
     add(`запрос чата: ${e.detail.opened ? 'кнопка найдена' : 'кнопка не найдена'}`);
+  });
+  assistant.addEventListener('assistant:unlock', e => {
+    add(`пасхалка: дверь открыта, код ${e.detail.reward?.code ?? 'не выдан'}`);
+    document.getElementById('reward-code').textContent = e.detail.reward?.code ?? '';
+    document.getElementById('reward-panel').classList.add('visible');
+  });
+  assistant.addEventListener('assistant:reward', e => {
+    add(`промокод выпущен: ${e.detail.code}`);
   });
 
   const replies = [
@@ -127,6 +164,22 @@
   document.getElementById('wave').addEventListener('click', () => assistant.play('wave'));
   document.getElementById('happy').addEventListener('click', () => assistant.play('happy'));
   document.getElementById('chat').addEventListener('click', () => assistant.openChat());
+  document.getElementById('hint').addEventListener('click', () => window.PixelAssistant.hint());
+  document.getElementById('reset').addEventListener('click', () => {
+    window.PixelAssistant.reset();
+    document.getElementById('reward-panel').classList.remove('visible');
+    add('пасхалка сброшена');
+  });
+  document.getElementById('copy-code').addEventListener('click', async () => {
+    const code = document.getElementById('reward-code').textContent;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      add('код скопирован');
+    } catch {
+      add('копирование недоступно, выделите код вручную');
+    }
+  });
   document.getElementById('move').addEventListener('click', () => {
     const corners = ['bottom-left', 'bottom-right', 'top-right', 'top-left'];
     const i = corners.indexOf(assistant.getAttribute('position'));

@@ -75,7 +75,12 @@ export function createAssistantBrain({
   onReact = () => {},
   storageKey = 'pixel-assistant',
   greetingDelay = 900,
-  greetingMessages = []
+  greetingMessages = [],
+  secretMessages = ['Нужна дверь. Прямо сейчас!'],
+  secretChance = 0.18,
+  minSecretClicks = 2,
+  minSecretDelayMs = 12000,
+  secretCooldownMs = 60000
 } = {}) {
   let pool = normalize(messages);
   let customPool = hasCustom(messages);
@@ -88,6 +93,10 @@ export function createAssistantBrain({
   let greetingTimer = null;
   let idleTimer = null;
   let drainTimer = null;
+  let secretTimer = null;
+  let startedAt = 0;
+  let clickCount = 0;
+  let lastSecretAt = 0;
   let lastHoverAt = 0;
   let firstScrollSeen = false;
   let wasHidden = false;
@@ -201,6 +210,29 @@ export function createAssistantBrain({
     }, delay);
   }
 
+  function trySecret() {
+    const stamp = nowMs();
+    if (started && stamp - startedAt < minSecretDelayMs) return;
+    if (clickCount < minSecretClicks) return;
+    if (stamp - lastSecretAt < secretCooldownMs) return;
+    if (Math.random() >= secretChance) return;
+    const pool = Array.isArray(secretMessages)
+      ? secretMessages.filter((item) => typeof item === 'string' && item.trim())
+      : [];
+    if (!pool.length) return;
+    lastSecretAt = stamp;
+    clickCount = 0;
+    say(pickRandom(pool), { reason: 'secret', duration: 5000 });
+    react('wave');
+  }
+
+  function scheduleSecret() {
+    if (secretTimer !== null) return;
+    secretTimer = setInterval(() => {
+      trySecret();
+    }, 7000);
+  }
+
   function handleScroll() {
     if (firstScrollSeen) return;
     firstScrollSeen = true;
@@ -246,11 +278,14 @@ export function createAssistantBrain({
   function start() {
     if (started) return;
     started = true;
+    startedAt = nowMs();
+    clickCount = 0;
     bind();
     const numericDelay = Number(greetingDelay);
     const delay = isFinite(numericDelay) ? Math.max(0, numericDelay) : 900;
     greetingTimer = setTimeout(greet, delay);
     scheduleIdle();
+    scheduleSecret();
   }
 
   function stop() {
@@ -267,13 +302,19 @@ export function createAssistantBrain({
       clearTimeout(drainTimer);
       drainTimer = null;
     }
+    if (secretTimer !== null) {
+      clearInterval(secretTimer);
+      secretTimer = null;
+    }
     unbind();
   }
 
   function poke(type) {
     if (type === 'click') {
       react('happy');
+      clickCount += 1;
       enqueue(chooseMessage(), 'click', true);
+      trySecret();
       return;
     }
     if (type === 'hover') {

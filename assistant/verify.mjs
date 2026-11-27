@@ -27,6 +27,7 @@ const tick = ms => new Promise(r => setTimeout(r, ms));
 
 const { PALETTE, FRAMES, drawAssistant } = await import('./assistant-art.js');
 const { createAssistantBrain } = await import('./assistant-brain.js');
+const { createRewardStore } = await import('./secret-reward.js');
 
 // --- пиксель-арт ---
 const expected = ['idle', 'blink', 'wave', 'happy', 'talk'];
@@ -78,5 +79,45 @@ assert.ok(reacted.length > 0, 'нет реакции на клик');
 brain.stop();
 assert.equal(listeners.size, 0, 'слушатели не сняты после stop()');
 console.log(`✓ assistant-brain: ${said.length} реплик, ${reacted.length} реакций, stop() очищает слушателей`);
+
+// --- пасхалка: рандомайзер и таймер ---
+const secretSaid = [];
+const secretBrain = createAssistantBrain({
+  messages: ['Обычная реплика'],
+  secretMessages: ['Нужна дверь. Прямо сейчас!'],
+  secretChance: 1,
+  minSecretClicks: 1,
+  minSecretDelayMs: 0,
+  secretCooldownMs: 0,
+  greetingDelay: 0,
+  onSay: (text, meta) => secretSaid.push({ text, meta }),
+  onReact: () => {},
+  storageKey: 'verify-secret'
+});
+secretBrain.start();
+secretBrain.poke('click');
+await tick(1400);
+assert.ok(secretSaid.some(s => s.meta.reason === 'secret'), 'пасхалка не прозвучала');
+secretBrain.stop();
+console.log(`✓ пасхалка: ${secretSaid.filter(s => s.meta.reason === 'secret').length} реплика про дверь`);
+
+// --- одноразовый промокод ---
+let rewarded = null;
+const reward = createRewardStore({
+  storageKey: 'verify-reward',
+  codePrefix: 'KEY',
+  onReward: record => { rewarded = record; }
+});
+reward.clear();
+const first = reward.issue();
+assert.match(first.code, /^KEY-[A-Z0-9]{4}$/);
+assert.equal(reward.isActive(), true);
+assert.equal(reward.issue().code, first.code, 'активный код не должен перевыпускаться');
+assert.equal(rewarded.code, first.code);
+assert.equal(reward.markUsed(), true);
+assert.equal(reward.isActive(), false);
+reward.clear();
+assert.equal(reward.get(), null);
+console.log(`✓ secret-reward: код ${first.code}, одноразовость и очистка работают`);
 
 console.log('\nВСЁ ЗЕЛЁНОЕ ✅');

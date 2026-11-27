@@ -12,6 +12,7 @@
 | `assistant-art.js` | кадры Ключика и чистая функция отрисовки `drawAssistant()` |
 | `assistant-brain.js` | логика общения: очередь реплик, приветствие, скролл, простой, возврат |
 | `pixel-assistant.js` | веб-компонент: shadow DOM, canvas, пузыри, API |
+| `secret-reward.js` | одноразовый промокод для тайной двери |
 | `demo.html` | демо в стиле Store Softline с кнопкой менеджера |
 | `verify.mjs` | проверка кадров и логики без браузера (`node verify.mjs`) |
 
@@ -39,6 +40,8 @@ cd assistant && python3 -m http.server 8000
 | `messages` | встроенный набор | JSON-массив строк, из которых ассистент выбирает реплики |
 | `storage-key` | `pixel-assistant-visits` | ключ `localStorage` для учета возвратов |
 | `chat-selector` | нет | CSS-селектор существующей кнопки чата |
+| `keyhole-selector` | `#secret-keyhole` | CSS-селектор замочной скважины на странице |
+| `secret-message` | Нужна дверь. Прямо сейчас! | реплика пасхалки |
 | `autostart` | `true` | `false` не запускает «мозг» автоматически |
 | `hidden` | нет | скрыть элемент |
 
@@ -67,12 +70,15 @@ m.play('wave');
 m.play('happy');
 m.dismiss();
 m.openChat();
+m.resetPosition();
 m.start(); m.stop();
 
 // Глобальный фасад
 window.PixelAssistant.say('Привет');
 window.PixelAssistant.play('happy');
 window.PixelAssistant.openChat();
+window.PixelAssistant.hint();
+window.PixelAssistant.reset();
 window.PixelAssistant.create({ text: 'Я тоже здесь!', position: 'top-right', scale: 3 });
 ```
 
@@ -88,9 +94,15 @@ m.addEventListener('assistant:start', () => {});
 m.addEventListener('assistant:chat', (e) => {
   console.log(e.detail.selector, e.detail.opened);
 });
+m.addEventListener('assistant:unlock', (e) => {
+  console.log(e.detail.reward.code, e.detail.keyhole);
+});
+m.addEventListener('assistant:reward', (e) => {
+  console.log(e.detail.code, e.detail.used);
+});
 ```
 
-`reason` для реплик: `greeting`, `return`, `context`, `scroll`, `idle`, `click`, `hover`, `manual`.
+`reason` для реплик: `greeting`, `return`, `context`, `scroll`, `idle`, `click`, `hover`, `manual`, `secret`, `reward`.
 
 ## Как работает «общение»
 
@@ -103,6 +115,14 @@ m.addEventListener('assistant:chat', (e) => {
 - реакция на клик, наведение и повторное открытие вкладки.
 
 Визуальная часть: `requestAnimationFrame` переключает кадры с интервалом 130 мс, добавляет покачивание, мигание и поворот ключа. Пузырь печатает текст как терминал и закрывается по клику, по кнопке, по Escape или по таймеру. Уважается `prefers-reduced-motion`, анимация и печать отключаются.
+
+## Пасхалка с дверью
+
+В `assistant-brain.js` есть рандомайзер и таймер. Раз в 7 секунд и при каждом клике проверяются условия: прошло не меньше 12 секунд с запуска, было не меньше двух кликов, сработала вероятность 0,18 и с прошлой подсказки прошло не меньше 60 секунд. При выполнении условий Ключик говорит «Нужна дверь. Прямо сейчас!», машет и подсвечивается. Настройки передаются в `createAssistantBrain()` как `secretMessages`, `secretChance`, `minSecretClicks`, `minSecretDelayMs` и `secretCooldownMs`.
+
+Ключика можно взять мышью или пальцем и перетащить на элемент с селектором `keyhole-selector`. При попадании он проигрывает радостную анимацию, говорит про открытую дверь и вызывает события `assistant:unlock` и `assistant:reward`. Промокод вида `KEY-XXXX` хранится в `localStorage`, действует до суток и становится неактивным после `markUsed()`.
+
+Код из `secret-reward.js` это демонстрационный механизм. В боевом магазине скидку должен выпускать сервер и привязывать ее к корзине или аккаунту. Клиентский код нельзя считать защитой от повторного применения кода.
 
 ## Как менять спрайты
 

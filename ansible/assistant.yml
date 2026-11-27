@@ -13,6 +13,7 @@
       - README.md
       - verify.mjs
       - build_art.py
+      - secret-reward.js
   handlers:
     - name: restart nginx
       ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
@@ -139,6 +140,23 @@
         path: "{{ forge_root }}/ITERATIONS.md"
         regexp: 'Старый репозиторий `pixel-assistant` заархивирован и доступен только для чтения\.'
         replace: 'Старый репозиторий `pixel-assistant` помечен в README как перемещенный, новые изменения в него не поступают.'
+      tags:
+        - assistant
+        - docs
+
+    - name: Record easter egg iteration in the server journal
+      ansible.builtin.blockinfile:
+        path: "{{ forge_root }}/ITERATIONS.md"
+        marker: "<!-- {mark} ASSISTANT EASTER EGG -->"
+        insertafter: EOF
+        block: |
+          ## 2026-11-27T06:47:57Z, итерация 11: пасхалка с дверью и промокодом
+
+          - Что принесено: рандомайзер и таймер в `assistant-brain.js`, реплика про дверь, перетаскивание Ключика мышью или пальцем на замочную скважину, модуль `secret-reward.js` с одноразовым промокодом, события `assistant:unlock` и `assistant:reward`.
+          - Как: логика реплик и хранилище кода созданы двумя делегированными агентами, оболочка веб-компонента и демо собраны локально. Справка по Pointer Capture и `elementFromPoint` взята из Context7, библиотека MDN. Плейбук дополнил список файлов `secret-reward.js`.
+          - Проверка: `node verify.mjs` проходит, включая тест пасхалки и тест одноразового кода. В браузере ключ перетащен на скважину, ассистент перешел в состояние `unlocked`, панель показала код `KEY-XXXX`, демо записало события выдачи.
+          - Ограничение: код выдается на клиенте только для демо. В магазине скидку должен выпускать сервер и привязывать к корзине или аккаунту.
+          - Дальше: подключить серверный выпуск скидки и страницу приложения поиска.
       tags:
         - assistant
         - docs
