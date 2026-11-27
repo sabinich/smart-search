@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Подключение ИИ-агента - Softline</title>
+  <link rel="stylesheet" href="static/site.css">
+  <style>
+    .ai-main { padding: clamp(1.65rem, 4vw, 3rem) 0 4rem; }
+    .ai-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); }
+    .ai-card { background: var(--paper); border: 1px solid var(--line); border-radius: .7rem; padding: 1.15rem 1.25rem; }
+    .ai-card h2 { margin: 0 0 .25rem; font-size: 1.2rem; }
+    .ai-card p { margin: .35rem 0 .85rem; color: var(--muted); }
+    .ai-card header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+    .copy-btn, .keychik-btn {
+      border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: .4rem;
+      padding: .45rem .8rem; cursor: pointer; font-weight: 650;
+    }
+    .copy-btn:hover, .keychik-btn:hover { background: var(--accent-hover); }
+    .keychik-btn { background: #fff; color: var(--accent); }
+    pre {
+      margin: 0; padding: .9rem; overflow: auto; background: #0f1f2e; color: #d9eaf6;
+      border-radius: .45rem; font-size: .86rem; line-height: 1.45;
+    }
+    .ai-note { margin-top: 1.25rem; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--paper); }
+    .copy-status { color: var(--accent); font-weight: 650; min-height: 1.4em; }
+  </style>
+</head>
+<body class="search-page">
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./" aria-label="Softline, поиск по каталогу">Softline</a>
+      <nav aria-label="Разделы">
+        <a href="./">Каталог</a>
+        <a href="analytics">Аналитика</a>
+        <a href="ai" aria-current="page">ИИ-агент</a>
+      </nav>
+    </div>
+  </header>
+  <main class="ai-main">
+    <div class="shell page-heading">
+      <h1>Подключение ИИ-агента</h1>
+      <p>Готовые конфигурации для MCP-сервера каталога. Скопируйте нужную и вставьте агенту. Значок подключения в интерфейсе не нужен.</p>
+      <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <div class="shell ai-grid">
+      <section class="ai-card">
+        <header><h2>Hermes Agent</h2><button class="copy-btn" data-copy-target="cfg-hermes">Скопировать</button></header>
+        <p>Одной командой в терминале. Ответ на вопрос про авторизацию - n, затем подтвердите включение инструментов.</p>
+        <pre><code id="cfg-hermes">printf 'n\ny\n' | hermes mcp add softline --url https://forge.sabini.ch/mcp</code></pre>
+      </section>
+
+      <section class="ai-card">
+        <header><h2>Hermes, конфиг</h2><button class="copy-btn" data-copy-target="cfg-hermes-yaml">Скопировать</button></header>
+        <p>Для ~/.hermes/config.yaml или конфига отдельного профиля.</p>
+        <pre><code id="cfg-hermes-yaml">mcp_servers:
+  softline:
+    url: https://forge.sabini.ch/mcp
+    timeout: 180</code></pre>
+      </section>
+
+      <section class="ai-card">
+        <header><h2>Claude Code</h2><button class="copy-btn" data-copy-target="cfg-claude-code">Скопировать</button></header>
+        <p>Выполните вне сессии Claude Code, затем проверьте команду /mcp.</p>
+        <pre><code id="cfg-claude-code">claude mcp add --transport http softline https://forge.sabini.ch/mcp</code></pre>
+      </section>
+
+      <section class="ai-card">
+        <header><h2>Claude Desktop</h2><button class="copy-btn" data-copy-target="cfg-claude-desktop">Скопировать</button></header>
+        <p>Вставьте в claude_desktop_config.json и перезапустите приложение.</p>
+        <pre><code id="cfg-claude-desktop">{
+  "mcpServers": {
+    "softline": {
+      "type": "http",
+      "url": "https://forge.sabini.ch/mcp"
+    }
+  }
+}</code></pre>
+      </section>
+
+      <section class="ai-card">
+        <header><h2>ChatGPT и Cursor</h2><button class="copy-btn" data-copy-target="cfg-url">Скопировать URL</button></header>
+        <p>Добавьте кастомный MCP-коннектор с этим адресом.</p>
+        <pre><code id="cfg-url">https://forge.sabini.ch/mcp</code></pre>
+      </section>
+
+      <section class="ai-card">
+        <header><h2>Карточки для чтения</h2><button class="copy-btn" data-copy-target="cfg-llms">Скопировать URL</button></header>
+        <p>Машиночитаемый каталог на 50 товаров из базы и тот же ресурс внутри MCP.</p>
+        <pre><code id="cfg-llms">https://forge.sabini.ch/llms-full.txt</code></pre>
+      </section>
+    </div>
+
+    <div class="shell ai-note">
+      <h2>Второй вход через Ключика</h2>
+      <p>Кнопка ниже призовёт Ключика и скопирует адрес MCP. Тот же вход доступен с главной страницы.</p>
+      <button class="keychik-btn" id="ask-keychik" type="button">Спросить Ключика</button>
+    </div>
+  </main>
+
+  <pixel-assistant id="keychik" secret-message="Нужна дверь. Прямо сейчас!"></pixel-assistant>
+  <script type="module" src="/assistant/pixel-assistant.js"></script>
+  <script defer src="/static/ai.js"></script>
+</body>
+</html>

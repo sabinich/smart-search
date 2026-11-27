@@ -14,6 +14,7 @@ from typing import Annotated, Any, Protocol
 import anyio
 from pydantic import BaseModel, Field
 
+from .llms_full import render_llms_full
 from .normalize import interpret, text_key
 from .search import effective_filters, search_parameters
 from .suggestions import complete
@@ -215,11 +216,19 @@ async def suggest_catalog_impl(state: RuntimeState, query: str, *, limit: int = 
                        kind=row.get("kind")) for row in rows]
 
 
-async def llms_full_impl() -> str:
-    try:
-        return LLMS_FULL.read_text(encoding="utf-8")
-    except OSError:
-        return "# llms-full.txt is not generated yet\n"
+async def llms_full_impl(state=None, limit: int = 50) -> str:
+    if state is None:
+        try:
+            return LLMS_FULL.read_text(encoding="utf-8")
+        except OSError:
+            return "# llms-full.txt is not generated yet\n"
+
+    def run():
+        with state.pool.connection() as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            return render_llms_full(conn, limit)
+
+    return await anyio.to_thread.run_sync(run)
 
 
 def create_mcp_server(get_state):
@@ -261,7 +270,7 @@ def create_mcp_server(get_state):
                      description="Machine-readable catalog cards for agents.",
                      mime_type="text/markdown")
     async def llms_full() -> str:
-        return await llms_full_impl()
+        return await llms_full_impl(get_state())
 
     return server
 
