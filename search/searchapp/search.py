@@ -19,7 +19,7 @@ from .hardware_purposes import purpose_topics
 from .hardware_specs import conflicting_screen_sizes, parse_requested_specs
 from .hardware_topics import HARDWARE_TOPICS, hardware_request, hardware_subject, typed_purchase_topic
 from .model_diversity import diversify
-from .normalize import Recovery, compact_query, interpret, layout_candidates, one_edit, recovery_candidates, structured_code, text_key, tokens
+from .normalize import Recovery, compact_query, interpret, layout_candidates, layout_variant_terms, one_edit, recovery_candidates, structured_code, text_key, tokens
 from .offer_retrieval import OfferDemand, demand_topic, offer_demand
 from .offers import ELIGIBLE as _ELIGIBLE, OFFER_COLUMNS as _OFFER_COLUMNS
 from .offers import OFFER_FILTERS, category_scope, family_counts, list_values, public_offer
@@ -57,8 +57,10 @@ _CARD_LATERAL = f"""
 """
 _LEXICAL = f"""
 WITH query AS (
-    SELECT plainto_tsquery('pg_catalog.russian',%(term)s) AS ru,
-           plainto_tsquery('pg_catalog.simple',%(term)s) AS raw
+    SELECT plainto_tsquery('pg_catalog.russian',%(term)s)
+              || plainto_tsquery('pg_catalog.russian',%(layout_term)s) AS ru,
+           plainto_tsquery('pg_catalog.simple',%(term)s)
+              || plainto_tsquery('pg_catalog.simple',%(layout_term)s) AS raw
 ), hit AS (
     SELECT d.doc_key,
            CASE WHEN d.title_norm=%(term)s THEN 10
@@ -812,6 +814,25 @@ def effective_filters(intent, filters, refinements=None):
     return resolved
 
 
+def _with_layout(conn, params, term):
+    """Rebind an overridden lexical term together with its layout variant."""
+    return {**params, "term": term, "layout_term": _layout_term(conn, term)}
+
+
+def _layout_term(conn, term):
+    """Build an OR alternative from words that are wrong-layout catalogue terms."""
+    probes = {word for word in tokens(term) if len(word) >= 4 and word.isalpha()}
+    for word in tuple(probes):
+        for candidate in layout_candidates(word):
+            probes.add(candidate.query)
+    if not probes:
+        return term
+    known = frozenset(row["term"] for row in conn.execute(
+        "SELECT term FROM catalog_title_terms WHERE term = ANY(%s)", (list(probes),)
+    ).fetchall())
+    return layout_variant_terms(term, known) or term
+
+
 def search_parameters(conn, intent, resolved, *, equipment_request=None, inventory=None):
     query_kind = "hardware" if equipment_request else resolved.get("kind", intent.kind)
     equipment = _category_constraints(intent, query_kind)
@@ -855,6 +876,7 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
     if re.search(r"\bwindows\s+server\b", term):
         params["title_anchors"] = [word for word in tokens(term) if word.isdigit() or word in
                                    {"windows", "server", "datacenter", "standard", "essential", "essentials"}]
+    params["layout_term"] = _layout_term(conn, term)
     return params
 
 
@@ -909,7 +931,7 @@ def _question_options(conn, intent, params):
         phrases = ("Microsoft Office", "Astra Linux", "антивирус")
     options = []
     for phrase in phrases:
-        found = conn.execute(_LEXICAL, {**params, "term": text_key(phrase), "cap": 1}).fetchone()
+        found = conn.execute(_LEXICAL, {**_with_layout(conn, params, text_key(phrase)), "cap": 1}).fetchone()
         if found:
             options.append({"label": phrase[:1].upper() + phrase[1:], "query": phrase})
     return options
@@ -1534,7 +1556,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             result.update(status="clarify", route="clarify", reason="ambiguous_query", directions=directions)
             return finish()
         if intent.alternate and not lexical:
-            lexical = conn.execute(_LEXICAL, {**params, "term": intent.lexical}).fetchall()
+            lexical = conn.execute(_LEXICAL, _with_layout(conn, params, intent.lexical)).fetchall()
         if not protected_titles and not exact_like and (not lexical or not _matching_names(lexical[:3], _product_term(lexical_term, params))):
             recovered, repaired_term, candidate, repaired = _optional_recovery(
                 conn, query, intent, params, filters, missing=not lexical, deadline=deadline,
@@ -1546,7 +1568,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
                 if candidate.method != "alias":
                     correction_notice = {"query": candidate.query, "label": candidate.label}
             elif (shorter := _shopper_term(lexical_term)) != lexical_term:
-                shorter_rows = conn.execute(_LEXICAL, {**params, "term": shorter}).fetchall()
+                shorter_rows = conn.execute(_LEXICAL, _with_layout(conn, params, shorter)).fetchall()
                 if names := _matching_names(shorter_rows, _product_term(shorter, params)):
                     lexical, lexical_term = names, shorter
         if not protected_titles and params["releases"] and not exact_like and not _matching_names(lexical[:3], _product_term(correction or lexical_term, params)):
@@ -1554,7 +1576,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             if scoped:
                 lexical = scoped
         if not lexical and not exact_like and (correction := _correct(conn, lexical_term)):
-            lexical = conn.execute(_LEXICAL, {**params, "term": correction}).fetchall()
+            lexical = conn.execute(_LEXICAL, _with_layout(conn, params, correction)).fetchall()
             if lexical:
                 fuzzy = True
                 correction_notice = _show_word_correction(query, lexical_term, correction)

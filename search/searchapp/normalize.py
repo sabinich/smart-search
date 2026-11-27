@@ -62,15 +62,18 @@ BACKUP_SOFTWARE = re.compile(
 )
 HARDWARE_INTENT = re.compile(r"(?:\b(?:микро)?сервер(?:а|ы|ов|ом)?\b|\b(?:rack|tower|blade)[ -]?(?:сервер|server)\w*|\bсерверн\w+\s+(?:сто[йе]к\w*|опци\w*|оборудован\w*|шасси))")
 FILLER = re.compile(r"\b(?:подберите|подобрать|нуж(ен|на|но|ны)|электронн\w*|физическ\w*|архивн\w*|линейки)\b")
-# Conversational noise for compact_query. Negations and the purchase intent are
-# deliberately absent: "не", "без", "нет" and "купить" carry meaning.
+# Conversational noise for compact_query. Negations stay: "не", "без", "нет"
+# carry meaning. Purchase verbs are removed from the lexical term because this
+# live path has no separate intent slot; leaving them in turns an AND tsquery
+# into a phrase no catalogue title can match. Purchase intent is recognised
+# elsewhere (catalog_intent.py, workload_selection.py) before this point.
 CHATTER = re.compile(
     r"\b(?:здравствуйте|добрый|день|пожалуйста|подскажите|подскажи|спасибо|благодарю|"
     r"помогите|помоги|ребята|коллеги|где|можно|какой|какая|какое|какие|какую|каком|"
     r"что|чего|как|когда|сколько|почему|зачем|ли|же|бы|для|на|в|во|с|со|из|к|у|от|"
     r"до|про|о|об|по|при|за|а|но|и|или|да|хочу|хотел|ищу|посоветуйте|рекомендуйте|"
     r"выбрать|выберите|есть|это|этот|та|те|так|уже|еще|очень|просто|мне|мы|нам|вы|"
-    r"вас|он|она|они|его|ее|их|однако|поэтому|итоге)\b",
+    r"вас|он|она|они|его|ее|их|однако|поэтому|итоге|купить|куплю|купим|покупать|покупаем)\b",
     re.IGNORECASE,
 )
 # Cut only build numbers: 8.3.27 -> 8.3. Years (Office 2021) and short
@@ -404,6 +407,28 @@ def layout_candidates(query: str) -> list[Recovery]:
         corrected = "".join(parts)
         candidates.setdefault(text_key(corrected), Recovery(corrected, corrected, "keyboard_layout"))
     return list(candidates.values())
+
+
+def layout_variant_terms(query: str, known_terms: frozenset[str] | set[str]) -> str:
+    """Rebuild a phrase with layout-swapped words that exist in the catalogue.
+
+    Only words absent from the catalogue vocabulary are repaired; if both the
+    typed form and its swap are known, the typed form wins. This prevents a
+    correct query from being broadened into unrelated products.
+    """
+    words = tokens(query)
+    replacements = {}
+    for word in words:
+        if len(word) < 4 or not word.isalpha() or word in known_terms:
+            continue
+        for candidate in layout_candidates(word):
+            mapped = candidate.query
+            if mapped in known_terms and mapped != word:
+                replacements[word] = mapped
+                break
+    if not replacements:
+        return ""
+    return " ".join(replacements.get(word, word) for word in words)
 
 
 @dataclass(frozen=True)
