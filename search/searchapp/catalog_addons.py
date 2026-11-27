@@ -1,17 +1,22 @@
 """Read-only accessory recommendations backed by exact catalog fields."""
 
 import re
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from functools import lru_cache
+from itertools import zip_longest
 
 from .feed import safe_url
 from .normalize import sku_key, text_key
+from .offers import ELIGIBLE
 
 
 _PRINTER = "Принтеры и МФУ"
 _CARTRIDGES = "Расходные материалы"
 _MONITOR = "Мониторы"
+_NOTEBOOK = "Ноутбуки"
+_SWITCH = "Коммутаторы"
 _GPU = "Видеокарты"
 _UPS = "ИБП (Источники бесперебойного питания)"
 _BATTERIES = "Сменные батареи для ИБП"
@@ -52,9 +57,11 @@ _TARGETS = f"""
              OR (c.name = %(battery_category)s AND nullif(btrim(o.vendor_code), '') IS NOT NULL)
              OR (c.name = ANY(%(cable_categories)s::text[])
                  AND o.title ~* '^[[:space:]]*(кабель|hdmi[ -]кабель)[[:space:]]'
-                 AND o.title ~* 'hdmi.*hdmi'))
-    ORDER BY o.offer_id
+                 AND o.title ~* '(hdmi.*hdmi|displayport.*displayport)')
+             OR (c.name = %(monitor_category)s AND o.attributes ?| %(video_fields)s::text[]))
 """
+_TARGET_ORDER = " ORDER BY o.offer_id"
+
 _PUBLIC_FIELDS = (
     "doc_key", "offer_id", "family_id", "title", "vendor", "category", "category_id",
     "category_root_id", "kind", "availability", "price", "currency", "url", "image_url",
@@ -72,11 +79,17 @@ _MODEL = re.compile(r"[a-zа-я0-9][a-zа-я0-9 ._#+-]{2,63}")
 _MODEL_END = re.compile(r"[a-zа-я0-9][a-zа-я0-9._#+-]{2,35}")
 _NON_MODEL = re.compile(r"\b(?:серия|серии|семейство|series|family|или|без|не|нет|not|without)\b")
 _HDMI = re.compile(r"hdmi(?:\s*[12]\.[0-9])?(?:\s*(?:type[ -]?a|\(type[ -]?a\)))?")
+_DISPLAYPORT = re.compile(r"display[ -]?port(?:\s*[12]\.[0-9](?:[a-z])?)?")
+_RJ45 = re.compile(r"rj[ -]?45")
+_NETWORK = {"fast ethernet", "gigabit ethernet", "ethernet", "2.5g ethernet", "5g ethernet", "10g ethernet"}
+_PORT_COUNT = re.compile(r"[1-9][0-9]?")
+_NEGATED_PORT = re.compile(r"\b(?:без|нет|не|no|without)\b")
+_VIDEO_PROTOCOLS = {"HDMI": _HDMI, "DisplayPort": _DISPLAYPORT}
 _BAD_CABLE_TITLE = re.compile(
     r"\b(?:адаптер\w*|переходник\w*|конвертер\w*|удлинител\w*|разветвител\w*|"
     r"сплиттер\w*|переключател\w*|kvm|adapter|converter|extender|splitter|"
-    r"(?:mini|micro)[ -]?hdmi|hdmi[ -]?(?:mini|micro)|display[ -]?port|vga|dvi|"
-    r"usb[ -]?(?:type[ -]?)?[ac]|rj45)\b"
+    r"(?:mini|micro)[ -]?(?:hdmi|display[ -]?port)|hdmi[ -]?(?:mini|micro)|vga|dvi|"
+    r"usb[ -]?(?:type[ -]?)?[ac])\b"
 )
 _BAD_PRINTER_TITLE = re.compile(
     r"^(?:картридж\w*|тонер\w*|платы?\b|модул\w*|кабел\w*|"
@@ -87,6 +100,8 @@ _BAD_CARTRIDGE_TITLE = re.compile(
     r"чип\w*|заправочн\w*|drum\s+(?:unit|cartridge)|waste\s+toner)\b"
 )
 _MONITOR_TITLE = re.compile(r"^(?:(?:жк|lcd|led)[ -])?(?:монитор|monitor)\b")
+_SWITCH_TITLE = re.compile(r"^(?:(?:сетевой|управляемый) )?(?:коммутатор|switch)\b")
+_NOTEBOOK_TITLE = re.compile(r"^(?:ноутбук|notebook|laptop)\b")
 _GPU_TITLE = re.compile(r"^(?:видеокарта|graphics card)\b")
 _DESKTOP_TITLE = re.compile(r"^(?:пк|мини[ -]?пк|компьютер|системный блок|неттоп|десктоп|desktop)\b")
 _UPS_TITLE = re.compile(r"^(?:ибп|источник бесперебойного питания|ups)\b")
@@ -103,14 +118,32 @@ _BATTERY_MEASUREMENT = re.compile(r"[0-9]+(?:[.,][0-9]+)?(?:v|va|ah|w|в|ва|а
 _APC_RBC = re.compile(r"(?:apc)?(rbc[0-9]{1,5})")
 _APC_RBC_IN_TITLE = re.compile(r"(?<![\w./+#-])(?:apc)?(rbc[0-9]{1,5})(?![\w/+#-]|\.[\w])")
 _CABLE_TITLE = re.compile(r"^(?:кабель|hdmi[ -]кабель)\s")
-_HDMI_PLUG = r"hdmi\s*\((?:m|male|папа)\)"
-_HDMI_PLUG_PAIR = re.compile(rf"(?<![\w.+-]){_HDMI_PLUG}\s*[/↔-]\s*{_HDMI_PLUG}(?![\w.-])")
+_PLUG_PAIRS = {
+    name: re.compile(rf"(?<![\w.+-]){plug}\s*(?:[/↔–-]\s*|\s+){plug}(?![\w.-])")
+    for name, connector in (("HDMI", "hdmi"), ("DisplayPort", "display[ -]?port"))
+    for plug in [rf"{connector}\s*\((?:m|male|папа)\)"]
+}
+_LINK_CONFLICT = {
+    "HDMI": re.compile(r"display[ -]?port|rj[ -]?45"),
+    "DisplayPort": re.compile(r"hdmi|rj[ -]?45|(?:^|[ (])dp\+\+"),
+    "RJ45": re.compile(r"hdmi|display[ -]?port|\bsfp\b|\bтелефон"),
+}
 _AMBIGUOUS_CABLE_TITLE = re.compile(
     r"\b(?:без|не|для|вместо|комплект\w*|аналог\w*|совместим\w*|оптическ\w*|активн\w*|for|optical|active)\b"
 )
 _TITLE_FIELD = "Заголовок карточки"
 _MONO = frozenset({"черно-белая", "монохромная", "monochrome", "black and white"})
 _BLACK = frozenset({"черный", "black", "bk", "k"})
+
+_CANON_GI490 = {
+    "g1410": "https://www.canon.ru/media/PIXMA%20G1410_PR_Spec%20Sheet_EM_Final_tcm203-1645303.pdf",
+    "g2410": "https://www.canon-europe.com/printers/pixma-g2410/specifications/",
+    "g3410": "https://www.canon.ru/printers/pixma-g3410/specifications/",
+}
+_CANON_GI490_SKUS = {
+    "0663c001": "черный", "0664c001": "голубой", "0665c001": "пурпурный", "0666c001": "желтый",
+}
+_CANON_GI490_TITLE = re.compile(r"\bgi[ -]490\b")
 
 
 def _identifier(value):
@@ -231,6 +264,22 @@ def _cartridge_match(row, vendor, key, source):
     return None
 
 
+def _canon_ink(row):
+    if _vendor(row["vendor"]) != "canon":
+        return None
+    part = _identifier(row.get("vendor_code"))
+    color = _CANON_GI490_SKUS.get(sku_key(part))
+    title = text_key(row["title"])
+    types = _fields(row, "Тип товара")
+    colors = _fields(row, "Цвет")
+    brand = _fields(row, "Производитель принтера")
+    if (not color or _values(colors) != {color} or _values(brand) != {"canon"}
+            or _values(types) != {"картридж"} or not _CANON_GI490_TITLE.search(title)
+            or _BAD_CARTRIDGE_TITLE.search(title) or _NOT_REPLACEMENT.search(title)):
+        return None
+    return {**types, **colors, **brand, "Артикул производителя": [part]}
+
+
 def _battery_code(value, vendor):
     code = sku_key(value)
     if not _BATTERY_CODE.fullmatch(code) or _BATTERY_MEASUREMENT.fullmatch(code):
@@ -267,44 +316,64 @@ def _replacement_battery(row):
     return (vendor, code), {"Артикул производителя": [sku], _TITLE_FIELD: [row["title"]]}
 
 
-def _matching_hdmi(fields):
+def _matching_ports(fields, connector):
+    if any(connector.search(value) and _NEGATED_PORT.search(value) for value in _values(fields)):
+        return {}
     return {name: matched for name, values in fields.items()
-            if (matched := [value for value in values if _HDMI.fullmatch(text_key(value))])}
+            if (matched := [value for value in values if connector.fullmatch(text_key(value))])}
 
 
-def _native_hdmi(row):
-    role = text_key(row["category"])
+def _port_count(row, connector, *names):
+    counts = _fields(row, f"Разъёмы {connector}", f"Количество разъёмов {connector}", *names)
+    return counts if counts and all(map(_PORT_COUNT.fullmatch, _values(counts))) else {}
+
+
+def _device_role(row):
+    category, title = text_key(row["category"]), text_key(row["title"])
+    if category == text_key(_MONITOR) and _MONITOR_TITLE.match(title):
+        return "Входной", "монитора"
+    if category == text_key(_GPU) and _GPU_TITLE.match(title):
+        return "Выходной", "видеокарты"
+    if category in _DESKTOP_NAMES and _DESKTOP_TITLE.match(title):
+        return "Выходной", "настольного компьютера"
+    if category == text_key(_NOTEBOOK) and _NOTEBOOK_TITLE.match(title):
+        return "Выходной", "ноутбука"
+    return None
+
+
+def _video_ports(row, direction, device):
+    opposite = "Входной" if direction == "Выходной" else "Выходной"
+    fields = _fields(row, "Интерфейсы", f"{direction} интерфейс", f"{direction} разъём",
+                     f"{opposite} интерфейс", f"{opposite} разъём",
+                     *(f"{prefix} {name}" for name in _VIDEO_PROTOCOLS
+                       for prefix in ("Разъёмы", "Количество разъёмов", "Количество выходов")))
+    ports = {"attributes": fields}
+    explicit = _fields(ports, f"{direction} интерфейс", f"{direction} разъём")
+    reverse = _fields(ports, f"{opposite} интерфейс", f"{opposite} разъём")
+    interfaces = _fields(ports, "Интерфейсы")
+    for name, connector in _VIDEO_PROTOCOLS.items():
+        count_fields = _fields(ports, f"Разъёмы {name}", f"Количество разъёмов {name}",
+                               f"Количество выходов {name}")
+        counts = count_fields if all(map(_PORT_COUNT.fullmatch, _values(count_fields))) else {}
+        if count_fields and not counts:
+            continue
+        if explicit:
+            proof = _matching_ports(explicit, connector)
+        elif any(connector.search(value) for value in _values(reverse)):
+            continue
+        elif interfaces:
+            proof = _matching_ports(interfaces, connector)
+        else:
+            # In laptops a DisplayPort count may mean DP Alt Mode through USB-C.
+            proof = counts if name == "HDMI" and device != "монитора" else {}
+        if proof:
+            yield name, proof
+
+
+def _video_cable(row, name):
+    connector = _VIDEO_PROTOCOLS[name]
     title = text_key(row["title"])
-    if role == text_key(_MONITOR) and _MONITOR_TITLE.match(title):
-        direction, opposite = "Входной", "Выходной"
-        name = "монитора"
-    elif role == text_key(_GPU) and _GPU_TITLE.match(title):
-        direction, opposite = "Выходной", "Входной"
-        name = "видеокарты"
-    elif role in _DESKTOP_NAMES and _DESKTOP_TITLE.match(title):
-        direction, opposite = "Выходной", "Входной"
-        name = "настольного компьютера"
-    else:
-        return None
-    counts = _fields(row, "Разъемы HDMI", "Количество разъемов HDMI", "Количество выходов HDMI")
-    if counts and not all(re.fullmatch(r"[1-9][0-9]?", v) for v in _values(counts)):
-        return None
-    explicit = _fields(row, f"{direction} интерфейс", f"{direction} разъем")
-    if explicit:
-        proof = _matching_hdmi(explicit)
-    elif _matching_hdmi(_fields(row, f"{opposite} интерфейс", f"{opposite} разъем")):
-        proof = {}
-    elif name == "настольного компьютера":
-        proof = counts
-    else:
-        interfaces = _fields(row, "Интерфейсы")
-        proof = _matching_hdmi(interfaces) if interfaces else counts
-    return (name, proof) if proof else None
-
-
-def _hdmi_cable(row):
-    title = text_key(row["title"])
-    if _BAD_CABLE_TITLE.search(title):
+    if _BAD_CABLE_TITLE.search(title) or _LINK_CONFLICT[name].search(title):
         return None
     kinds = _fields(row, "Тип кабеля")
     kind = _values(kinds)
@@ -315,16 +384,35 @@ def _hdmi_cable(row):
     for direction, gender_field in (("Входной", "Тип входного разъема"), ("Выходной", "Тип выходного разъема")):
         endpoint = _fields(row, f"{direction} интерфейс", f"{direction} разъем")
         gender = _fields(row, gender_field)
-        if any(not _HDMI.fullmatch(value) for value in _values(endpoint)) or not _values(gender) <= _MALE:
+        if any(not connector.fullmatch(value) for value in _values(endpoint)) or not _values(gender) <= _MALE:
             return None
         typed = typed and bool(endpoint) and bool(gender)
         proof.update(endpoint)
         proof.update(gender)
     if typed:
         return proof
-    if _CABLE_TITLE.match(title) and _HDMI_PLUG_PAIR.search(title) and not _AMBIGUOUS_CABLE_TITLE.search(title):
+    if _CABLE_TITLE.match(title) and _PLUG_PAIRS[name].search(title) and not _AMBIGUOUS_CABLE_TITLE.search(title):
         return {**proof, _TITLE_FIELD: [row["title"]]}
     return None
+
+
+def _ethernet_cable(row):
+    title = text_key(row["title"])
+    if (_BAD_CABLE_TITLE.search(title) or _LINK_CONFLICT["RJ45"].search(title)
+            or not re.search(r"\bпатч[ -]?корд\b", title)):
+        return None
+    proof = _fields(row, "Тип кабеля")
+    if _values(proof) != {"патч-корд"}:
+        return None
+    for direction, gender_field in (("Входной", "Тип входного разъёма"), ("Выходной", "Тип выходного разъёма")):
+        connectors = _fields(row, f"{direction} разъём")
+        interfaces = _fields(row, f"{direction} интерфейс")
+        genders = _fields(row, gender_field)
+        if (not connectors or not all(map(_RJ45.fullmatch, _values(connectors)))
+                or not genders or not _values(genders) <= _MALE or not _values(interfaces) <= _NETWORK):
+            return None
+        proof.update(connectors | interfaces | genders)
+    return proof
 
 
 def _evidence_record(row, fields):
@@ -354,14 +442,15 @@ def _card(source, target, relation, reason, rule, source_fields, target_fields):
 
 _DESKTOP_NAMES = frozenset(map(text_key, _DESKTOPS))
 _CABLE_NAMES = frozenset(map(text_key, _CABLES))
-_ANCHOR_CATEGORIES = (_PRINTER, _UPS, _MONITOR, _GPU, *_DESKTOPS)
+_ANCHOR_CATEGORIES = (_PRINTER, _UPS, _MONITOR, _GPU, _NOTEBOOK, _SWITCH, *_DESKTOPS)
 
 
-def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4) -> list[dict]:
+def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4,
+                   *, scope: Mapping[str, object] | None = None) -> list[dict]:
     """Return exact, available, priced hardware add-ons on a psycopg dict-row connection.
 
     Each anchor needs its selected offer_id. A supplied doc_key also pins the
-    anchor. The caller can apply request-specific filters to the returned cards.
+    anchor. Optional target filters are applied before candidate selection.
     """
     if limit < 1:
         return []
@@ -376,7 +465,7 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         _ANCHORS, {"categories": list(_ANCHOR_CATEGORIES), "offer_ids": ids}
     ).fetchall()}
     docs = {doc_key for _, doc_key in pins if doc_key} | {row["doc_key"] for row in sources.values()}
-    printers, ups_units, displays, seen_sources = [], [], [], set()
+    printers, ups_units, displays, networks, seen_sources = [], [], [], [], set()
     for oid, doc_key in pins:
         row = sources.get(oid)
         if (row is None or oid in seen_sources or (doc_key and row["doc_key"] != doc_key)
@@ -389,17 +478,30 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         elif row["category"] == _UPS:
             if proof := _ups_battery(row):
                 ups_units.append((row, proof))
-        elif proof := _native_hdmi(row):
-            displays.append((row, proof))
+        elif row["category"] == _SWITCH and _SWITCH_TITLE.match(text_key(row["title"])):
+            fields = _fields(row, "Интерфейсы Client", "Интерфейсы Uplink")
+            if proof := _matching_ports(fields, _RJ45):
+                networks.append((row, proof))
+        elif role := _device_role(row):
+            direction, device = role
+            for connector, fields in _video_ports(row, direction, device):
+                displays.append((row, connector, fields, device))
+            if device in {"ноутбука", "настольного компьютера"}:
+                if fields := _port_count(row, "RJ45"):
+                    networks.append((row, fields))
 
     categories = ([_CARTRIDGES] if printers else []) + ([_BATTERIES] if ups_units else [])
-    if displays:
+    if displays or networks:
         categories.extend(_CABLES)
+    if any(device in {"ноутбука", "настольного компьютера"} for _, _, _, device in displays):
+        categories.append(_MONITOR)
     if not categories:
         return []
-    targets = [row for row in conn.execute(_TARGETS, {
-        "categories": categories, "excluded_ids": ids, "excluded_docs": sorted(docs),
-        "battery_category": _BATTERIES, "cable_categories": list(_CABLES),
+    query = _TARGETS if scope is None else f"{_TARGETS} AND {ELIGIBLE}"
+    targets = [row for row in conn.execute(query + _TARGET_ORDER, {
+        **(scope or {}), "categories": categories, "excluded_ids": ids, "excluded_docs": sorted(docs),
+        "battery_category": _BATTERIES, "cable_categories": list(_CABLES), "monitor_category": _MONITOR,
+        "video_fields": ["Интерфейсы", "Входной интерфейс", "Входной разъём", "Входной разъем"],
     }).fetchall() if (_eligible(row) and _positive_price(row.get("price"))
                     and row["doc_key"] not in docs and row["offer_id"] not in ids)]
     cartridges = [row for row in targets if row["category"] == _CARTRIDGES]
@@ -408,44 +510,91 @@ def catalog_addons(conn, primary: Sequence[Mapping[str, object]], limit: int = 4
         if row["category"] == _BATTERIES and (match := _replacement_battery(row)):
             key, evidence = match
             batteries.setdefault(key, []).append((row, evidence))
-    cables = [(row, proof) for row in targets
-              if text_key(row["category"]) in _CABLE_NAMES and (proof := _hdmi_cable(row))]
-    cables.sort(key=lambda item: _TITLE_FIELD in item[1])
+    cables = [row for row in targets if text_key(row["category"]) in _CABLE_NAMES]
+    video_cables = {}
+    for connector in dict.fromkeys(connector for _, connector, _, _ in displays):
+        matches = [(row, proof) for row in cables if (proof := _video_cable(row, connector))]
+        video_cables[connector] = sorted(matches, key=lambda item: _TITLE_FIELD in item[1])
+    ethernet = [(row, proof) for row in cables if networks and (proof := _ethernet_cable(row))]
+    monitors = {connector: [] for _, connector, _, device in displays
+                if device in {"ноутбука", "настольного компьютера"}}
+    if monitors:
+        monitor_rows = sorted(
+            (row for row in targets if row["category"] == _MONITOR),
+            key=lambda row: (row["currency"] != "RUB", row["price"], row["offer_id"]),
+        )
+        for row in monitor_rows:
+            if not _device_role(row):
+                continue
+            for connector, proof in _video_ports(row, "Входной", "монитора"):
+                options = monitors.get(connector)
+                if options is not None and len(options) < limit:
+                    options.append((row, proof))
+            if all(len(options) >= limit for options in monitors.values()):
+                break
 
-    result, seen_docs, seen_skus, seen_urls = [], set(), set(), set()
+    candidates = defaultdict(dict)
 
-    def emit(source, target, relation, reason, rule, source_fields, target_fields):
+    def emit(source, target, relation, reason, rule, source_fields, target_fields, *, purpose=None,
+             manufacturer=None, hardware_family=None):
+        # Gather all proofs before spending the budget on copies of one accessory.
         sku = (_vendor(target["vendor"]), sku_key(target.get("vendor_code")))
-        if target["doc_key"] in seen_docs or (all(sku) and sku in seen_skus):
-            return False
         card = _card(source, target, relation, reason, rule, source_fields, target_fields)
-        if card is None or card["url"] in seen_urls:
-            return False
-        result.append(card)
-        seen_docs.add(card["doc_key"])
-        seen_urls.add(card["url"])
-        if all(sku):
-            seen_skus.add(sku)
-        return len(result) == limit
+        if card:
+            if manufacturer:
+                card.update(evidence_kind="catalog_and_vendor_model", evidence_url=manufacturer,
+                            source_url=manufacturer, hardware_family=hardware_family)
+                card["evidence_detail"].update(provenance="local_catalog_feed_and_vendor",
+                                               manufacturer_url=manufacturer)
+            lane = candidates[purpose or rule]
+            lane.setdefault(card["doc_key"], (card, sku))
 
     for source, (vendor, model_key, fields) in printers:
+        declared_model = next(iter(fields.values()))[0]
+        manual = _CANON_GI490.get(model_key) if vendor == "canon" else None
         for target in cartridges:
-            if proof := _cartridge_match(target, vendor, model_key, source):
-                declared_model = next(iter(fields.values()))[0]
+            if manual and (proof := _canon_ink(target)):
+                if "лазерный" in _values(_fields(source, "Тип принтера")) or _values(_fields(source, "Печать")) & _MONO:
+                    continue
+                reason = f"Canon указывает GI-490 в спецификации PIXMA {model_key.upper()}."
+                emit(source, target, "compatible_with", reason, "manufacturer_ink", fields, proof,
+                     purpose="printer_model", manufacturer=manual, hardware_family="canon:gi-490")
+            elif proof := _cartridge_match(target, vendor, model_key, source):
                 reason = f"По данным каталога, для картриджа указана модель {declared_model}."
-                if emit(source, target, "compatible_with", reason, "printer_model", fields, proof):
-                    return result
+                emit(source, target, "compatible_with", reason, "printer_model", fields, proof)
 
     for source, (vendor, code, fields) in ups_units:
         model = next(iter(fields.values()))[0]
         for target, proof in batteries.get((vendor, code), ()):
             reason = f"По данным каталога, для этого ИБП указана сменная батарея {model}."
-            if emit(source, target, "compatible_with", reason, "ups_replacement_battery", fields, proof):
-                return result
+            emit(source, target, "compatible_with", reason, "ups_replacement_battery", fields, proof)
 
-    for source, (name, fields) in displays:
-        for target, proof in cables:
-            reason = f"По данным каталога, у {name} указан разъём HDMI, у кабеля — два штекера HDMI."
-            if emit(source, target, "complements", reason, "native_hdmi_cable", fields, proof):
+    for source, connector, fields, device in displays:
+        for target, proof in video_cables[connector][:limit]:
+            reason = (f"По данным каталога, у {device} указан разъём {connector}, "
+                      f"у кабеля — два штекера {connector}.")
+            rule = "native_hdmi_cable" if connector == "HDMI" else "native_displayport_cable"
+            emit(source, target, "complements", reason, rule, fields, proof, purpose="video_cable")
+        if device in {"ноутбука", "настольного компьютера"}:
+            for target, proof in monitors[connector]:
+                reason = f"У {device} есть выход {connector}, у монитора — вход {connector}."
+                emit(source, target, "complements", reason, "external_display", fields, proof)
+
+    for source, fields in networks:
+        for target, proof in ethernet[:limit]:
+            reason = "У устройства есть разъём RJ45. У патч-корда — два штекера RJ45 для проводной сети."
+            emit(source, target, "complements", reason, "ethernet_patch_cord", fields, proof)
+
+    result, seen_docs, seen_skus, seen_urls = [], set(), set(), set()
+    for lap in zip_longest(*(lane.values() for lane in candidates.values())):
+        for card, sku in (candidate for candidate in lap if candidate is not None):
+            if card["doc_key"] in seen_docs or card["url"] in seen_urls or (all(sku) and sku in seen_skus):
+                continue
+            seen_docs.add(card["doc_key"])
+            seen_urls.add(card["url"])
+            if all(sku):
+                seen_skus.add(sku)
+            result.append(card)
+            if len(result) == limit:
                 return result
     return result

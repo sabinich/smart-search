@@ -163,7 +163,7 @@ class BrowseCatalog:
             WHERE o.kind='hardware' AND o.available AND o.price>0
             UNION ALL
             SELECT DISTINCT category_id,name,kind,'','','','[]'::jsonb FROM catalog_query_categories
-            WHERE kind='software' AND has_available
+            WHERE kind='software' AND (has_available OR name ~* '^операционные системы')
         """).fetchall()
         return cls(rows, profiles)
 

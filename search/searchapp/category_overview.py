@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 
 from .inventory_selection import stem
-from .normalize import layout_candidates, one_edit, text_key
+from .normalize import layout_candidates, one_edit, recovery_candidates, text_key
 from .offers import ELIGIBLE, OFFER_COLUMNS
 from .procurement import alias_key
 from .topics import Topic
@@ -13,9 +13,13 @@ from .topics import Topic
 _WORD = re.compile(r"[а-яa-z0-9]+")
 _CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}")
 _OS = re.compile(r"операционные системы\b")
-_BASE = ("полная версия", "базовая", "full", "подписка", "oem", "дистрибутив")
+_OS_RELEASE_SECTION = re.compile(r"^([a-z]{3,}) (\d{1,4}(?:\.\d+)?):\s*лицензи[ия]")
+_BASE = ("полная версия", "базовая", "full", "подписка", "oem", "esd", "дистрибутив")
 _GENERIC_HEADS = re.compile(r"^(?:аксессуар|систем|устройств|оборудован|комплект|расходн|проч|набор|товар|материал|средств)")
 _ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
+
+_WORKSTATION_HOST = re.compile(r"\s+(?P<context>(?:для|на|под)\s+(?:пк|ноутбук(?:а)?|компьютер(?:а)?|рабоче[йю] станци[ию]))$")
+_PURCHASE_HEADS = ("нужна", "нужен", "нужно", "нужны", "хочу", "купить", "ищу", "подберите")
 
 
 def _words(text):
@@ -101,7 +105,8 @@ class Overview(Topic):
                 SELECT *, row_number() OVER (PARTITION BY vendor ORDER BY price NULLS LAST,doc_key) AS vendor_rank
                 FROM representative
             )
-            SELECT * FROM ordered ORDER BY vendor_rank, price NULLS LAST,doc_key LIMIT %(cap)s
+            SELECT *, count(*) OVER () AS scope_count FROM ordered
+            ORDER BY vendor_rank, price NULLS LAST,doc_key LIMIT %(cap)s
         """, params).fetchall()
 
 
@@ -109,9 +114,17 @@ class CategoryOverview:
     def __init__(self, rows, topics):
         categories = {(r["category_id"], r["name"], r["kind"]) for r in rows}
         self.entries = defaultdict(set)
-        systems = {cid: name for cid, name, kind in categories if kind == "software" and _OS.search(text_key(name))}
+        systems = {cid: name for cid, name, kind in categories if kind == "software"
+                   and (_OS.search(text_key(name)) or _OS_RELEASE_SECTION.match(text_key(name)))}
         for cid, name, kind in sorted(categories):
             if kind == "software":
+                if release := _OS_RELEASE_SECTION.match(text_key(name)):
+                    platform, version = release.groups()
+                    product = (platform, version)
+                    title = _prefix(" ".join(product)).removeprefix("^")
+                    pattern = r"^(?!(?:[^ (,]+ ){0,2}(?:для|под|на|for) )(?:[[:alnum:].«»-]+ ){0,2}" + title
+                    self.entries[product].add((cid, name, kind, pattern))
+                    continue
                 os_name = _OS.search(text_key(name))
                 if not os_name:
                     continue
@@ -122,6 +135,9 @@ class CategoryOverview:
                     pattern = prefix + r"(?:[[:alnum:].«»-]+ ){0,3}[[:alpha:]]*" + platform + r"\M"
                     for sid, section in systems.items():
                         self.entries[(platform,)].add((sid, section, kind, pattern))
+                    if platform == "windows":
+                        server = prefix + r"(?:[[:alnum:].«»-]+ ){0,2}windows\s+server\M"
+                        self.entries[("windows", "server")].add((cid, name, kind, server))
                 continue
             head = re.split(r"\bдля\b", text_key(name))[0]
             for part in re.split(r"[,;]| и ", head.split("(")[0]):
@@ -204,6 +220,25 @@ class CategoryOverview:
         matches = options.intersection(self.entries)
         return next(iter(matches)) if len(matches) == 1 else None
 
+    def _workstation_scope(self, literal):
+        match = _WORKSTATION_HOST.search(literal)
+        if not match:
+            return None
+        subject = literal[:match.start()]
+        first, _, rest = subject.partition(" ")
+        forms = [head for head in _PURCHASE_HEADS if head == first or
+                 (len(first) >= 4 and one_edit(first, head))]
+        opener = first if first in forms else forms[0] if len(forms) == 1 else ""
+        if opener and rest:
+            subject = rest
+        candidates = [subject, *(item.query for item in recovery_candidates(subject))]
+        for candidate in candidates:
+            choices = self.entries.get(_words(candidate))
+            if choices and all(choice[2] == "software" for choice in choices):
+                corrected = " ".join(part for part in (opener, candidate, match["context"]) if part)
+                return _words(candidate), choices, corrected
+        return None
+
     def match(self, query):
         literal = text_key(query).strip(" .!?")
         if not literal or len(literal) > 72 or re.search(r"\b(?:не|без|или|либо)\b", literal):
@@ -211,6 +246,19 @@ class CategoryOverview:
         words = _words(literal) if _CLASS_QUERY.fullmatch(literal) else ()
         choices = self.entries.get(words)
         spelling = None
+        workstation = None if choices else self._workstation_scope(literal)
+        if workstation:
+            words, choices, corrected = workstation
+            if text_key(corrected) != literal:
+                spelling = literal, corrected
+        if not choices and words:
+            candidates = [(candidate, self.entries.get(_words(candidate.query)))
+                          for candidate in recovery_candidates(literal)]
+            matches = [(candidate, entries) for candidate, entries in candidates if entries]
+            if len(matches) == 1:
+                candidate, choices = matches[0]
+                words = _words(candidate.query)
+                spelling = literal, candidate.label
         if not choices and len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4:
             recovered, show = self._recover_keyword(words[0])
             if recovered:
@@ -246,5 +294,8 @@ class CategoryOverview:
             if (len(head) >= 4 and not _GENERIC_HEADS.search(head) and not _ADJECTIVE.search(head)
                     and all(modifier.isascii() or _ADJECTIVE.search(modifier) for modifier in modifiers)):
                 patterns.add(_prefix(head))
-        return Overview(literal, "^(?:" + sections + ")$", re.compile(""), "(?:" + "|".join(sorted(patterns)) + ")", kind,
+        title_pattern = "(?:" + "|".join(sorted(patterns)) + ")"
+        if workstation:
+            title_pattern = r"^(?!.*\m(?:server|сервер[[:alpha:]]*)\M)" + title_pattern
+        return Overview(literal, "^(?:" + sections + ")$", re.compile(""), title_pattern, kind,
                         ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else (), exact_section, spelling)

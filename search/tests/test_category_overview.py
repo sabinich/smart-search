@@ -103,3 +103,33 @@ def test_task_selection_intersects_host_category_and_preserves_draft(monkeypatch
     for draft in ("Нужен товар до 15000 рублей", "до 15000 рублей"):
         resolved, scoped = task_scope(None, "laptops", draft, {"max_price": 19000})
         assert resolved == "ноутбук" and scoped["max_price"] == 15000
+
+
+def test_layout_and_typo_recovery_stays_in_operating_systems():
+    index = CategoryOverview([
+        {"category_id": "windows-family", "name": "Операционные системы семейства Windows", "kind": "software"},
+        {"category_id": "windows-11", "name": "Windows 11: лицензии Home и Pro", "kind": "software"},
+        {"category_id": "players", "name": "Плееры", "kind": "software"},
+    ], {})
+    for query in ("dbyljdc", "шиндовс", "виндовс"):
+        topic = index.match(query)
+        assert topic.category_ids == ("windows-11", "windows-family")
+        assert "esd" in topic.licenses
+        assert topic.correction(query) == "Windows"
+    topic = index.match("dbyljdc 11")
+    assert topic.category_ids == ("windows-11",)
+    assert topic.correction("dbyljdc 11") == "Windows 11"
+
+
+def test_noisy_purchase_frame_stays_in_desktop_os():
+    index = CategoryOverview([
+        {"category_id": "windows-family", "name": "Операционные системы семейства Windows", "kind": "software"},
+        {"category_id": "windows-11", "name": "Windows 11: лицензии Home и Pro", "kind": "software"},
+        {"category_id": "laptop", "name": "Ноутбуки", "kind": "hardware"},
+    ], {})
+    for query in ("нудна ывидовс для пк", "хачу dbyljdc для компьютера", "купить шиндовс для ПК"):
+        topic = index.match(query)
+        assert topic.kind == "software" and topic.category_ids == ("windows-11", "windows-family")
+        assert "windows" in topic.correction(query).casefold()
+        assert "windows server" not in topic.title_pattern.casefold()
+    assert index.match("ноутбук под windows для пк") is None

@@ -45,7 +45,7 @@
     ["primary", "Подходящие предложения"],
     ["alternatives", "Альтернативы"],
     ["complements", "Дополнения"],
-    ["bought_together", "Покупают вместе"],
+    ["bought_together", "Покупали вместе"],
     ["suggestions", "Подсказки к запросу"],
   ];
   const taskQueries = [
@@ -574,6 +574,14 @@
     titleHeading.append(header);
     card.append(titleHeading);
     if (meta.length) card.append(node("p", "slw-meta slw-card-meta", meta.join(" · ")));
+    const promotionUrl = safeUrl(offer.promotion?.url, productOrigin);
+    if (promotionUrl) {
+      const promotion = node("a", "slw-promotion", "Акция Softline");
+      promotion.href = promotionUrl;
+      promotion.target = "_blank";
+      promotion.rel = "noopener noreferrer";
+      card.append(promotion);
+    }
     const license = [offer.license_type, offer.duration, offer.platform]
       .filter((item) => typeof item === "string" && item.trim());
     if (key !== "variants" && license.length) {
@@ -590,13 +598,26 @@
         && offer.reason !== "Совпадение по каталогу") {
       card.append(node("p", "slw-reason", offer.reason));
     }
+    if (["complements", "bought_together"].includes(key) && offer.anchor?.title) {
+      const anchor = node("p", "slw-meta slw-addon-anchor");
+      const anchorUrl = safeUrl(offer.anchor.url, productOrigin);
+      const anchorTitle = node(anchorUrl ? "a" : "span", "", offer.anchor.title);
+      if (anchorUrl) {
+        anchorTitle.href = anchorUrl;
+        anchorTitle.target = "_blank";
+        anchorTitle.rel = "noopener noreferrer";
+      }
+      anchor.append("К товару ", anchorTitle);
+      card.append(anchor);
+    }
     if (key === "complements" && typeof offer.version === "string" && offer.version.trim()) {
       card.append(node("p", "slw-meta", offer.version));
     }
 
     const actions = node("div", "slw-card-actions");
-    const evidenceUrl = ["complements", "alternatives"].includes(key) ? safeUrl(offer.evidence_url) : null;
-    if (evidenceUrl) {
+    const evidenceUrl = ["complements", "alternatives", "bought_together"].includes(key)
+      ? safeUrl(offer.evidence_url) : null;
+    if (evidenceUrl && evidenceUrl !== productUrl) {
       const label = key === "alternatives" ? "У производителя" : "Источник связи";
       const evidence = node("a", "slw-button slw-outline", label);
       evidence.href = evidenceUrl;
@@ -1052,7 +1073,7 @@
     section.setAttribute("aria-labelledby", heading.id);
     const context = Object.hasOwn(kindLabels, discovery.context) ? kindLabels[discovery.context] + " · " : "";
     const description = discovery.kind === "personalized"
-      ? "С учётом интересов в каталоге." : "Для самостоятельного просмотра каталога.";
+      ? "С учётом интересов в каталоге." : "Другие предложения магазина.";
     const note = node("p", "slw-meta slw-discovery-note", context + description);
     const list = node("ul", "slw-offers");
     list.setAttribute("role", "list");
@@ -1064,6 +1085,11 @@
   function familyKey(offer) {
     const family = offer.family_id ?? offer.family?.id;
     return family != null && family !== "" ? `family:${family}` : offer.doc_key;
+  }
+
+  function hasVerifiedAddons(key, items) {
+    return key === "complements" && items.every(([, offer]) =>
+      (offer.programmatically_verified ?? (offer.evidence_kind === "reviewed_catalog_edge")) === true);
   }
 
   function resultSections(data, suggestions) {
@@ -1103,7 +1129,15 @@
         && !selectedOffers.has(String(offer.offer_id)));
       return { ...section, items };
     });
-    return [...featured, ...remaining.filter(({ items }) => items.length)];
+    const visible = new Map();
+    for (const section of [...featured, ...remaining]) {
+      if (!section.items.length) continue;
+      const id = section.key + (hasVerifiedAddons(section.key, section.items) ? "-verified" : "");
+      const first = visible.get(id);
+      if (first) first.items.push(...section.items);
+      else visible.set(id, section);
+    }
+    return [...visible.values()];
   }
 
   function render(data, request, filters, limit) {
@@ -1227,8 +1261,7 @@
     const headingIds = new Set();
     for (const [sectionIndex, { key, label, items, featured }] of sections.entries()) {
       const isSuggestion = key === "suggestions";
-      const verified = key === "complements" && items.every(([, offer]) =>
-        (offer.programmatically_verified ?? (offer.evidence_kind === "reviewed_catalog_edge")) === true);
+      const verified = hasVerifiedAddons(key, items);
       const groupLabel = verified ? "Подтверждённые дополнения" : label;
       const inventory = key === "primary" && data.inventory === "quote" ? "quote" : undefined;
       const section = node("section", "slw-group");
@@ -1238,10 +1271,20 @@
       if (headingIds.has(heading.id)) heading.id += "-" + sectionIndex;
       headingIds.add(heading.id);
       section.setAttribute("aria-labelledby", heading.id);
-      const count = node("span", "slw-count", items.length);
-      counts.push(groupLabel + ": " + items.length);
-      heading.append(" ", count);
+      const catalogTotal = key === "primary" && Number.isSafeInteger(data.primary_total)
+        && data.primary_total >= primaryCount ? data.primary_total : null;
+      if (key !== "primary" || catalogTotal !== null) {
+        const count = catalogTotal ?? items.length;
+        heading.append(" ", node("span", "slw-count", count));
+        counts.push(groupLabel + ": " + count);
+      } else {
+        counts.push("Показано " + primaryCount);
+      }
       section.append(heading);
+      if (key === "primary" && (catalogTotal === null || catalogTotal > primaryCount)) {
+        const displayed = catalogTotal === null ? "Показано " + primaryCount : "Показано " + primaryCount + " из " + catalogTotal;
+        section.append(node("p", "slw-meta slw-group-note", displayed));
+      }
       if (verified) section.append(node("p", "slw-meta slw-group-note", "Связь с найденным товаром проверена."));
       const list = node("ul", isSuggestion ? "slw-pills" : "slw-offers");
       list.setAttribute("role", "list");

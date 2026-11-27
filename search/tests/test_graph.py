@@ -286,6 +286,9 @@ class PostgreSQLGraphTests(unittest.TestCase):
         rows = recommend_bought_together(self.conn, primary)
         self.assertEqual([(r["offer_id"], r["relation"], r["support_count"], r["basket_count"]) for r in rows],
                          [("b", "bought_together", 2, 5)])
+        self.assertEqual(recommend_bought_together(self.conn, primary, verified_pairs=[("a", "c")]), [])
+        only_verified = recommend_bought_together(self.conn, primary, limit=1, verified_pairs=[("a", "b")])
+        self.assertEqual([row["offer_id"] for row in only_verified], ["b"])
         self.assertEqual(rows[0]["evidence_kind"], "paid_order_cooccurrence")
         self.assertIsNone(rows[0]["evidence_url"])
         self.assertIsNotNone(rows[0]["evidence_published_at"])
