@@ -3,6 +3,7 @@
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .normalize import layout_candidates, one_edit, text_key
 from .procurement import alias_key, same_alias
@@ -20,6 +21,23 @@ _ANCHOR_STOP = frozenset(
     "цена лицензия лицензии лицензию подписка версия месяц месяцев год года лет срок активные"
     " активация бессрочная для новое продукт решение необходимы стандартная редакция лицензий".split()
 )
+_BUYING = re.compile(r"\b(?:нуж\w*|ищ\w*|покажи\w*|закуп\w*|заказ\w*|куп\w*|есть|позици\w*)\b")
+_ASIDE = re.compile(r"\((?:лицензи\w*|верси\w*|подписка)\b[^()]*\)")
+_NAME_CLAUSE = re.compile(r"[;!?]|\.(?=\s|$)")
+_NEGATIVE_OR_REFERENCE = re.compile(r"\b(?:совместим\w*|против|замена|поддержк\w*)\b")
+_MENTION_STOP = _ANCHOR_STOP | frozenset(
+    "серверная серверный server компании программный комплекс продукт программа системы "
+    "пакет комплект программное обеспечение плюс бессрочные бессрочная программ лицензия физлиц годовая "
+    "сетевой версия полнофункциональная базовая полная рабочем месте лицензии активации стандартный "
+    "office cloud desktop windows linux macos android mobile для при приеме использование право pro".split()
+)
+_LICENSE_ROLE = {
+    "server": (re.compile(r"\b(?:для сервер\w*|серверн\w+\s+(?:лицензи\w*|редакци\w*|позици\w*))\b"),
+               re.compile(r"\bсерверн\w+\s+(?:лицензи\w*|редакци\w*)\b")),
+    "workstation": (re.compile(r"\b(?:для рабоч\w+ станци\w*|на рабоч\w+ мест\w*)\b"),
+                    re.compile(r"\b(?:рабоч\w+ (?:станци\w*|мест\w*)|workstation)\b")),
+}
+_MIXED_VISUAL = str.maketrans("abekmhopctyx", "авекмнорстух")
 
 
 def _words(text):
@@ -34,11 +52,35 @@ def _numbers(text):
     return tuple(n.replace(",", ".") for n in _NUMBER.findall(text))
 
 
+def _name_keys(word):
+    if re.search(r"[а-я]", word) and re.search(r"[a-z]", word):
+        word = word.translate(_MIXED_VISUAL)
+    alias = alias_key(word)
+    if (len(alias) >= 5 and alias.isalpha()):
+        sound = re.sub(r"([a-z])\1+", r"\1", re.sub(r"[aeiouy]", "", alias))
+        if len(sound) >= 4:
+            return ("literal:" + alias, "sound:" + sound)
+    return ("literal:" + alias,)
+
+
+def _mention_anchor(word):
+    return _anchor(word) and word not in _MENTION_STOP and not re.fullmatch(r"(?:v\d+|\d+[a-zа-я])", word)
+
+
 @dataclass(frozen=True, slots=True)
 class CatalogName:
     doc_key: str
     title: str
     corrected: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogMention:
+    doc_key: str
+    title: str
+    anchors: tuple[str, ...]
+    role: str | None
+    correction: str | None
 
 
 class CatalogNames:
@@ -47,9 +89,19 @@ class CatalogNames:
         self.literal = defaultdict(set)
         self.folded = defaultdict(set)
         self.postings = defaultdict(set)
+        self.mention_words = {}
+        self.mention_terms = defaultdict(set)
         for row in rows:
             title = row["title"]
             literal = text_key(title)
+            doc = row["doc_key"]
+            brief = _words(_ASIDE.sub(" ", literal))[:14]
+            if len(brief) >= 2:
+                self.mention_words[doc] = (title, brief)
+                for word in set(brief):
+                    if _mention_anchor(word):
+                        for key in _name_keys(word):
+                            self.mention_terms[key].add(doc)
             words = _words(literal)
             if len(words) < 3 or not any(_anchor(w) for w in words):
                 continue
@@ -128,3 +180,74 @@ class CatalogNames:
             ):
                 candidates.add(i)
         return self._pick(candidates, corrected=True) if candidates else None
+
+    @lru_cache(maxsize=256)
+    def find_in_sentence(self, query):
+        text = text_key(query)
+        if len(text) > 300 or not _BUYING.search(text) or _RELATIONAL.search(text):
+            return None
+        first = _NAME_CLAUSE.split(text, maxsplit=1)[0]
+        spans = list(_WORD.finditer(first))
+        words = tuple(m[0] for m in spans)
+        if len(words) < 2 or _NEGATIVE_OR_REFERENCE.search(first):
+            return None
+        forms = []
+        hits = Counter()
+        for word in words:
+            keys = set(_name_keys(word))
+            if len(word) >= 4 and word.isalpha():
+                keys.update(key for repair in layout_candidates(word) for key in _name_keys(repair.query))
+            forms.append(keys)
+            if _mention_anchor(word):
+                docs_for_word = set()
+                for key in keys:
+                    docs = self.mention_terms.get(key, ())
+                    if 0 < len(docs) <= 125:
+                        docs_for_word.update(docs)
+                hits.update(docs_for_word)
+        candidates = [doc for doc, count in hits.most_common(100) if count >= 2]
+        if not candidates:
+            return None
+
+        roles = [name for name, (wanted, _) in _LICENSE_ROLE.items() if wanted.search(text)]
+        if len(roles) > 1:
+            return None
+        role = roles[0] if roles else None
+        matches = []
+        for doc in candidates:
+            title, label = self.mention_words[doc]
+            if role and not _LICENSE_ROLE[role][1].search(text_key(title)):
+                continue
+            normalized = [set(_name_keys(word)) for word in label]
+            for i in range(len(words) - 1):
+                for j in range(len(label) - 1):
+                    if words[i] != label[j] and not forms[i].intersection(normalized[j]):
+                        continue
+                    width = 1
+                    while i + width < len(words) and j + width < len(label) and width < 8:
+                        typed, expected = words[i + width], label[j + width]
+                        if typed != expected and (any(c.isdigit() for c in typed + expected)
+                                                  or not forms[i + width].intersection(normalized[j + width])):
+                            break
+                        width += 1
+                    phrase = label[j:j + width]
+                    anchors = sum(_mention_anchor(word) for word in phrase)
+                    if width < 2 or not anchors or len("".join(phrase)) < 7:
+                        continue
+                    if anchors == 1 and width == 2 and not any(any(c.isdigit() for c in word) for word in phrase):
+                        continue
+                    if i + width < len(words) and re.fullmatch(r"v?\d[\d.,]*", words[i + width]):
+                        continue
+                    original = words[i:i + width]
+                    if any(a != b and (any(c.isdigit() for c in a + b)) for a, b in zip(original, phrase)):
+                        continue
+                    exact = sum(a == b for a, b in zip(original, phrase))
+                    correction = (text[:spans[i].start()] + " ".join(phrase) + text[spans[i+width-1].end():]
+                                  if exact != width else None)
+                    match = CatalogMention(doc, title, phrase, role, correction)
+                    matches.append(((width, anchors, exact), match))
+        if not matches:
+            return None
+        best = max(ranking for ranking, _ in matches)
+        distinct = {match.doc_key: match for ranking, match in matches if ranking == best}
+        return next(iter(distinct.values())) if len(distinct) == 1 else None

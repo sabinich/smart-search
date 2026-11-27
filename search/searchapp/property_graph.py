@@ -10,6 +10,7 @@ from .implicit_properties import ScopedProperties, _terms
 from .property_graph_units import measurement
 from .hardware_vocabulary import reviewed_vocabulary
 from .inventory_selection import stem
+from .narrative_facets import parse_narrative_constraints
 from .normalize import one_edit, text_key
 from .offers import ELIGIBLE, OFFER_COLUMNS
 
@@ -48,6 +49,11 @@ _OPERATORS = {
     "не выше": "max",
     "не больше": "max",
 }
+_NARRATIVE_CONTEXT = re.compile(
+    r"\b(?:совместим\w*|подключ\w*|подходит)\s+(?:с|к|для)\b|"
+    r"\b(?:для|под)\s+(?:стар\w+\s+|имеющ\w+\s+)?(?:принтер\w*|ноутбук\w*|сервер\w*|"
+    r"компьютер\w*|пк|нас\b|диск\w*|плат\w*)"
+)
 
 
 def _tokens(s):
@@ -92,6 +98,7 @@ class PropertyMatch:
     evidence: dict | None = None
     named_fields: bool = False
     category_name: str = ""
+    remaining_query: str | None = None
 
     @property
     def label(self):
@@ -123,12 +130,16 @@ class PropertyGraph:
         self.brands = defaultdict(set)
         self.categories = {}
         self.category_names = {}
+        self.offer_titles = {}
+        self.model_scopes = defaultdict(set)
+        self.category_vendors = defaultdict(dict)
         heads = defaultdict(Counter)
         for row in rows:
             vendor = text_key(row["vendor"] or "")
             cid = row["category_id"]
             if vendor:
                 self.brands[_tokens(vendor)].add(vendor)
+                self.category_vendors[cid][_tokens(vendor)] = vendor
             self.category_names[cid] = row["category_name"]
             self.categories[cid] = _words(_tokens(row["category_name"]))
             title = _words(_tokens(row.get("title", "")))
@@ -140,6 +151,9 @@ class PropertyGraph:
             ):
                 heads[vendor, cid][title[:1]] += 1
             member = (row["offer_id"], row["attributes"] or {}, row.get("attribute_units") or {})
+            self.offer_titles[row["offer_id"]] = row.get("title", "")
+            if code := text_key(row.get("vendor_code")):
+                self.model_scopes[code].add((cid, row["offer_id"]))
             if vendor:
                 self.groups[vendor, cid].append(member)
             self.category_members[cid].append(member)
@@ -152,9 +166,41 @@ class PropertyGraph:
                 self.heads[vendor, alias].add(cid)
         self.fields = lru_cache(maxsize=64)(self._fields)
         self.implicit = lru_cache(maxsize=64)(lambda vendor, cid: ScopedProperties(self.fields(vendor, cid)))
+        self.narrative = lru_cache(maxsize=128)(self._narrative)
 
     def members(self, vendor, cid):
         return self.groups.get((vendor, cid), ()) if vendor else self.category_members.get(cid, ())
+
+    def _narrative(self, query, model_code=None):
+        model_scopes = self.model_scopes.get(text_key(model_code), ()) if model_code else ()
+        model_cids = {cid for cid, _ in model_scopes}
+        category_name = self.category_names[next(iter(model_cids))] if len(model_cids) == 1 else None
+        plan = parse_narrative_constraints(query, category_name=category_name)
+        if plan is None or (not model_scopes and len(plan.conditions) < 2 and not plan.blocked):
+            return None
+        category_names = {text_key(name) for name in plan.category_names}
+        scope = tuple(cid for cid, name in self.category_names.items()
+                      if text_key(name) in category_names and (not model_cids or cid in model_cids))
+        if not scope:
+            return None
+        owned = _tokens(_NARRATIVE_CONTEXT.split(text_key(query), maxsplit=1)[0])
+        vendors = {phrase: name for cid in scope for phrase, name in self.category_vendors[cid].items()}
+        found = {(offset, name) for offset in range(len(owned))
+                 for width in range(1, 5) if (name := vendors.get(owned[offset:offset + width]))}
+        names = sorted({name for _, name in found}, key=lambda name: (-len(name), name))
+        vendor = names[0] if names and all(name in names[0].split() for name in names[1:]) else None
+        if vendor and any(name == vendor and set(owned[max(0, offset - 2):offset]) & {"не", "без", "кроме"}
+                          for offset, name in found):
+            return None
+        model_ids = {oid for _, oid in model_scopes}
+        ids = tuple(sorted(
+            oid for cid in scope for oid, attrs, units in self.members(vendor, cid)
+            if (not model_ids or oid in model_ids)
+            and plan.matches(attrs, category_name=self.category_names[cid], attribute_units=units,
+                             title=self.offer_titles[oid])
+        ))
+        return PropertyMatch(scope[0], vendor, ids, plan.labels, self.revision, named_fields=True,
+                             category_name=self.category_names[scope[0]], remaining_query=plan.remaining_query)
 
     def _fields(self, vendor, cid):
         postings = defaultdict(lambda: defaultdict(set))

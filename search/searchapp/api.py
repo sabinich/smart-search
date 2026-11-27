@@ -225,25 +225,35 @@ class SearchTurn(NamedTuple):
 
 def product_dialog(conn, query, answer, filters, state=None):
     """Rebuild the same buyer-selected scope for search, pagination and variants."""
+    offer_index = getattr(state, "offer_index", None)
+    models = getattr(offer_index, "models", None)
+    if models and not answer and filters.get("kind") != "software" and models.find(query):
+        return None
+    intent = interpret(query)
+    if not answer and (classified := explicit_overview(query, intent, state)):
+        return catalog_turn(conn, query, None, filters, intent, state, topic=classified)
+    names = getattr(offer_index, "catalog_names", None)
+    if names and not answer and filters.get("kind") != "hardware" and names.find_in_sentence(query):
+        return None
     subject = answer if answer and is_unspecified_product_request(interpret(query)) else query if not answer else ""
     if filters.get("kind") != "software" and (cable := CableSelection.match(subject)):
         scope = effective_filters(interpret(query), filters)
         if scope is not None:
             return SearchTurn(subject, {**scope, "kind": "hardware"}, topic=cable)
     if filters.get("kind") != "software":
-        intent = interpret(clarified_query(query, answer))
+        workload_intent = interpret(clarified_query(query, answer))
         scoped_notebooks = list_values(filters.get("category_id")) == ["70824"]
-        if not intent.explicit_code and (workload := NotebookWorkload.match(intent.lexical, scoped=scoped_notebooks)):
+        if not workload_intent.explicit_code and (workload := NotebookWorkload.match(workload_intent.lexical, scoped=scoped_notebooks)):
             index = getattr(state, "browse_catalog", None)
             vendors = index.brand(workload.remainder) if index else None
             if not vendors and re.search(r"[a-z]", workload.remainder):
                 vendors = stated_vendor(conn, workload.remainder)
-            resolved = scoped_brands(effective_filters(intent, filters), vendors)
+            resolved = scoped_brands(effective_filters(workload_intent, filters), vendors)
             if resolved is None:
                 return question_turn(filters, "Какие условия подбора ноутбука нужно применить?", [], True)
             if workload.unverified_terms(vendors):
                 return question_turn(filters, "Какие параметры ноутбука обязательны для вашей задачи?", [])
-            return SearchTurn(intent.literal, {**resolved, "kind": "hardware"}, topic=workload)
+            return SearchTurn(workload_intent.literal, {**resolved, "kind": "hardware"}, topic=workload)
     platform = desktop_platform(query, answer, filters)
     if platform:
         if platform.question:
@@ -251,7 +261,6 @@ def product_dialog(conn, query, answer, filters, state=None):
             return question_turn(filters, platform.question, options, platform.conflict)
         scope = {**filters, "kind": "software", "platform": list(platform.platforms)}
         return SearchTurn(platform.query, scope)
-    intent = interpret(query)
     if not answer and (known_task := function_topic(query)) and filters.get("kind", known_task.kind) == known_task.kind:
         return None
     opening = opening_question(conn, intent)
@@ -357,13 +366,20 @@ def scoped_brands(filters, brand):
     return {**filters, "vendor": allowed[0] if len(allowed) == 1 else allowed}
 
 
-def catalog_turn(conn, original, answer, filters, intent, state):
+def explicit_overview(query, intent, state):
+    overview = getattr(getattr(state, "browse_catalog", None), "overview", None)
+    if overview and not intent.explicit_code and not structured_code(intent.exact_code):
+        return overview.explicit(query, license_conditions=bool(
+            {"license_type", "duration"}.intersection(intent.filters)))
+    return None
+
+
+def catalog_turn(conn, original, answer, filters, intent, state, *, topic=None):
     index = getattr(state, "browse_catalog", None)
     overview = getattr(index, "overview", None)
     class_query = intent.lexical if intent.filters.keys() <= {"min_price", "max_price", "available"} else original
-    topic = None
-    if overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code):
-        topic = overview.match(class_query)
+    if topic is None and overview and not answer and not intent.explicit_code and not structured_code(intent.exact_code):
+        topic = overview.match(class_query) or explicit_overview(original, intent, state)
         if topic is None and filters.get("kind") != "software":
             specs = parse_requested_specs(class_query)
             if any(spec.field in {"native_resolution", "refresh_hz"} for spec in specs.constraints):
@@ -484,7 +500,7 @@ def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None)
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
     # For fully bound named fields, the graph has already checked the meaning of
     # each dimension. A mount's supported screen size is not the size of the mount.
-    parsed = interpret("") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
+    parsed = interpret(turn.topic.remaining_query or "") if isinstance(turn.topic, PropertyMatch) and turn.topic.named_fields else interpret(turn.query)
     params = search_parameters(conn, parsed, turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
     if isinstance(turn.topic, NotebookWorkload):
@@ -839,12 +855,19 @@ def create_app(settings: Settings):
         purpose, purpose_candidates, purpose_vector = None, (), None
         purpose_resolved = False
         graph_turn = None
-        selection = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
+        index = getattr(state, "offer_index", None)
+        selection = getattr(index, "inventory_selection", None)
         properties = getattr(selection, "properties", None)
+        models = getattr(index, "models", None)
         subject = payload.answer if payload.answer and is_unspecified_product_request(interpret(payload.query)) else (
             payload.query if not payload.answer else "")
         if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
             matched = properties.match(subject)
+            if not matched or not matched.named_fields:
+                known = models.find(subject) if models else None
+                matched = properties.narrative(subject, known.code if known else None) or matched
+                if matched and matched.ids and matched.remaining_query:
+                    matched = replace(matched, ids=index.confirm(matched.ids, matched.remaining_query))
             if (not matched and planner and not payload.task and payload.assist is not False
                     and not payload.clarification_selected
                     and not NotebookWorkload.match(interpret(subject).lexical)):

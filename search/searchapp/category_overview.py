@@ -21,6 +21,27 @@ _MIXED_ASSORTMENT = re.compile(
     r"опции к |серверные опции|шасси и платформы|источники питания для ноутбуков|"
     r"3d расходники|чехлы для смартфонов|аккумуляторы и батареи для компьютерной техники)")
 _ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
+_NAVIGATION_LEAD = re.compile(
+    r"^(?:(?:а\s+)?где\s+(?:(?:у вас|в каталоге|собраны|находится|находятся)\s+)*"
+    r"(?:(?:раздел|каталог|подборка)\s+)?"
+    r"|(?:покажите|откройте|хочу открыть)\s+(?:мне\s+)?(?:каталог|раздел|подборку)\s+"
+    r"|[^?!;]{0,80}\b(?:из|в)\s+раздел[ае]\s+)"
+)
+_NAVIGATION_END = re.compile(
+    r"(?:\s*,\s*(?:(?:а )?где (?:раздел|каталог)(?: по ним)?|покажите раздел)"
+    r"|\s+для\s+(?:офиса|отдела|склада|закупки|предприятия)"
+    r"|\s+сразу\s+с\s+(?:двумя|тремя|несколькими)\s+условиями)$"
+)
+_NAVIGATION_CLAUSE = re.compile(r"[;!?]|\.(?=\s|$)")
+_NAVIGATION_NEGATION = re.compile(r"\b(?:без|кроме|вместо|исключая|не|либо|или)\b")
+_SOFTWARE_SECTION = re.compile(
+    r"\b(?:нуж\w*|ищ\w*|выбира\w*|подбер\w*|покаж\w*)\s+"
+    r"(?P<name>(?:по|программ\w*)\s+(?:для|по)\s+[^?,;]+)"
+)
+_SECTION_TERM = re.compile(
+    r"\s+(?:на\s+(?:\d+\s+)?(?:год\w*|месяц\w*|лет)|"
+    r"с\s+(?:бессрочн\w*|полн\w*)\s+лицензи\w*|срок\s+действия.*)$"
+)
 
 _WORKSTATION_HOST = re.compile(r"\s+(?P<context>(?:для|на|под)\s+(?:пк|ноутбук(?:а)?|компьютер(?:а)?|рабоче[йю] станци[ию]))$")
 _PURCHASE_HEADS = ("нужна", "нужен", "нужно", "нужны", "хочу", "купить", "ищу", "подберите")
@@ -28,6 +49,14 @@ _PURCHASE_HEADS = ("нужна", "нужен", "нужно", "нужны", "хо
 
 def _words(text):
     return tuple(stem(w) for w in _WORD.findall(text_key(text)))
+
+
+def _section_word_key(text):
+    text = re.sub(r"\b([23])д\b", r"\1d", text_key(text))
+    text = re.sub(r"^(программ\w*|по)\s+по\s+", r"\1 для ", text)
+    if text.startswith(("программ", "по ")):
+        text = re.sub(r"\b([а-я]{4,})([ыи])м\b", r"\1\2х", text)
+    return tuple(sorted(_words(text)))
 
 
 # English type names also occur in titles from international manufacturers.
@@ -44,6 +73,9 @@ _SECTION_PRODUCTS = {
 }
 _SECTION_EXCLUSIONS = {
     _words("Адаптеры Bluetooth"): ("logitech|910-005933",),
+}
+_NAVIGATION_OFFER_PATTERNS = {
+    _words("Телефоны DECT"): r"^(?:(?:sip[ -])?dect[ -]+)?(?:радиотелефон|телефон|трубка)\M",
 }
 
 
@@ -128,9 +160,18 @@ class CategoryOverview:
     def __init__(self, rows, topics):
         categories = {(r["category_id"], r["name"], r["kind"]) for r in rows}
         self.entries = defaultdict(set)
+        self.navigation = defaultdict(set)
+        self.navigation_folded = defaultdict(set)
         systems = {cid: name for cid, name, kind in categories if kind == "software"
                    and (_OS.search(text_key(name)) or _OS_RELEASE_SECTION.match(text_key(name)))}
         for cid, name, kind in sorted(categories):
+            heading = name.split("(", 1)[0].strip()
+            names = {heading, *re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name)}
+            for alias in names:
+                if words := _section_word_key(alias):
+                    self.navigation[words].add((cid, name, kind))
+                    if len(alias) >= 5:
+                        self.navigation_folded[alias_key(alias)].add((cid, name, kind))
             if kind == "software":
                 if release := _OS_RELEASE_SECTION.match(text_key(name)):
                     platform, version = release.groups()
@@ -191,6 +232,41 @@ class CategoryOverview:
                     for i, word in enumerate(surface):
                         if len(word) >= 4 and word.isalpha():
                             self.class_neighbors[i, surface[:i], surface[i+1:]].add((word, words))
+
+    def explicit(self, query, *, license_conditions=False):
+        """Recognize a request for a section using the taxonomy's own labels."""
+        literal = text_key(query).strip()
+        if not literal or len(literal) > 300 or _NAVIGATION_NEGATION.search(literal):
+            return None
+        matches = set()
+        for clause in _NAVIGATION_CLAUSE.split(literal, maxsplit=3):
+            clause = re.sub(r"^покажите,\s+(?=где\s)", "", clause.strip())
+            lead = _NAVIGATION_LEAD.match(clause)
+            tail = _NAVIGATION_END.search(clause)
+            if lead or (tail and tail[0].lstrip().startswith(",")):
+                subject = clause[lead.end() if lead else 0:tail.start() if tail else None].strip(" :")
+            elif license_conditions and (software := _SOFTWARE_SECTION.search(clause)):
+                subject = _SECTION_TERM.sub("", software["name"])
+                subject = re.sub(r"^по\b", "программы", subject)
+            else:
+                continue
+            if not 1 <= len(_WORD.findall(subject)) <= 8:
+                continue
+            exact = self.navigation.get(_section_word_key(subject), ())
+            if exact:
+                matches.update(exact)
+                continue
+            matches.update(self.navigation_folded.get(alias_key(subject), ()))
+            for proposal in layout_candidates(subject):
+                matches.update(self.navigation.get(_section_word_key(proposal.query), ()))
+        if len(matches) != 1:
+            return None
+        cid, label, kind = matches.pop()
+        # An explicit catalog navigation request has no additional product prefix.
+        # All host and offer filters still apply to the selected section.
+        section = "^(?:" + re.escape(text_key(label)) + ")$"
+        pattern = _NAVIGATION_OFFER_PATTERNS.get(_words(label), ".")
+        return Overview(label, section, re.compile(""), pattern, kind, cid, (cid,))
 
     def _recover_keyword(self, word):
         folded = alias_key(word)

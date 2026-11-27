@@ -115,6 +115,7 @@ _EXACT = f"""
 SELECT {_OFFER_COLUMNS}, 1 AS score
 FROM catalog_offers o JOIN catalog_categories c USING (category_id)
 WHERE (o.vendor_code_norm=%(code)s OR (%(numeric_code)s AND o.offer_id=%(code)s)) AND {_ELIGIBLE}
+  AND (%(model_color)s = '' OR concat_ws(' ',o.title_norm,o.attributes->>'Цвет') ~* %(model_color)s)
 ORDER BY (o.offer_id=%(code)s) DESC,o.available DESC,o.offer_id
 LIMIT %(cap)s
 """
@@ -169,6 +170,18 @@ _TOPIC_DEVICE = r"""
             OR o.title_norm ~ '\mмфу\M|многофункциональн'
         WHEN 'принтеры' THEN coalesce(o.attributes->'Тип устройства','[]'::jsonb) ? 'Принтер'
             OR (o.title_norm ~ '^(?:лазерный |струйный )?принтер' AND o.title_norm !~ '\mмфу\M')
+        WHEN 'Принтеры этикеток' THEN concat_ws(' ',o.title_norm,o.index_description)
+             ~ '\m(?:этикет[[:alpha:]]*|для печ[.]накл[.]|label printer)'
+        WHEN 'ИБП для рабочего места' THEN coalesce(o.attributes->>'Тип ИБП','') ~* 'интерактив|резерв|line-interactive|standby'
+             AND coalesce(o.attributes->>'Выходной разъем','') ~* 'shuko|schuko|cee 7|евророзет'
+             AND concat_ws(' ',o.title_norm,o.attributes->>'Форм-фактор') !~* '\m(?:rack|стоеч[[:alpha:]]*|[1-9]u)\M'
+        WHEN 'Удалённое управление компьютерами' THEN o.license_type IN ('полная версия','подписка','базовая')
+             AND o.title_norm !~* 'расширени[[:alpha:]]*|продлени[[:alpha:]]*'
+             AND concat_ws(' ',o.title_norm,o.index_description) ~*
+                 '(?:удал[её]н|дистанцион)[[:alpha:]]+ (?:доступ|управлен|мониторинг|подключен)|remote (?:desktop|access|control)'
+        WHEN 'ПО для видеонаблюдения' THEN o.license_type IN ('полная версия','подписка','базовая')
+             AND o.title_norm !~* 'ключ защиты|проектир|design|панел[[:alpha:]]* управлен|распознаван'
+        WHEN 'Резервное копирование' THEN o.license_type IN ('полная версия','подписка','базовая')
         ELSE true END)
 """
 _TOPIC_OFFERS = f"""
@@ -182,9 +195,12 @@ WITH matched AS (
       AND (NOT %(domestic)s OR array_to_string(c.path,' > ') ~* 'импортозамещение|российск')
 ), selected AS (
     SELECT DISTINCT ON (doc_key) * FROM matched
-    ORDER BY doc_key, score DESC, availability DESC,length(title),offer_id
+    ORDER BY doc_key, score DESC, availability DESC,
+             CASE WHEN %(topic_label)s='ИБП для рабочего места' THEN price END ASC NULLS LAST,length(title),offer_id
 )
-SELECT * FROM selected ORDER BY score DESC,length(title),doc_key LIMIT %(cap)s
+SELECT * FROM selected ORDER BY score DESC,
+          CASE WHEN %(topic_label)s='ИБП для рабочего места' THEN price END ASC NULLS LAST,
+          length(title),doc_key LIMIT %(cap)s
 """
 _TASK_OFFER_QUERY = f"""
 SELECT {_OFFER_COLUMNS}, 1 AS score
@@ -1260,11 +1276,20 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         result.update(status="clarify", reason="conflicting_constraints", route="clarify")
         return finish()
     catalog_names = getattr(offer_index, "catalog_names", None)
+    mention = None
     if (catalog_names and filters.get("kind") != "hardware" and not intent.explicit_code
-            and not structured_code(intent.exact_code) and (named := catalog_names.find(query))):
-        scope = effective_filters(interpret(""), {**filters, "kind": "software"},
-                                  {key: value for key, value in intent.filters.items()
-                                   if key in {"min_price", "max_price", "available"}})
+            and not structured_code(intent.exact_code)):
+        named = catalog_names.find(query)
+        if not named and intent.kind != "hardware":
+            mention = catalog_names.find_in_sentence(query)
+        named = named or mention
+    else:
+        named = None
+    if named:
+        conditions = intent if mention else interpret("")
+        refinements = None if mention else {key: value for key, value in intent.filters.items()
+                                            if key in {"min_price", "max_price", "available"}}
+        scope = effective_filters(conditions, {**filters, "kind": "software"}, refinements)
         if scope is not None:
             params = search_parameters(conn, interpret(""), scope, inventory=inventory)
             rows = conn.execute(_VERBATIM_OFFER, {
@@ -1275,12 +1300,17 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
                 result.update(status="ok", reason="catalog_match", route="catalog_title", primary_total=len(rows))
                 result["primary"] = _primary_page(result, rows, limit, "Название и условия совпадают с карточкой")
                 result["facets"] = _facet_values(result["primary"])
-                if named.corrected:
+                if mention and mention.correction:
+                    result["correction"] = {"query": mention.correction, "label": mention.correction}
+                elif not mention and named.corrected:
                     result["correction"] = {"query": named.title, "label": named.title}
                 # Pagination of other offers in this family needs the original
                 # query to be resolved and checked, like any other family search.
                 add_supplements(conn, result, filters, intent.literal)
                 return finish()
+        if mention:
+            result.update(route="catalog_title", reason="no_eligible_offers" if scope is not None else "conflicting_constraints")
+            return finish()
     if (intent.kind == "software" and not intent.filters and "kind" not in filters
             and not intent.explicit_code):
         purchase = requested_text(task_frames(intent.literal).goal)
@@ -1305,10 +1335,21 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             return finish()
         resolved["kind"] = "hardware"
         intent = replace(intent, kind="hardware")
+    model = None
     if conn is not None and not intent.explicit_code and not structured_code(intent.exact_code):
-        if embedded := embedded_model(conn, intent.literal):
+        models = getattr(offer_index, "models", None)
+        if models and resolved.get("kind") != "software":
+            model = models.find(query)
+        if model and model.unverified_conditions:
+            result.update(reason="no_eligible_offers", route="exact", guidance={
+                "question": "Нашли модель по каталогу. Все указанные характеристики требуют подтверждения.",
+                "options": [{"label": "Изменить запрос", "action": "edit"}],
+            })
+            return finish()
+        embedded = model.code if model else embedded_model(conn, intent.literal)
+        if embedded:
             intent = replace(intent, exact_code=embedded, explicit_code=True,
-                             kind=resolved.get("kind"), equipment_only=False)
+                             kind="hardware" if model else resolved.get("kind"), equipment_only=False)
     names = getattr(offer_index, "family_names", None)
     family, repaired_name = None, None
     if names and not intent.explicit_code and not structured_code(intent.exact_code) and resolved.get("kind") != "hardware":
@@ -1547,7 +1588,9 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
     exact_like = structured_code(intent.exact_code)
     if intent.exact_code:
         phase = perf_counter()
-        exact = conn.execute(_EXACT, {**params, "releases": []}).fetchall()
+        exact = conn.execute(_EXACT, {**params, "releases": [],
+                             "numeric_code": params["numeric_code"] and model is None,
+                             "model_color": r"\m" + model.color + r"[а-я]+\M" if model and model.color else ""}).fetchall()
         code_exists = bool(exact) or conn.execute(_CODE_EXISTS, params).fetchone()["found"]
         timings["exact"] = round((perf_counter() - phase) * 1000, 2)
         if intent.explicit_code and not code_exists:

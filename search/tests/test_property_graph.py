@@ -1,4 +1,5 @@
 from searchapp.property_graph import PropertyGraph
+from searchapp.offer_retrieval import OfferRecord, OfferTaskIndex
 
 
 def device(oid, *, material, length, unit, color, brand="Contoso"):
@@ -286,3 +287,19 @@ def test_explicit_unit_is_not_inferred_from_a_bare_number():
     index = graph()
     assert index.match("Щупы. Параметры: длина 100 см; цвет черный").ids == ("c",)
     assert index.match("Щупы. Параметры: длина 80 см; цвет черный").ids == ("b",)
+
+
+def test_narrative_conditions_and_ports_use_evidence_from_one_offer():
+    rows = [
+        {"offer_id": oid, "vendor": "Nord", "category_id": "monitors", "category_name": "Мониторы",
+         "title": "Монитор Nord " + oid, "attributes": {"Диагональ": [size], "Тип матрицы": ["TFT VA"]}}
+        for oid, size in (("a", "27"), ("b", "27"), ("c", "32"))
+    ]
+    graph = PropertyGraph(rows, "snapshot")
+    selection = OfferTaskIndex([
+        OfferRecord(oid, "monitors", "Монитор Nord " + oid, (), frozenset(ports), frozenset(), ())
+        for oid, ports in (("a", ("hdmi",)), ("b", ("displayport",)), ("c", ("hdmi",)))
+    ])
+    result = graph.narrative("Нужен монитор 27 дюймов VA с HDMI.")
+    assert result.ids == ("a", "b")
+    assert selection.confirm(result.ids, result.remaining_query) == ("a",)

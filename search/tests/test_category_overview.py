@@ -133,3 +133,28 @@ def test_noisy_purchase_frame_stays_in_desktop_os():
         assert "windows" in topic.correction(query).casefold()
         assert "windows server" not in topic.title_pattern.casefold()
     assert index.match("ноутбук под windows для пк") is None
+
+
+def test_conversational_catalog_navigation_resolves_actual_section():
+    index = CategoryOverview([
+        dict(category_id="plots", name="Плоттеры", kind="hardware"),
+        dict(category_id="bindings", name="Брошюраторы", kind="hardware"),
+        dict(category_id="scales", name="Весы складские", kind="hardware"),
+        dict(category_id="phones", name="Телефоны DECT", kind="hardware"),
+        dict(category_id="scan", name="3D Сканеры", kind="hardware"),
+        dict(category_id="gis", name="Геоинформационные системы (ГИС)", kind="software"),
+        dict(category_id="science", name="Программы для научных расчётов", kind="software"),
+    ], {})
+    for query, cid in [
+        ("Где у вас плоттеры? Нужно сравнить четыре модели.", "plots"),
+        ("Где раздел ,hji.hfnjhs для офиса?", "bindings"),
+        ("Складские весы, покажите раздел.", "scales"),
+        ("Откройте подборку телефонов DECT для офиса.", "phones"),
+        ("Хочу открыть каталог 3д-сканеров", "scan"),
+        ("Покажите, где собраны программы по научным расчётам", "science"),
+        ("Нужны позиции из раздела ГИС сразу с двумя условиями. Лицензия полная, срок бессрочный.", "gis"),
+    ]:
+        assert index.explicit(query).category_ids == (cid,)
+    for query in ("Плоттеры 24 дюйма", "Где каталог плоттеров 24 дюйма", "В каком разделе плоттеры без картриджей?",
+                  "Сравните брошюратор и плоттер", "Где каталог но вообще не весы?"):
+        assert index.explicit(query) is None

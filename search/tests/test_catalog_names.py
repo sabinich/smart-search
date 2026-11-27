@@ -36,3 +36,22 @@ def test_original_title_and_naturally_spoken_leading_request_return_without_a_co
     result = make_names().find("Нужна Nordfox Учёт парка (годовая подписка), для Windows")
     assert result.doc_key == "family:inventory"
     assert not result.corrected
+
+
+def test_product_name_inside_purchase_keeps_the_edition_and_version():
+    names = CatalogNames([
+        {"doc_key":"family:solo", "title":"AnyScreen (лицензия на 1 год), Solo"},
+        {"doc_key":"family:team", "title":"AnyScreen (лицензия на 1 год), Team"},
+        {"doc_key":"family:archive", "title":"АО Системы Комплекс RuArchive OneClick, бессрочные лицензии"},
+        {"doc_key":"family:server", "title":"НордПечать CSP 5.0: серверная лицензия"},
+        {"doc_key":"family:personal", "title":"НордПечать CSP 5.0: лицензия на одном рабочем месте"},
+    ])
+    for query, key, last in [
+        ("Нужен энискрин соло для одного коллеги", "family:solo", "solo"),
+        ("Есть позиция рyархив OneClick? Проверяем закупку", "family:archive", "oneclick"),
+        ("Для сервера нужна лицензия НордПечать CSP 5.0", "family:server", "5.0"),
+    ]:
+        item = names.find_in_sentence(query)
+        assert item and item.doc_key == key and item.anchors[-1] == last
+    assert names.find_in_sentence("Для сервера нужна лицензия НордПечать CSP 7.0") is None
+    assert names.find_in_sentence("Ищем аналог энискрин соло") is None
