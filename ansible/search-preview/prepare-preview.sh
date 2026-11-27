@@ -20,7 +20,7 @@ if [[ ! -e e5-small ]]; then
 fi
 # The Store's chat target is configured by its host. Forge exposes the PM's optional component.
 image_source=$(mktemp "$release/.image-source.XXXXXXXX")
-docker run --rm --network none --read-only --entrypoint tar softline-search:preview-20261127 \
+docker run --rm --network none --read-only --user 0:0 --cap-drop ALL --security-opt no-new-privileges --entrypoint tar softline-search:preview-20261127 \
     --exclude=__pycache__ -C /opt/smart-search -czf - searchapp migrations > "$image_source"
 mv -T "$image_source" "$release/image-source.tar.gz"
 (cd "$release" && sha256sum image-source.tar.gz > IMAGE-SOURCE-SHA256)
