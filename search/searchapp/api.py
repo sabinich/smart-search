@@ -24,6 +24,8 @@ from . import analytics
 from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
 from .category_overview import Overview
 from .cable_selection import CableSelection
+from .property_graph import PropertyMatch
+from .property_planner import PropertyPlanner
 from .model_diversity import diversify
 from .catalog_intent import requested_text
 from .config import Settings
@@ -44,7 +46,7 @@ from .offer_retrieval import OfferTaskIndex
 from .offers import category_scope, family_counts, family_offers, list_values
 from .procurement import prepare_intent, supplier_candidates
 from .product_lookup import stated_vendor
-from .search import (MAX_RESULTS, Semantic, _facet_values, _primary_page, _topic_offers, effective_filters,
+from .search import (MAX_RESULTS, Semantic, _facet_values, _primary_page, _topic_offers, add_supplements, effective_filters,
                      named_family_parameters, search, search_parameters, top_four)
 from .suggestions import BrowseCatalog, complete, diverse_browse_rows
 from .task_catalog import TaskCatalog, load_task_profiles
@@ -139,7 +141,7 @@ class SearchTurn(NamedTuple):
     query: str | None
     scope: dict
     prompt: dict | None = None
-    topic: Topic | CableSelection | None = None
+    topic: Topic | CableSelection | PropertyMatch | None = None
     title_anchors: tuple[str, ...] = ()
 
 
@@ -370,13 +372,20 @@ def catalog_turn(conn, original, answer, filters, intent, state):
     return None
 
 
-def browse_result(conn, turn, limit, settings, state=None):
+def browse_result(conn, turn, limit, settings, state=None, *, host_filters=None):
     started = perf_counter()
     inventory = "unavailable" if turn.scope.get("available") is False else "priced"
     params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
     params["title_anchors"] = list(turn.title_anchors)
-    if isinstance(turn.topic, CableSelection):
+    if isinstance(turn.topic, (CableSelection, PropertyMatch)):
         rows = turn.topic.rows(conn, params)
+        if isinstance(turn.topic, PropertyMatch) and not rows and inventory == "priced" and not (
+            {"min_price", "max_price"} & turn.scope.keys()
+        ):
+            inventory = "quote"
+            params = search_parameters(conn, interpret(turn.query), turn.scope, inventory=inventory)
+            rows = turn.topic.rows(conn, params)
+
     elif isinstance(turn.topic, Overview):
         params = turn.topic.parameters(params)
         rows = turn.topic.rows(conn, params)
@@ -386,7 +395,7 @@ def browse_result(conn, turn, limit, settings, state=None):
     result = {"status": "ok" if rows else "no_match", "reason": "catalog_match" if rows else "no_eligible_offers",
               "route": "catalog_capability", "primary": [], "alternatives": [], "complements": [], "bought_together": [],
               "inventory": inventory, "suggestions": [], "next_limit": None, "minimum_products": 4}
-    if isinstance(turn.topic, Overview):
+    if isinstance(turn.topic, (Overview, PropertyMatch)):
         selector = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
         families = getattr(selector, "model_families", {})
         unique = {}
@@ -398,9 +407,16 @@ def browse_result(conn, turn, limit, settings, state=None):
         if len({row["vendor"] for row in rows}) == 1:
             rows = diversify(rows)
         result["primary"] = _primary_page(result, rows, limit, turn.topic.label)
-        family_counts(conn, result["primary"], params)
+        if isinstance(turn.topic, Overview):
+            family_counts(conn, result["primary"], params)
     else:
         result["primary"] = _primary_page(result, diverse_browse_rows(rows), limit, turn.topic.label)
+    if isinstance(turn.topic, PropertyMatch) and turn.topic.evidence:
+        for card in result["primary"]:
+            facts = turn.topic.evidence.get(card["offer_id"], ())
+            card["reason"] = "; ".join(f"{field} — {value}" for field, value in facts)
+    if isinstance(turn.topic, PropertyMatch) and result["primary"] and inventory == "priced":
+        add_supplements(conn, result, host_filters or {}, turn.query)
     result["facets"] = _facet_values(result["primary"])
     result["top_four"] = top_four(result)
     result["distinct_products"] = len({p["doc_key"] for p in result["primary"]})
@@ -413,6 +429,9 @@ def browse_result(conn, turn, limit, settings, state=None):
 def create_app(settings: Settings):
     assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
                  if settings.assistant_url else None)
+    planner = (PropertyPlanner(settings.property_planner_url, model=settings.property_planner_model,
+                               timeout=settings.property_planner_timeout)
+               if getattr(settings, "property_planner_url", None) else None)
     mcp_server = create_mcp_server(lambda: app.state)
     mcp_asgi = streamable_asgi(mcp_server)
 
@@ -580,13 +599,26 @@ def create_app(settings: Settings):
             return search(conn, query, scope, payload.limit, payload.mode or "adaptive", state.semantic,
                           settings, trace=payload.mode is not None, offer_index=getattr(state, "offer_index", None))
 
+        graph_turn = None
+        selection = getattr(getattr(state, "offer_index", None), "inventory_selection", None)
+        properties = getattr(selection, "properties", None)
+        subject = payload.answer if payload.answer and is_unspecified_product_request(interpret(payload.query)) else (
+            payload.query if not payload.answer else "")
+        if properties and subject and filters.get("kind") != "software" and not interpret(subject).explicit_code:
+            matched = properties.match(subject)
+            if not matched and planner and payload.assist is not False and not payload.clarification_selected:
+                matched = planner.match(properties, subject)
+            if matched:
+                scope = effective_filters(interpret(subject), filters)
+                if scope is not None:
+                    graph_turn = SearchTurn(subject, {**scope, "kind": "hardware"}, topic=matched)
         try:
             with state.pool.connection() as conn:
                 conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                dialog = product_dialog(conn, payload.query, payload.answer, filters, state)
+                dialog = graph_turn or product_dialog(conn, payload.query, payload.answer, filters, state)
                 turn = dialog or SearchTurn(combined, filters)
                 prompt = turn.prompt
-                result = (browse_result(conn, turn, payload.limit, settings, state) if turn.topic
+                result = (browse_result(conn, turn, payload.limit, settings, state, host_filters=filters) if turn.topic
                           else prompt or lookup(conn, turn.query, turn.scope))
                 if prompt and not payload.answer and prompt["reason"] == "ambiguous_query":
                     label = re.sub(r"^(?:купить|ищу|ищем|нужен|нужна|нужны|покажите)\s+", "", text_key(payload.query)).strip(" !?.")

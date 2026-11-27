@@ -985,7 +985,7 @@ def named_family_parameters(conn, intent, resolved, inventory, family, *, fixed_
     return params
 
 
-def _add_supplements(conn, result, filters, query):
+def add_supplements(conn, result, filters, query):
     target_scope = search_parameters(conn, interpret(""), filters, inventory="priced") if filters else {}
     supplemental = _supplemental_offers(
         conn, result["primary"], target_scope, bool(filters), query=query,
@@ -1169,7 +1169,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         if rows:
             result.update(status="ok", reason="catalog_match", route="catalog_title", facets=_facet_values(result["primary"]))
             family_counts(conn, result["primary"], params)
-            _add_supplements(conn, result, filters, intent.literal)
+            add_supplements(conn, result, filters, intent.literal)
         else:
             result.update(reason="no_eligible_offers", route="clarify")
         return finish()
@@ -1197,7 +1197,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
                     "candidates": candidates, "eligible": len(rows)}
             if result["primary"]:
                 result.update(status="ok", reason="catalog_match", facets=_facet_values(result["primary"]))
-                _add_supplements(conn, result, filters, intent.literal)
+                add_supplements(conn, result, filters, intent.literal)
             else:
                 result.update(status="clarify", reason="no_eligible_offers", route="clarify")
                 result["guidance"] = _inventory_guidance(conn, query, selected, selector, offer_index.revision, params, filters)
@@ -1640,7 +1640,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             result["reason"] = "catalog_match"
         _attach_family_counts(conn, result["primary"], params, demand)
         phase = perf_counter()
-        _add_supplements(conn, result, filters, intent.literal)
+        add_supplements(conn, result, filters, intent.literal)
         timings["graph"] = round((perf_counter() - phase) * 1000, 2)
     elif result["route"] != "exact" and not result["suggestions"]:
         result["directions"] = _question_options(conn, intent, params)
