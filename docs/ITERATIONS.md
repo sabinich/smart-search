@@ -117,7 +117,7 @@
 - Сервер не трогался; перед выкладкой перечитать `/opt/forge-infra/AGENTS.md` и `ITERATIONS.md`.
 
 
-## 2026-11-27, три дешёвых улучшения нормализации (без выкладки)
+## 2026-11-27, три дешёвых улучшения нормализации (выложено 2026-11-27T13:47:09Z)
 
 - Приняты из `research/query-patterns/architecture-notes.md` (раздел P0) три самые дешёвые правки демо-стека PostgreSQL:
   1. `normalization.sql`: `search.normalize_query()` удаляет разговорные стоп-слова и вопросительные слова; `не`, `без`, `нет` сохранены как носители отрицания, `купить` сохранён как сигнал намерения. Если после чистки остаётся меньше двух токенов, возвращается исходная нормализация (короткие синонимы вроде «где купить» не ломаются).
@@ -127,7 +127,8 @@
 - Проверка в локальном Podman-контейнере `pgvector/pgvector:pg17`: 255 запросов из `corpus.csv`, сравнение OLD/NEW через `search_old`: среднее число токенов 31.16 → 23.88 (−23%), пустых нормализаций 0, expansions 2814 → 2814, потерянных совпадений 0. Скрипты сравнения лежат в `research/query-patterns/normalize-ab/`.
 - Индекс проверен `EXPLAIN ANALYZE`: `Index Scan using synonyms_src_lower_idx` 0.103 мс против `Seq Scan` 0.603 мс без индекса на 1240 строках.
 - Добавлен `ansible/postgres/files/sql/test_query_improvements.sql` с ASSERT-проверками; прогон в контейнере: `query improvement checks: OK`. Плейбук `postgres.yml` копирует и запускает файл, а также создаёт индекс на уже инициализированной БД.
-- Ограничение: правки относятся к демо-БД `search`; живой поиск `softline-preview` работает с БД `softline_preview` и использует `plainto_tsquery` в Python (`search.py`), эти SQL-функции он не вызывает. Сервер `forge.sabini.ch` не трогался, плейбуки не применялись.
+- Выкладка на `forge.sabini.ch`: файлы скопированы в `/opt/forge-infra/{sql,init}`, функции и индекс применены в демо-БД `search` напрямую через `docker compose exec postgres psql` (на хосте нет `ansible-playbook`). Регрессионный тест на сервере: `query improvement checks: OK`; в `pg_proc` — `normalize_query` со стоп-словами и `normalize_raw`, в `pg_indexes` — `synonyms_src_lower_idx`. Публичные `/`, `/health/ready` и `/mcp` вернули 200. Бэкапы до выкладки: `/opt/forge-infra/backups/*20261127T134709Z*`. Итерация зафиксирована в `/opt/forge-infra/ITERATIONS.md`.
+- Ограничение: правки затрагивают только демо-БД `search`; живой поиск `softline-preview` работает с БД `softline_preview` и использует `plainto_tsquery` в Python (`search.py`), эти SQL-функции он не вызывает. Образ и ревизия поиска не менялись.
 - Уточнения из Context7 (`/websites/postgresql`): `plainto_tsquery` связывает не-стоп-слова через AND, стоп-слова выпадают на уровне конфигурации tsquery; `websearch_to_tsquery` поддерживает отрицание `-` и кавычки; expression-индекс требует immutable-функции (`lower()` подходит); `regexp_replace` поддерживает backreference `\1`; `pg_trgm` нужен для опечаток, а не для версий.
 - Разбор живого кода (делегированный аудит, подтверждён после подтягивания `origin/main`): исходники поиска лежат в `search/searchapp/` и `search/migrations/001..021`, отдельного репозитория больше нет. Проверка `grep -rn "normalize_query\|expand_query\|search\.synonyms" search/` не нашла ни одного вызова — демо-функции живой поиск не использует. Стоп-словники разнесены по 7+ модулям (`catalog_intent.py`, `inventory_selection.py`, `property_graph.py`, `offer_evidence_index.py`, `suggestions.py`); `run_search` находится в `api.py:588`. Индекса HNSW/IVFFlat на `search_vectors.embedding` нет. Для переноса улучшений в живой поиск нужен отдельный цикл правки `search/`, здесь он не выполнялся.
 
