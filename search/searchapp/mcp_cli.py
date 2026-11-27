@@ -38,7 +38,7 @@ def serve(host: str = "127.0.0.1", port: int = 8955):
 
 @app.command()
 def llms(expected: int = typer.Argument(50)):
-    """Check the number of cards in docs/llms-full.txt."""
+    """Check the number of cards in searchapp/llms-full.txt."""
     text = LLMS_FULL.read_text(encoding="utf-8")
     count = len(re.findall(r"(?m)^## \d+\. ", text))
     print(json.dumps({"path": str(LLMS_FULL), "cards": count, "expected": expected,

@@ -25,7 +25,7 @@ except ImportError as exc:  # pragma: no cover - depends on the installed SDK
     raise ImportError("MCP Python SDK 2.x is required: pip install 'mcp==2.3.0'") from exc
 
 log = logging.getLogger(__name__)
-LLMS_FULL = Path(__file__).resolve().parents[1] / "docs" / "llms-full.txt"
+LLMS_FULL = Path(__file__).resolve().parent / "llms-full.txt"
 _QUERY = Annotated[str, Field(min_length=1, max_length=240)]
 _LIMIT = Annotated[int, Field(ge=4, le=40)]
 
