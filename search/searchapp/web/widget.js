@@ -132,6 +132,15 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
   }
 
+  let sessionId;
+  try {
+    const stored = sessionStorage.getItem("slw-session-id");
+    sessionId = isSearchId(stored) ? stored : uuid();
+    sessionStorage.setItem("slw-session-id", sessionId);
+  } catch {
+    sessionId = uuid();
+  }
+
   function isSearchId(value) {
     return typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
   }
@@ -152,9 +161,37 @@
         credentials: "same-origin",
         keepalive: true,
       });
+      markEngaged(searchId);
       return response.ok;
     } catch {
       return false;
+    }
+  }
+
+  function markEngaged(searchId) {
+    if (searchId && exitTracking?.searchId === searchId) exitTracking.engaged = true;
+  }
+
+  function sendExitBeacon() {
+    const tracking = exitTracking;
+    if (!tracking || tracking.sent) return;
+    tracking.sent = true;
+    const dwellMs = Math.max(0, Math.min(3600000, Math.round(Date.now() - tracking.startedAt)));
+    const payload = JSON.stringify({
+      exit_id: uuid(), session_id: sessionId, search_id: tracking.searchId,
+      dwell_ms: dwellMs, engaged: tracking.engaged,
+    });
+    try {
+      if (navigator.sendBeacon) {
+        const blob = new Blob([payload], { type: "application/json" });
+        if (navigator.sendBeacon(endpoint("analytics/exits"), blob)) return;
+      }
+      fetch(endpoint("analytics/exits"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: payload, credentials: "same-origin", keepalive: true,
+      }).catch(() => {});
+    } catch {
+      // Exit tracking is best-effort; search and event reporting stay unaffected.
     }
   }
 
@@ -294,6 +331,7 @@
   let activeRequest;
   let currentSearch;
   let previousSearchId;
+  let exitTracking;
   let discoveryKind;
   let clickedCategories = [];
   let profileCategories = [];
@@ -1298,7 +1336,7 @@
     status.textContent = expand ? "Загружаем ещё предложения…" : followUp ? "Ищем с уточнением…"
       : assist ? "Помощник уточняет поиск…" : "Ищем в каталоге…";
     try {
-      const payload = { query: request.query, filters, limit };
+      const payload = { query: request.query, filters, limit, session_id: sessionId };
       const answer = followUp?.answer ?? request.answer;
       const previousId = followUp ? followUp.previousId : previousSearchId;
       if (request.clarificationSelected) payload.clarification_selected = true;
@@ -1324,6 +1362,9 @@
       if (activeRequest === pending) {
         if (data.event_tracking === true && isSearchId(data.search_id)) {
           previousSearchId = data.search_id;
+          exitTracking = { searchId: data.search_id, startedAt: Date.now(), engaged: false, sent: false };
+        } else {
+          exitTracking = undefined;
         }
         if (data.status === "ok" && Array.isArray(data.primary) && data.primary.length) {
           const kinds = new Set(data.primary.map((offer) => offer?.kind).filter((kind) => Object.hasOwn(kindLabels, kind)));
@@ -1459,5 +1500,9 @@
     }
     const original = { query: value };
     void search({ ...original, original });
+  });
+  window.addEventListener("pagehide", sendExitBeacon);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") sendExitBeacon();
   });
 })();

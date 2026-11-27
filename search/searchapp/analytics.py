@@ -214,12 +214,21 @@ def _catalog_title(value: object) -> str:
     return " ".join(_CONTACT_TEXT.sub(" ", clean).split())[:160]
 
 
+def _sanitized_query(value: object) -> str | None:
+    """Privacy-safe query text: NFKC, contacts removed, casefolded, single spaces, 160 chars."""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    text = " ".join(_CONTACT_TEXT.sub(" ", text).casefold().split())
+    return text[:160] or None
+
+
 def record_search(
     connection: Connection, search_id: UUID, request: dict, response: dict, elapsed_ms: float,
 ) -> None:
     """Write an immutable receipt on the caller's connection before returning the search response."""
     query = unicodedata.normalize("NFKC", str(request.get("query") or "")).casefold()
     terms = sorted(_SAFE_TERMS.intersection(_WORD.findall(_CONTACT_TEXT.sub(" ", query))))
+    query_text = _sanitized_query(request.get("query"))
+    session_id = request.get("session_id")
     filters = request.get("filters")
     has_filters = isinstance(filters, dict) and any(
         value not in (None, "", [], {}) for value in filters.values()
@@ -242,15 +251,16 @@ def record_search(
         inserted = connection.execute(
             """
             INSERT INTO analytics_searches
-                (search_id, route, status, reason, terms, has_filters, elapsed_ms, timings_ms, variant_scope, previous_search_id)
+                (search_id, route, status, reason, terms, has_filters, elapsed_ms, timings_ms, variant_scope,
+                 previous_search_id, query_text, session_id)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,
                     (SELECT search_id FROM analytics_searches WHERE search_id=%s
-                     AND submitted_at > clock_timestamp() - interval '30 minutes'))
+                     AND submitted_at > clock_timestamp() - interval '30 minutes'), %s, %s)
             ON CONFLICT (search_id) DO NOTHING
             RETURNING search_id
             """,
             (search_id, route, status, reason, terms, has_filters, _duration(elapsed_ms), Jsonb(timings),
-             request.get("variant_scope"), request.get("previous_search_id")),
+             request.get("variant_scope"), request.get("previous_search_id"), query_text, session_id),
         ).fetchone()
         if inserted and results:
             with connection.cursor() as cursor:
@@ -338,6 +348,47 @@ def ingest_event(event: _BrowserEvent, request: Request) -> dict:
                 data,
             ).fetchone()
             _check_existing(existing, data, missing="Served result not found", conflict="Event ID already used")
+    return {"accepted": True, "duplicate": inserted is None}
+
+
+class _SearchExit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exit_id: UUID
+    session_id: UUID
+    search_id: UUID
+    dwell_ms: Annotated[int, Field(strict=True, ge=0, le=3_600_000)]
+    engaged: Annotated[bool, Field(strict=True)] = False
+
+
+@router.post("/analytics/exits")
+def ingest_search_exit(exit: _SearchExit, request: Request) -> dict:
+    """Browser beacon: one exit per search, no bearer auth. Unknown searches 404, session mismatch 409."""
+    data = exit.model_dump()
+    with request.app.state.pool.connection() as connection:
+        receipt = connection.execute(
+            "SELECT session_id FROM analytics_searches WHERE search_id = %(search_id)s",
+            data,
+        ).fetchone()
+        if receipt is None:
+            raise HTTPException(404, "Search receipt not found")
+        if receipt["session_id"] is not None and receipt["session_id"] != data["session_id"]:
+            raise HTTPException(409, "Exit session does not match the search receipt")
+        inserted = connection.execute(
+            """
+            INSERT INTO analytics_search_exits (exit_id, session_id, search_id, dwell_ms, engaged)
+            VALUES (%(exit_id)s, %(session_id)s, %(search_id)s, %(dwell_ms)s, %(engaged)s)
+            ON CONFLICT (exit_id) DO NOTHING
+            RETURNING exit_id
+            """,
+            data,
+        ).fetchone()
+        if inserted is None:
+            existing = connection.execute(
+                "SELECT session_id, search_id, dwell_ms, engaged FROM analytics_search_exits WHERE exit_id = %(exit_id)s",
+                data,
+            ).fetchone()
+            _check_existing(existing, data, missing="Search receipt not found", conflict="Exit ID already used")
     return {"accepted": True, "duplicate": inserted is None}
 
 
@@ -471,6 +522,12 @@ _MEASUREMENTS = _PLACEMENTS + """
            sum(linked_orders) AS linked_orders, sum(linked_crm_records) AS linked_crm_records,
            sum(purchases) AS purchases
     FROM placements GROUP BY search_id
+), exit_activity AS (
+    SELECT search_id, count(*) AS exits,
+           count(*) FILTER (WHERE NOT engaged AND dwell_ms <= 15000) AS bounces
+    FROM analytics_search_exits
+    WHERE left_at >= %(start)s AND left_at < %(end)s
+    GROUP BY search_id
 ), measurements AS (
     SELECT CASE WHEN grouping(c.day) = 0 THEN 'day'
                 WHEN grouping(c.route) = 0 THEN 'route'
@@ -486,6 +543,9 @@ _MEASUREMENTS = _PLACEMENTS + """
            count(*) FILTER (WHERE c.has_filters) AS filtered_searches,
            count(*) FILTER (WHERE c.previous_search_id IS NOT NULL) AS reformulations,
            count(*) FILTER (WHERE c.status='ok' AND previous.status IN ('no_match','clarify')) AS recovered_searches,
+           count(*) FILTER (WHERE x.search_id IS NOT NULL) AS searches_with_exit,
+           coalesce(sum(x.exits), 0)::bigint AS exits,
+           coalesce(sum(x.bounces), 0)::bigint AS bounces,
            percentile_cont(0.5) WITHIN GROUP (ORDER BY c.elapsed_ms) AS p50_ms,
            percentile_cont(0.95) WITHIN GROUP (ORDER BY c.elapsed_ms) AS p95_ms,
            coalesce(sum(e.served_results), 0)::bigint AS served_results,
@@ -506,6 +566,7 @@ _MEASUREMENTS = _PLACEMENTS + """
                 AS searches_with_linked_purchase
     FROM cohort c
     LEFT JOIN engagement e USING (search_id)
+    LEFT JOIN exit_activity x USING (search_id)
     LEFT JOIN analytics_searches previous ON previous.search_id=c.previous_search_id
     GROUP BY GROUPING SETS ((c.day), (c.route), (c.status), ())
 )
@@ -608,6 +669,7 @@ LIMIT %(fetch_limit)s OFFSET %(offset)s
 _NULL_METRICS = frozenset({
     "p50_ms", "p95_ms", "linked_purchases", "searches_with_linked_purchase",
     "ctr", "no_match_rate", "impression_coverage", "search_ctr", "quote_search_rate", "paid_search_rate",
+    "bounce_rate",
 })
 
 
@@ -642,6 +704,9 @@ def _metrics(row: dict, *, include_search: bool = True) -> dict:
         metrics["search_ctr"] = _ratio(metrics["searches_with_rendered_clicks"], metrics["searches_with_impressions"])
         metrics["quote_search_rate"] = _ratio(metrics["searches_with_quote_requests"], metrics["searches"])
         metrics["paid_search_rate"] = _ratio(metrics["searches_with_linked_purchase"], metrics["searches"])
+        # Yandex-Metrica-style bounce analog: the visitor left right after the search
+        # (exit beacon within 15 seconds, dwell_ms <= 15000) without any engagement.
+        metrics["bounce_rate"] = _ratio(metrics["bounces"], metrics["searches_with_exit"])
     else:
         metrics["paid_conversion"] = _ratio(metrics["searches_with_linked_purchase"], metrics["searches_with_order_status"])
         metrics["payment_search_coverage"] = _ratio(metrics["searches_with_order_status"], metrics["searches"])
@@ -875,6 +940,7 @@ _PublicDays = Annotated[int, Query(ge=1, le=90)]
 _PUBLIC_METRICS = (
     "searches", "ok", "no_match", "no_match_rate", "clarify", "served_results", "impressions",
     "clicks", "rendered_clicks", "ctr", "quote_requests", "linked_orders", "linked_purchases", "p50_ms", "p95_ms",
+    "bounces", "bounce_rate", "exits",
 )
 
 
@@ -967,4 +1033,89 @@ def public_commerce(request: Request, response: Response, days: _PublicDays = 7,
     return {
         "period": report["period"],
         "items": [_PublicCommerceItem.model_validate(row) for row in report["items"]],
+    }
+
+
+# Search-quality report: zero-result and exit-after-search queries, grouped by the
+# sanitized query_text. Only receipts recorded with a non-empty query_text are
+# exposed; the raw query is never stored or returned.
+_SEARCH_QUERIES = """
+WITH cohort AS (
+    SELECT search_id, status, query_text, submitted_at
+    FROM analytics_searches
+    WHERE submitted_at >= %(start)s AND submitted_at < %(end)s
+), exits AS (
+    SELECT search_id, count(*) AS exits,
+           count(*) FILTER (WHERE NOT engaged AND dwell_ms <= 15000) AS bounces,
+           sum(dwell_ms)::bigint AS dwell_sum
+    FROM analytics_search_exits
+    WHERE left_at >= %(start)s AND left_at < %(end)s
+    GROUP BY search_id
+), no_match_queries AS (
+    SELECT query_text, count(*)::bigint AS searches, max(submitted_at) AS last_at
+    FROM cohort WHERE status = 'no_match' AND query_text IS NOT NULL AND query_text <> ''
+    GROUP BY query_text
+    ORDER BY searches DESC, query_text ASC
+    LIMIT %(limit)s
+), exit_queries AS (
+    SELECT c.query_text, count(*)::bigint AS searches,
+           coalesce(sum(x.exits), 0)::bigint AS exits,
+           coalesce(sum(x.bounces), 0)::bigint AS bounces,
+           (sum(x.dwell_sum)::numeric / nullif(sum(x.exits), 0))::float8 AS avg_dwell_ms,
+           max(c.submitted_at) AS last_at
+    FROM cohort c JOIN exits x USING (search_id)
+    WHERE c.query_text IS NOT NULL AND c.query_text <> ''
+    GROUP BY c.query_text
+    ORDER BY bounces DESC, searches DESC, c.query_text ASC
+    LIMIT %(limit)s
+)
+SELECT
+    (SELECT count(*) FROM cohort WHERE status = 'no_match')::bigint AS no_match,
+    (SELECT coalesce(sum(x.bounces), 0)::bigint FROM cohort c JOIN exits x USING (search_id)) AS bounces,
+    (SELECT count(*) FROM cohort c WHERE EXISTS (SELECT 1 FROM exits x WHERE x.search_id = c.search_id))::bigint AS searches_with_exit,
+    (SELECT coalesce(sum(x.exits), 0)::bigint FROM cohort c JOIN exits x USING (search_id)) AS exits_observed,
+    (SELECT count(*) FROM cohort)::bigint AS searches,
+    (SELECT jsonb_agg(row_to_json(nm) ORDER BY nm.searches DESC, nm.query_text ASC) FROM no_match_queries nm) AS no_match_queries,
+    (SELECT jsonb_agg(row_to_json(eq) ORDER BY eq.bounces DESC, eq.searches DESC, eq.query_text ASC) FROM exit_queries eq) AS exit_queries
+"""
+
+
+def _iso(value):
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+@public_router.get("/search-queries")
+def public_search_queries(request: Request, response: Response, days: _PublicDays = 7,
+                          as_of: Annotated[AwareDatetime | None, Query()] = None,
+                          limit: Annotated[int, Query(ge=1, le=100)] = 30) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    params, period = _public_window(days, as_of)
+    with request.app.state.pool.connection() as connection:
+        connection.execute("SET LOCAL statement_timeout = '4s'")
+        row = connection.execute(_SEARCH_QUERIES, {**params, "limit": limit}).fetchone()
+    no_match = row["no_match"]
+    bounces = row["bounces"]
+    searches_with_exit = row["searches_with_exit"]
+    exits_observed = row["exits_observed"]
+    searches = row["searches"]
+    return {
+        "period": period,
+        "overview": {
+            "no_match": no_match,
+            "bounces": bounces,
+            "bounce_rate": _ratio(bounces, searches_with_exit),
+            "exit_coverage": _ratio(exits_observed, searches),
+        },
+        "no_match_queries": [
+            {"query": item["query_text"], "searches": item["searches"], "last_at": _iso(item["last_at"])}
+            for item in row["no_match_queries"] or []
+        ],
+        "exit_queries": [
+            {"query": item["query_text"], "searches": item["searches"], "exits": item["exits"],
+             "bounces": item["bounces"], "avg_dwell_ms": item["avg_dwell_ms"],
+             "last_at": _iso(item["last_at"])}
+            for item in row["exit_queries"] or []
+        ],
+        "coverage": {"exits_observed": exits_observed, "searches": searches,
+                     "status": "observed" if exits_observed else "unavailable"},
     }

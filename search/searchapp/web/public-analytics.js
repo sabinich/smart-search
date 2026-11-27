@@ -45,6 +45,7 @@
     const cards = [
       ["Поисковые запросы", format(m.searches)],
       ["Доля нулевых результатов", share(m.no_match_rate), m.no_match + " из " + (m.ok + m.no_match) + " поисков с результатом или без совпадений"],
+      ["Отказы", share(m.bounce_rate), m.bounce_rate == null ? "Нет данных об уходах: события ухода не зафиксированы" : format(m.bounces) + " из " + format(m.exits) + " поисков с зафиксированным уходом"],
       ["Уточнения", format(m.clarify)],
       ["Видимые показы", format(m.impressions), "Выдано позиций: " + format(m.served_results)],
       ["Переходы", format(m.clicks), "Позиции, по которым перешли"],
@@ -88,6 +89,30 @@
       }));
   }
 
+  function renderSearchQueries(data) {
+    const noMatchContainer = get("no-match-queries");
+    const exitContainer = get("exit-queries");
+    const coverageNote = get("exit-coverage-note");
+    if (!data) {
+      noMatchContainer.replaceChildren(element("p", "Не удалось загрузить данные о проблемах с поиском.", "empty-data"));
+      exitContainer.replaceChildren();
+      coverageNote.hidden = true;
+      return;
+    }
+    table(noMatchContainer, ["Запрос", "Поиски", "Последний"],
+      data.no_match_queries.map(q => [q.query, format(q.searches), timestamp.format(new Date(q.last_at))]));
+    table(exitContainer, ["Запрос", "Поиски", "Уходы", "Отказы", "Среднее время, мс", "Последний"],
+      data.exit_queries.map(q => [
+        q.query,
+        format(q.searches),
+        format(q.exits),
+        format(q.bounces),
+        q.avg_dwell_ms == null ? "Нет данных" : format(q.avg_dwell_ms),
+        timestamp.format(new Date(q.last_at))
+      ]));
+    coverageNote.hidden = data.coverage?.status !== "unavailable";
+  }
+
   async function report(name, params, signal) {
     const response = await fetch("api/v1/analytics/public/" + name + "?" + new URLSearchParams(params), {
       credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal,
@@ -116,13 +141,18 @@
       const summary = await report("dashboard", { days }, controller.signal);
       if (active !== controller) return;
       const period = { days, as_of: summary.period.to };
-      const [products, commerce] = await Promise.all([
+      const [products, commerce, searchQueries] = await Promise.all([
         report("products", period, controller.signal),
         report("commerce", { ...period, sort }, controller.signal),
+        report("search-queries", period, controller.signal).catch(err => {
+          console.warn("search-queries report failed:", err);
+          return null;
+        }),
       ]);
       if (active !== controller) return;
       renderSearch(summary, products);
       renderCommerce(commerce);
+      renderSearchQueries(searchQueries);
       get("dashboard").hidden = false;
       get("status").textContent = "";
 

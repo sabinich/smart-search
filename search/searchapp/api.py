@@ -84,6 +84,7 @@ class SearchInput(BaseModel):
     limit: Annotated[int, Field(ge=4, le=MAX_RESULTS)] = 8
     mode: Literal["lexical", "hybrid", "adaptive"] | None = None
     previous_search_id: UUID | None = None
+    session_id: UUID | None = None
     clarification_selected: bool = False
     assist: bool | None = None
     answer: Annotated[str, Field(max_length=160)] | None = None
@@ -723,6 +724,7 @@ def create_app(settings: Settings):
                 with state.pool.connection() as conn:
                     analytics.record_search(conn, search_id, {"query": combined, "filters": filters,
                                             "previous_search_id": payload.previous_search_id,
+                                            "session_id": payload.session_id,
                                             "variant_scope": variant_scope(state.variant_secret, combined, filters,
                                                                            inventory=result.get("inventory"))}, result,
                                             (perf_counter() - started) * 1000)

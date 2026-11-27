@@ -158,6 +158,51 @@ def test_search_record_minimizes_text_and_preserves_allowlisted_labels_and_timin
     assert "89123456789" not in saved and "example.test" not in saved
 
 
+def test_search_record_stores_sanitized_query_text_and_session_id():
+    class CaptureConnection:
+        def __init__(self):
+            self.writes = []
+
+        @contextmanager
+        def transaction(self):
+            yield
+
+        def execute(self, query, params):
+            self.writes.append(params)
+            return SimpleNamespace(fetchone=lambda: {"inserted": True})
+
+        @contextmanager
+        def cursor(self):
+            yield SimpleNamespace(executemany=lambda query, rows: self.writes.extend(rows))
+
+    session = uuid4()
+    connection = CaptureConnection()
+    analytics.record_search(
+        connection, uuid4(),
+        {"query": "  Office 2021  Pro   alice@example.com 89123456789", "filters": {}, "session_id": session},
+        {"route": "adaptive", "status": "ok", "reason": "catalog_match", "primary": []}, 1.0,
+    )
+    params = connection.writes[0]
+    assert params[11] is session
+    assert params[10] == "office 2021 pro"
+    assert "alice" not in params[10] and "89123456789" not in params[10]
+
+    connection = CaptureConnection()
+    analytics.record_search(
+        connection, uuid4(), {"query": "   ", "filters": {}},
+        {"route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": []}, 1.0,
+    )
+    assert connection.writes[0][10] is None and connection.writes[0][11] is None
+
+    long_query = "a" * 300
+    connection = CaptureConnection()
+    analytics.record_search(
+        connection, uuid4(), {"query": long_query, "filters": {}},
+        {"route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": []}, 1.0,
+    )
+    assert len(connection.writes[0][10]) == 160
+
+
 @pytest.fixture
 def postgres_pool():
     dsn = os.getenv("ANALYTICS_TEST_DSN")
@@ -184,7 +229,7 @@ def postgres_pool():
                 for name in ("002_analytics.sql", "004_analytics_navigation.sql", "005_search_journey.sql",
                              "009_family_offers.sql", "010_variant_scope.sql", "011_analytics_journeys.sql",
                              "015_analytics_bought_together.sql", "016_analytics_commerce.sql",
-                             "018_discovery_clicks.sql"):
+                             "018_discovery_clicks.sql", "021_search_quality.sql"):
                     connection.execute((migrations / name).read_text(encoding="utf-8"))
                 connection.execute("CREATE TABLE catalog_offers (offer_id text PRIMARY KEY, vendor_code text, title text)")
                 connection.execute("INSERT INTO catalog_offers VALUES ('12', 'TEST-SKU-12', 'Office'), ('13', 'TEST-SKU-13', 'Mouse')")
@@ -751,7 +796,8 @@ def test_public_reports_use_catalog_metadata_and_aggregate_facts(monkeypatch, po
     assert set(dashboard) == {"overview", "series", "period"}
     assert dashboard["overview"] == dict(searches=1, ok=1, no_match=0, no_match_rate=0, clarify=0,
         served_results=1, impressions=1, clicks=0, rendered_clicks=0, ctr=0, quote_requests=0,
-        linked_orders=1, linked_purchases=1, p50_ms=1, p95_ms=1)
+        linked_orders=1, linked_purchases=1, p50_ms=1, p95_ms=1,
+        bounces=0, bounce_rate=None, exits=0)
     assert len(dashboard["series"]) == 7 and sum(row["searches"] for row in dashboard["series"]) == 1
     assert get("products", as_of=cutoff)["items"] == [dict(offer_id="12", title="Office", sku="TEST-SKU-12",
             served_results=1, impressions=1, clicks=0, quote_requests=0, linked_purchases=1)]
@@ -783,3 +829,130 @@ def test_public_day_is_rolling_and_unknown_ratios_are_null(monkeypatch, postgres
     for resource in ("products", "commerce"):
         r = http.get(f"/api/v1/analytics/public/{resource}", params={"days": 1, "as_of": period["to"]})
         assert r.json()["period"] == period
+
+
+def exit_payload(search_id, session_id, *, dwell_ms=4000, engaged=False, exit_id=None):
+    return {
+        "exit_id": str(exit_id or uuid4()), "session_id": str(session_id), "search_id": str(search_id),
+        "dwell_ms": dwell_ms, "engaged": engaged,
+    }
+
+
+def test_search_exit_ingest_validates_session_and_is_idempotent(postgres_pool):
+    http = client(postgres_pool)
+    session = uuid4()
+    with postgres_pool.connection() as connection:
+        search_id = uuid4()
+        analytics.record_search(connection, search_id, {"query": "office", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "ok", "reason": "catalog_match",
+            "primary": [{"offer_id": "12", "title": "Office"}],
+        }, 1.0)
+        legacy = record(connection)
+
+    path = "/api/v1/analytics/exits"
+    assert http.post(path, json=exit_payload(uuid4(), session)).status_code == 404
+    assert http.post(path, json=exit_payload(search_id, uuid4())).status_code == 409
+    assert http.post(path, json=exit_payload(search_id, session, dwell_ms=3_600_001)).status_code == 422
+    assert http.post(path, json=exit_payload(search_id, session, dwell_ms=-1)).status_code == 422
+    assert http.post(path, json={**exit_payload(search_id, session), "note": "x"}).status_code == 422
+
+    payload = exit_payload(search_id, session)
+    assert http.post(path, json=payload).json() == {"accepted": True, "duplicate": False}
+    assert http.post(path, json=payload).json() == {"accepted": True, "duplicate": True}
+    assert http.post(path, json={**payload, "dwell_ms": 9000}).status_code == 409
+
+    # A receipt without a recorded session accepts any session (contract: 409 only on mismatch).
+    legacy_exit = exit_payload(legacy, session)
+    assert http.post(path, json=legacy_exit).status_code == 200
+    assert http.post(path, json=legacy_exit).json() == {"accepted": True, "duplicate": True}
+
+
+def test_dashboard_and_public_reports_include_exit_bounce_metrics(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    session = uuid4()
+    with postgres_pool.connection() as connection:
+        bounced = uuid4()
+        engaged = uuid4()
+        for search_id, dwell, engaged_flag in ((bounced, 5000, False), (engaged, 20000, True)):
+            analytics.record_search(connection, search_id, {"query": "office", "filters": {}, "session_id": session}, {
+                "route": "adaptive", "status": "ok", "reason": "catalog_match",
+                "primary": [{"offer_id": "12", "title": "Office"}],
+            }, 1.0)
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=5000)).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=20000, engaged=True)).is_success
+
+    dashboard = http.get("/api/v1/analytics/dashboard", headers=AUTH).json()
+    overview = dashboard["overview"]
+    assert (overview["exits"], overview["bounces"], overview["searches_with_exit"]) == (2, 1, 2)
+    assert overview["bounce_rate"] == 0.5
+    for series in (dashboard["series"], dashboard["routes"], dashboard["statuses"]):
+        for row in series:
+            assert "exits" in row and "bounces" in row and "searches_with_exit" in row and "bounce_rate" in row
+
+    public = http.get("/api/v1/analytics/public/dashboard").json()
+    assert (public["overview"]["exits"], public["overview"]["bounces"], public["overview"]["bounce_rate"]) == (2, 1, 0.5)
+    assert all(name in public["overview"] for name in ("bounces", "bounce_rate", "exits"))
+    assert all(name in day for day in public["series"] for name in ("bounces", "bounce_rate", "exits"))
+
+
+def test_public_search_queries_reports_zero_result_and_exit_queries(monkeypatch, postgres_pool):
+    http = analytics_app(monkeypatch, "1", postgres_pool)
+    session = uuid4()
+    path = "/api/v1/analytics/public/search-queries"
+    assert http.get(path + "?days=0").status_code == 422
+    assert http.get(path + "?days=91").status_code == 422
+    assert http.get(path + "?limit=101").status_code == 422
+
+    with postgres_pool.connection() as connection:
+        for _ in range(2):
+            analytics.record_search(connection, uuid4(), {"query": "quantum laptop", "filters": {}, "session_id": session}, {
+                "route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": [],
+            }, 1.0)
+        analytics.record_search(connection, uuid4(), {"query": "Quantum  Laptop", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": [],
+        }, 1.0)
+        analytics.record_search(connection, uuid4(), {"query": "printer", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "no_match", "reason": "no_candidates", "primary": [],
+        }, 1.0)
+        bounced = uuid4()
+        analytics.record_search(connection, bounced, {"query": "office alice@example.com 89123456789", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "ok", "reason": "catalog_match",
+            "primary": [{"offer_id": "12", "title": "Office"}],
+        }, 1.0)
+        engaged = uuid4()
+        analytics.record_search(connection, engaged, {"query": "office", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "ok", "reason": "catalog_match",
+            "primary": [{"offer_id": "12", "title": "Office"}],
+        }, 1.0)
+        untracked = uuid4()
+        analytics.record_search(connection, untracked, {"query": "no beacon", "filters": {}, "session_id": session}, {
+            "route": "adaptive", "status": "ok", "reason": "catalog_match", "primary": [],
+        }, 1.0)
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(bounced, session, dwell_ms=4000)).is_success
+        assert http.post("/api/v1/analytics/exits", json=exit_payload(engaged, session, dwell_ms=60000, engaged=True)).is_success
+
+    response = http.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    data = response.json()
+    assert set(data) == {"period", "overview", "no_match_queries", "exit_queries", "coverage"}
+    assert data["overview"] == {"no_match": 4, "bounces": 1, "bounce_rate": 0.5, "exit_coverage": 2 / 7}
+    assert data["no_match_queries"] == [
+        {"query": "quantum laptop", "searches": 3, "last_at": data["no_match_queries"][0]["last_at"]},
+        {"query": "printer", "searches": 1, "last_at": data["no_match_queries"][1]["last_at"]},
+    ]
+    assert len(data["exit_queries"]) == 1
+    assert data["exit_queries"][0] == {
+        "query": "office", "searches": 2, "exits": 2, "bounces": 1, "avg_dwell_ms": 32000.0,
+        "last_at": data["exit_queries"][0]["last_at"],
+    }
+    assert data["coverage"] == {"exits_observed": 2, "searches": 7, "status": "observed"}
+    for private in ("alice@example.com", "89123456789", "no beacon"):
+        assert private not in response.text
+
+    limited = http.get(path + "?limit=1").json()
+    assert len(limited["no_match_queries"]) == 1 and len(limited["exit_queries"]) == 1
+
+    empty = http.get("/api/v1/analytics/public/search-queries?days=1&as_of=" +
+                     data["period"]["from"]).json()
+    assert empty["overview"] == {"no_match": 0, "bounces": 0, "bounce_rate": None, "exit_coverage": None}
+    assert empty["coverage"] == {"exits_observed": 0, "searches": 0, "status": "unavailable"}
