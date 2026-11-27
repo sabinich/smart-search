@@ -492,13 +492,31 @@
   function cardFor(offer, key, searchId, position, inventory) {
     const card = node("li", "slw-card");
     const title = typeof offer.title === "string" && offer.title.trim() ? offer.title : "Предложение без названия";
-    const titleHeading = node(key === "variants" ? "h5" : "h4", "slw-card-title", title);
+    const titleHeading = node(key === "variants" ? "h5" : "h4", "slw-card-title");
+    const productUrl = safeUrl(offer.url, productOrigin);
+    const header = node(productUrl ? "a" : "div", "slw-card-heading");
+    const name = node("span", "slw-card-heading-text", title);
+    header.append(name);
+    if (productUrl) {
+      const link = header;
+      link.classList.add("slw-product-link");
+      link.href = productUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.title = "Открыть товар в новой вкладке";
+      const openProduct = () => {
+        if (Object.hasOwn(kindLabels, offer.kind)) discoveryKind = offer.kind;
+        clickedCategories = discoveryCategories([offer.category_id, ...clickedCategories]);
+        if (searchId) void reportEvent(searchId, offer.offer_id, "click", key, position);
+      };
+      link.addEventListener("click", openProduct);
+      link.addEventListener("auxclick", (event) => {
+        if (event.button === 1) openProduct();
+      });
+    }
     const meta = [offer.vendor, offer.category].filter((item) => typeof item === "string" && item.trim());
     const imageUrl = safeUrl(offer.image_url, imageOrigin);
-    let headingText = card;
     if (imageUrl) {
-      const heading = node("div", "slw-card-heading");
-      headingText = node("div", "slw-card-heading-text");
       const image = node("img", "slw-card-image");
       image.alt = "";
       image.width = 64;
@@ -508,11 +526,11 @@
       image.referrerPolicy = "no-referrer";
       image.addEventListener("error", () => image.classList.add("slw-card-image-failed"), { once: true });
       image.src = imageUrl;
-      heading.append(image, headingText);
-      card.append(heading);
+      header.prepend(image);
     }
-    headingText.append(titleHeading);
-    if (meta.length) headingText.append(node("p", "slw-meta slw-card-meta", meta.join(" · ")));
+    titleHeading.append(header);
+    card.append(titleHeading);
+    if (meta.length) card.append(node("p", "slw-meta slw-card-meta", meta.join(" · ")));
     const license = [offer.license_type, offer.duration, offer.platform]
       .filter((item) => typeof item === "string" && item.trim());
     if (key !== "variants" && license.length) {
@@ -534,24 +552,6 @@
     }
 
     const actions = node("div", "slw-card-actions");
-    const productUrl = safeUrl(offer.url, productOrigin);
-    if (productUrl) {
-      const link = node("a", "slw-button slw-product-link", "Карточка товара");
-      link.href = productUrl;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.setAttribute("aria-label", "Карточка товара: " + title + " (новая вкладка)");
-      const openProduct = () => {
-        if (Object.hasOwn(kindLabels, offer.kind)) discoveryKind = offer.kind;
-        clickedCategories = discoveryCategories([offer.category_id, ...clickedCategories]);
-        if (searchId) void reportEvent(searchId, offer.offer_id, "click", key, position);
-      };
-      link.addEventListener("click", openProduct);
-      link.addEventListener("auxclick", (event) => {
-        if (event.button === 1) openProduct();
-      });
-      actions.append(link);
-    }
     const evidenceUrl = key === "complements" ? safeUrl(offer.evidence_url) : null;
     if (evidenceUrl) {
       const evidence = node("a", "slw-button slw-outline", "Источник связи");
@@ -562,19 +562,24 @@
       actions.append(evidence);
     }
     if (searchId && offer.offer_id !== undefined && offer.offer_id !== null && offer.offer_id !== "") {
-      const quote = button("Отметить интерес к КП", "slw-button slw-quote");
-      quote.setAttribute("aria-label", "Отметить интерес к КП: " + title);
+      const quote = button("Нужно КП", "slw-button slw-quote");
+      quote.setAttribute("aria-label", "Нужно КП: " + title);
+      quote.title = "Отметить интерес к коммерческому предложению";
       const quoteStatus = node("p", "slw-quote-status");
       quoteStatus.setAttribute("role", "status");
       quote.addEventListener("click", async () => {
         if (quote.getAttribute("aria-disabled") === "true") return;
         quote.setAttribute("aria-disabled", "true");
-        quoteStatus.textContent = "Фиксируем интерес к КП…";
+        quoteStatus.textContent = "Сохраняем…";
         if (await reportEvent(searchId, offer.offer_id, "quote", key, position)) {
+          quote.dataset.saved = "true";
+          quote.textContent = "Отмечено";
+          quote.setAttribute("aria-label", "Интерес к КП отмечен: " + title);
           quoteStatus.textContent = "Интерес к КП отмечен.";
+          quoteStatus.classList.add("slw-visually-hidden");
         } else {
           quote.removeAttribute("aria-disabled");
-          quoteStatus.textContent = "Не удалось отметить интерес к КП. Попробуйте ещё раз.";
+          quoteStatus.textContent = "Не удалось сохранить. Попробуйте ещё раз.";
         }
       });
       actions.append(quote);

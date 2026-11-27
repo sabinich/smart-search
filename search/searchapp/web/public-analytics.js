@@ -1,0 +1,126 @@
+(() => {
+  const get = id => document.getElementById(id);
+  const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+  const format = value => value == null ? "Нет данных" : number.format(value);
+  const percent = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
+  const share = value => value == null ? "Нет данных" : percent.format(value);
+  const latency = value => value == null ? "Нет данных" : format(value) + " мс";
+  const timestamp = new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
+  });
+  let active;
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function table(container, headings, rows) {
+    if (!rows.length) {
+      container.replaceChildren(element("p", "За этот период нет данных."));
+      return;
+    }
+    const result = element("table", null, "data-table");
+    const header = result.createTHead().insertRow();
+    for (const title of headings) {
+      const cell = element("th", title);
+      cell.scope = "col";
+      header.append(cell);
+    }
+    const body = result.createTBody();
+    for (const values of rows) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value;
+    }
+    container.replaceChildren(result);
+  }
+
+  function render(summary, products, commerce) {
+    get("period").textContent = [summary.period.from, summary.period.to]
+      .map(value => timestamp.format(new Date(value))).join(" — ") + " UTC";
+    const m = summary.overview;
+    const cards = [
+      ["Поисковые запросы", format(m.searches)],
+      ["Доля нулевых результатов", share(m.no_match_rate), m.no_match + " из " + (m.ok + m.no_match) + " поисков с результатом или без совпадений"],
+      ["Уточнения", format(m.clarify)],
+      ["Видимые показы", format(m.impressions), "Выдано позиций: " + format(m.served_results)],
+      ["Переходы", format(m.clicks), "Позиции, по которым перешли"],
+      ["CTR", share(m.ctr), m.rendered_clicks + " показанных позиций с переходом из " + m.impressions + " видимых показов"],
+      ["Интерес к КП", format(m.quote_requests)],
+      ["Связанные оплаченные заказы", format(m.linked_purchases), "Связанных заказов с известным статусом: " + format(m.linked_orders)],
+      ["Медиана времени поиска (p50)", latency(m.p50_ms)],
+      ["95-й процентиль (p95)", latency(m.p95_ms)],
+    ];
+    get("overview").replaceChildren(...cards.map(([title, value, note]) => {
+      const card = element("div", null, "metric");
+      card.append(element("dt", title), element("dd", value, "metric-value"));
+      if (note) card.append(element("dd", note, "metric-context"));
+      return card;
+    }));
+    const days = summary.series;
+    const max = Math.max(1, ...days.map(day => day.searches));
+    get("bars").replaceChildren(...days.map(day => {
+      const bar = element("div", null, "chart-bar");
+      bar.style.setProperty("--bar-height", (day.searches / max * 100) + "%");
+      bar.title = day.date + " · " + format(day.searches);
+      return bar;
+    }));
+    get("axis").replaceChildren(element("span", days[0].date), element("span", days.at(-1).date));
+    table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]));
+    table(get("ranked"), ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП", "Связанные оплаты"],
+      products.items.map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]));
+    table(get("commerce"), ["Предложение", "Оплаченные заказы", "Продано, шт.", "Выручка", "Средняя оценка", "Число оценок"],
+      commerce.items.map(p => {
+        const sales = p.sales;
+        const revenue = sales?.revenue.map(r => {
+          const amount = r.net_revenue == null ? "Нет данных" : r.net_revenue.replace(".", ",");
+          return amount + " " + r.currency + " (" + r.known_lines + " из " + r.observed_lines + " строк)";
+        }).join(" · ");
+        const units = sales ? format(sales.net_units) + " (" + sales.quantity_lines + " из " + sales.observed_lines + " строк)" : "Нет данных";
+        return [p.title || p.sku || p.offer_id, format(sales?.paid_orders), units, revenue || "Нет данных",
+          format(p.feedback?.average_rating), format(p.feedback?.rating_count)];
+      }));
+  }
+
+  async function report(name, params, signal) {
+    const response = await fetch("api/v1/analytics/public/" + name + "?" + new URLSearchParams(params), {
+      credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer", redirect: "error", signal,
+    });
+    if (!response.ok) throw new Error("Report unavailable");
+    return response.json();
+  }
+
+  async function load() {
+    active?.abort();
+    const controller = new AbortController();
+    active = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const days = get("days").value;
+    const sort = get("sort").value;
+    get("dashboard").hidden = true;
+    get("status").textContent = "Загружаем отчёт…";
+    try {
+      const summary = await report("dashboard", { days }, controller.signal);
+      const period = { days, as_of: summary.period.to };
+      const [products, commerce] = await Promise.all([
+        report("products", period, controller.signal),
+        report("commerce", { ...period, sort }, controller.signal),
+      ]);
+      if (active !== controller) return;
+      render(summary, products, commerce);
+      get("dashboard").hidden = false;
+      get("status").textContent = "";
+    } catch {
+      if (active === controller) get("status").textContent = "Не удалось загрузить отчёт. Нажмите «Обновить», чтобы повторить.";
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  get("days").addEventListener("change", load);
+  get("sort").addEventListener("change", load);
+  get("period-form").addEventListener("submit", event => { event.preventDefault(); load(); });
+  load();
+})();

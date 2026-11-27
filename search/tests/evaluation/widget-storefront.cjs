@@ -145,7 +145,7 @@ test("ordered top four use distinct families and original offer placements", asy
   const archive = page.locator(".slw-card").filter({ has: page.getByRole("heading", { name: unavailable.title, exact: true }) });
   assert.equal(await archive.locator(".slw-price").textContent(), "Цена не указана");
   assert.equal(await archive.locator(".slw-availability").textContent(), "Нет в наличии");
-  const interest = quoteCard.getByRole("button", { name: /Отметить интерес к КП/ });
+  const interest = quoteCard.getByRole("button", { name: /Нужно КП/ });
   await interest.tap();
   await quoteCard.getByText("Интерес к КП отмечен.", { exact: true }).waitFor();
   assert.ok(events.some((event) => event.search_id === receipt && event.result_group === "alternatives"
@@ -215,7 +215,7 @@ test("primary expansion rerenders all server groups and uses the new receipt", a
   assert.equal(await more.count(), 0);
   assert.equal(await page.getByRole("heading", { name: "Первый товар", exact: true }).count(), 1);
   assert.equal(await page.getByRole("heading", { name: "Из корзины", exact: true }).count(), 1);
-  const quote = page.getByRole("button", { name: "Отметить интерес к КП: Первый товар" });
+  const quote = page.getByRole("button", { name: "Нужно КП: Первый товар" });
   await Promise.all([page.waitForResponse(origin + "/api/v1/events"), quote.tap()]);
   assert.deepEqual(searches, [{ query: "Тестовый поиск", filters, limit: 10 },
     { query: "Тестовый поиск", filters, limit: 12, previous_search_id: receipt }]);
@@ -487,8 +487,8 @@ test("catalog discovery stays separate, rejects unsafe links, and uses only page
   assert.equal(await page.locator('[data-group="primary"]').count(), 0);
   assert.equal(await popular.locator(".slw-card").count(), 1);
   assert.doesNotMatch(await popular.textContent(), /Подходит по запросу|Небезопасная ссылка/u);
-  assert.equal(await popular.getByRole("button", { name: /Отметить интерес/ }).count(), 0);
-  const link = popular.getByRole("link", { name: /Карточка товара/ });
+  assert.equal(await popular.getByRole("button", { name: /Нужно КП/ }).count(), 0);
+  const link = popular.locator("a.slw-product-link");
   assert.equal(await link.getAttribute("href"), featured.url);
   await page.evaluate(() => document.addEventListener("softline:selection", () => { window.selectionSent = true; }));
   const [popup] = await Promise.all([page.waitForEvent("popup"), link.tap()]);

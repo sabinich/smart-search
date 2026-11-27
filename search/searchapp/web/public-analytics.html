@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Аналитика каталога — Softline</title>
+  <link rel="stylesheet" href="static/site.css">
+  <script defer src="static/public-analytics.js"></script>
+</head>
+<body class="analytics-page">
+  <header class="site-header"><div class="shell header-inner">
+    <a class="brand" href="./">Softline</a>
+    <nav aria-label="Разделы"><a href="./">Каталог</a><a href="analytics" aria-current="page">Аналитика</a></nav>
+  </div></header>
+  <main class="shell analytics-main">
+    <h1>Аналитика каталога</h1>
+    <form id="period-form" class="dashboard-toolbar">
+      <label class="field">Период
+        <select id="days"><option value="1">Последние 24 часа</option><option value="7" selected>7 дней</option><option value="30">30 дней</option><option value="90">90 дней</option></select>
+      </label>
+      <button class="action">Обновить</button>
+    </form>
+    <p id="status" class="dashboard-status" role="status"></p>
+    <noscript>Для загрузки отчёта включите JavaScript.</noscript>
+    <div id="dashboard" hidden>
+      <section class="report-overview"><div class="report-heading"><h2>Поиск и выдача</h2><p id="period" class="report-context"></p></div>
+        <dl id="overview" class="metrics"></dl>
+      </section>
+      <section class="report-section panel"><h2>Запросы по дням UTC</h2>
+        <div id="bars" class="chart-bars" aria-hidden="true"></div><div id="axis" class="chart-axis" aria-hidden="true"></div>
+        <details><summary>Значения по дням</summary><div id="daily" class="table-scroll"></div></details>
+      </section>
+      <section class="report-section panel"><h2>Товары в поиске</h2>
+        <p class="section-note">До 30 предложений по числу видимых показов. Оплаты учитываются по заказам, связанным с поисковой выдачей.</p>
+        <div id="ranked" class="table-scroll"></div>
+      </section>
+      <section class="report-section panel"><h2>Продажи и отзывы магазина</h2>
+        <p class="section-note">До 30 предложений по выбранной сортировке. Количество и выручка учитывают возвраты. Оценки взяты из опубликованных отзывов с подтверждённой покупкой.</p>
+        <label class="field">Сортировка <select id="sort"><option value="sales">По оплаченным заказам</option><option value="reviews">По числу оценок</option></select></label>
+        <div id="commerce" class="table-scroll"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
