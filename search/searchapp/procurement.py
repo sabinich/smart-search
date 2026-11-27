@@ -160,9 +160,13 @@ def _fold(word):
     return word
 
 
+def alias_key(text):
+    return "".join(map(_fold, tokens(text)))
+
+
 def same_alias(source, target):
-    left, right = tokens(source), tokens(target)
-    return bool(left and right and ''.join(map(_fold, left)) == ''.join(map(_fold, right)))
+    left = alias_key(source)
+    return bool(left and left == alias_key(target))
 
 
 def title_evidence(identity, title, vendor):

@@ -15,6 +15,7 @@ OFFER_FILTERS = f"""
     AND (%(inventory)s::text <> 'priced' OR o.price > 0)
     AND (%(inventory)s::text <> 'quote' OR o.price IS NULL OR o.price <= 0)
     AND (%(kind)s::text IS NULL OR o.kind = %(kind)s)
+    AND (%(offer_family)s::text IS NULL OR o.family_id = %(offer_family)s)
     AND (%(vendor)s::text[] IS NULL OR lower(o.vendor) = ANY(%(vendor)s))
     AND (%(license_type)s::text[] IS NULL OR string_to_array(o.license_type,'|') && %(license_type)s)
     AND (%(duration)s::text[] IS NULL OR string_to_array(o.duration,'|') && %(duration)s)

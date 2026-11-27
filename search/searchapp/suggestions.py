@@ -77,7 +77,7 @@ def _category_choice(row):
     return {'title': row['name'], 'query': row['name'], 'kind': row['kind'], 'category_id': row['category_id']}
 
 
-def complete(conn, original, intent, params):
+def complete(conn, original, intent, params, *, overview=None):
     if any(unicodedata.category(char).startswith("C") and not char.isspace() for char in original):
         return []
     prefix = intent.alternate or intent.literal
@@ -115,6 +115,12 @@ def complete(conn, original, intent, params):
             add(_title_rows(conn, normalized, params), normalized)
             if choices:
                 break
+    if not choices and overview and (topic := overview.match(original)):
+        correction = topic.correction(original)
+        if correction and params["kind"] in (None, topic.kind):
+            scoped = topic.parameters({**params, "cap": 1})
+            if scoped["category_scope"] and topic.rows(conn, scoped):
+                return [{"title": correction, "query": correction, "kind": topic.kind}]
     return list(choices.values())[:6]
 
 
