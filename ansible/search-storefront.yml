@@ -1,0 +1,59 @@
+- name: Update the running Forge search storefront
+  hosts: forge
+  gather_facts: false
+  vars:
+    release: /opt/forge-infra/releases/softline-preview-20261127
+    repo: "{{ playbook_dir }}/.."
+  tasks:
+    - name: Read live operating instructions
+      ansible.builtin.shell: cat AGENTS.md ITERATIONS.md >/dev/null
+      args:
+        chdir: /opt/forge-infra
+      changed_when: false
+    - name: Identify checked-out release
+      ansible.builtin.command: git rev-parse HEAD
+      args:
+        chdir: "{{ repo }}"
+      delegate_to: localhost
+      changed_when: false
+      register: revision
+    - name: Reserve local archive
+      ansible.builtin.tempfile:
+        suffix: .tar.gz
+      delegate_to: localhost
+      register: archive
+    - block:
+        - name: Archive only committed application code
+          ansible.builtin.command:
+            argv: [git, archive, --format=tar.gz, --prefix=searchapp/, -o, "{{ archive.path }}", "{{ revision.stdout }}:search/searchapp"]
+          args:
+            chdir: "{{ repo }}"
+          delegate_to: localhost
+        - name: Compute archive digest
+          ansible.builtin.stat:
+            path: "{{ archive.path }}"
+            checksum_algorithm: sha256
+          delegate_to: localhost
+          register: bundle
+        - name: Create revision directory
+          ansible.builtin.file:
+            path: "{{ release }}/updates/{{ revision.stdout }}"
+            state: directory
+            mode: '0700'
+        - name: Deliver revision
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ release }}/updates/{{ revision.stdout }}/{{ item.name }}"
+            mode: '0600'
+          loop:
+            - {src: "{{ archive.path }}", name: source.tar.gz}
+            - {src: search-preview/roll-storefront.sh, name: roll-storefront.sh}
+        - name: Roll through a healthy standby
+          ansible.builtin.command:
+            argv: [bash, "{{ release }}/updates/{{ revision.stdout }}/roll-storefront.sh", "{{ revision.stdout }}", "{{ bundle.stat.checksum }}"]
+      always:
+        - name: Release the local temporary archive
+          ansible.builtin.file:
+            path: "{{ archive.path }}"
+            state: absent
+          delegate_to: localhost

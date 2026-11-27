@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Roll a source-only update. Existing dependencies, model, catalog and secrets stay on Forge.
+set -euo pipefail
+umask 077
+cd /opt/forge-infra
+cat AGENTS.md ITERATIONS.md >/dev/null
+release=$PWD/releases/softline-preview-20261127
+rev=${1:?supply Git commit}
+sha=${2:?supply source archive checksum}
+[[ "$rev" =~ ^[0-9a-f]{40}$ && "$sha" =~ ^[0-9a-f]{64}$ && -f "$release/active" ]]
+exec 8>"$release/.install.lock"
+flock 8
+update="$release/updates/$rev"
+tag="softline-search:storefront-${rev:0:12}"
+standby="softline-standby-${rev:0:12}"
+basefile="$release/preview-service.yml"
+conf=nginx/nginx.conf
+(cd "$update" && printf '%s  %s\n' "$sha" source.tar.gz | sha256sum -c -)
+if [[ -f "$update/complete" ]] && grep -Fqx "    image: $tag" "$basefile"; then exit 0; fi
+if grep -q "server softline-preview:8955;" "$conf" && ! grep -q 'server softline-standby-' "$conf"; then :; else
+    echo 'Root has changed. Read the current infrastructure journal before switching.' >&2; exit 1
+fi
+slot=$(mktemp -d "$update/run.XXXXXXXX")
+cp "$basefile" "$slot/before.service.yml"
+cp "$conf" "$slot/before.nginx"
+mkdir "$slot/context"
+tar -xzf "$update/source.tar.gz" -C "$slot/context"
+chmod -R a+rX "$slot/context/searchapp"
+printf '%s\n' 'FROM softline-search:preview-20261127' 'COPY searchapp/ /opt/smart-search/searchapp/' > "$slot/context/Dockerfile"
+docker build --network none --pull=false --tag "$tag" "$slot/context"
+python3 - "$slot" "$tag" "$standby" <<'PY'
+from pathlib import Path
+import re,sys
+work=Path(sys.argv[1]); tag,standby=sys.argv[2:]
+before=(work/'before.service.yml').read_text()
+source,n=re.subn(r'(?m)^    image: softline-search:[\w.-]+$', '    image: '+tag, before)
+assert n==1
+if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
+    assert source.count('    environment:\n')==1
+    source=source.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "1"\n')
+(work/'candidate.yml').write_text(source)
+(work/'standby.yml').write_text(f'services:\n  {standby}:\n    container_name: {standby}\n    extends:\n      file: {work}/candidate.yml\n      service: preview\n    networks: [app]\n')
+cfg=(work/'before.nginx').read_text(); original='server softline-preview:8955;'
+assert cfg.count(original)==1
+(work/'standby.nginx').write_text(cfg.replace(original, f'server {standby}:8955;'))
+PY
+temp=(docker compose -f docker-compose.yml -f "$slot/standby.yml")
+"${temp[@]}" config --quiet
+ready() {
+    local cid=$1
+    for _ in {1..180}; do
+        case "$(docker inspect --format '{{.State.Status}}:{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$cid")" in
+            running:healthy) return 0 ;;
+            exited:*|dead:*|running:unhealthy) return 1 ;;
+        esac
+        sleep 1
+    done
+    return 1
+}
+switch_proxy() {
+    local expected=$1 next=$2
+    cmp -s "$conf" "$expected" || { echo 'Nginx changed during update' >&2; return 1; }
+    docker compose exec -T nginx sh -ec 'cat >/tmp/softline-switch.conf; nginx -t -c /tmp/softline-switch.conf' < "$next" || return 1
+    cat "$next" > "$conf" && docker compose exec -T nginx nginx -t && docker compose exec -T nginx nginx -s reload
+}
+health() {
+    curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/health/ready |
+        python3 -c 'import sys,json; r=json.load(sys.stdin);assert r["semantic"] and r["offer_evidence"]'
+}
+cleanup() {
+    local status=$?
+    trap - EXIT
+    if (( status != 0 )); then
+        echo "Storefront rollout interrupted; artifacts: $slot" >&2
+        if cmp -s "$conf" "$slot/standby.nginx" || cmp -s "$conf" "$slot/before.nginx"; then
+            if cmp -s "$basefile" "$slot/candidate.yml"; then
+                cp "$slot/before.service.yml" "$basefile"
+                if docker compose up -d --no-deps softline-preview && ready "$(docker compose ps -q softline-preview)"; then
+                    if cmp -s "$conf" "$slot/standby.nginx"; then switch_proxy "$slot/standby.nginx" "$slot/before.nginx"; fi
+                fi
+            elif cmp -s "$conf" "$slot/standby.nginx"; then
+                switch_proxy "$slot/standby.nginx" "$slot/before.nginx"
+            fi
+        fi
+    fi
+    if ! grep -Fq "server $standby:" "$conf"; then "${temp[@]}" rm -fs "$standby" >/dev/null; fi
+    exit "$status"
+}
+trap cleanup EXIT
+"${temp[@]}" up -d --no-deps "$standby"
+ready "$standby"
+switch_proxy "$slot/before.nginx" "$slot/standby.nginx"
+health
+cmp -s "$basefile" "$slot/before.service.yml"
+cp "$slot/candidate.yml" "$basefile"
+docker compose up -d --no-deps softline-preview
+ready "$(docker compose ps -q softline-preview)"
+switch_proxy "$slot/standby.nginx" "$slot/before.nginx"
+health
+printf '%s %s\n' "$rev" "$sha" > "$release/storefront-revision"
+touch "$update/complete"
+printf '\n## %s · обновление витрины поиска\n\nРевизия %s, образ %s. Проверены готовность обоих контейнеров и публичный маршрут. Исходный архив и контрольная сумма выпуска в releases/softline-preview-20261127/updates/%s и storefront-revision.\n' "$(date -u +%FT%TZ)" "$rev" "$tag" "$rev" >> ITERATIONS.md
