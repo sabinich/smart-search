@@ -68,6 +68,12 @@ if legacy == '1':
 (work/'rollback.service.yml').write_text(rollback)
 source,n=re.subn(r'(?m)^    image: softline-search:[\w.-]+$', '    image: '+tag, before)
 assert n==1
+# The first preview injected the assistant into a host copy of index.html.
+# The storefront now ships its own assistant integration in the image.
+source=re.sub(
+    r'(?m)^      - /opt/forge-infra/releases/softline-preview-20261127/forge-index\.html:'
+    r'/opt/smart-search/searchapp/web/index\.html:ro\n', '', source,
+)
 if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
     assert source.count('    environment:\n')==1
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "1"\n')
@@ -92,6 +98,23 @@ ready() {
     done
     return 1
 }
+home_sha=$(sha256sum "$slot/context/searchapp/web/index.html")
+home_sha=${home_sha%% *}
+check_home() {
+    local actual
+    actual=$("$@" | sha256sum) || return
+    if [[ ${actual%% *} != "$home_sha" ]]; then
+        echo 'The candidate did not serve the packaged storefront homepage.' >&2
+        return 1
+    fi
+}
+check_container_home() {
+    check_home docker exec "$1" python -c '
+import sys, urllib.request
+with urllib.request.urlopen("http://127.0.0.1:8955/", timeout=5) as response:
+    sys.stdout.buffer.write(response.read())
+'
+}
 switch_proxy() {
     local expected=$1 next=$2
     cmp -s "$conf" "$expected" || { echo 'Nginx changed during update' >&2; return 1; }
@@ -100,7 +123,8 @@ switch_proxy() {
 }
 health() {
     curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/health/ready |
-        python3 -c 'import sys,json; r=json.load(sys.stdin);assert r["semantic"] and r["offer_evidence"]'
+        python3 -c 'import sys,json; r=json.load(sys.stdin);assert r["semantic"] and r["offer_evidence"]' &&
+    check_home curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/
 }
 rollback_audience_is_safe() {
     [[ "$legacy_analytics" == 0 ]] || docker compose exec -T softline-preview python -c '
@@ -142,12 +166,15 @@ if [[ ${3:-} != --refresh ]]; then
 fi
 "${temp[@]}" up -d --no-deps "$standby"
 ready "$standby"
+check_container_home "$standby"
 switch_proxy "$slot/before.nginx" "$slot/standby.nginx"
 health
 cmp -s "$basefile" "$slot/before.service.yml"
 cp "$slot/candidate.yml" "$basefile"
 docker compose up -d --no-deps --force-recreate softline-preview
-ready "$(docker compose ps -q softline-preview)"
+primary=$(docker compose ps -q softline-preview)
+ready "$primary"
+check_container_home "$primary"
 switch_proxy "$slot/standby.nginx" "$slot/before.nginx"
 health
 printf '%s %s\n' "$rev" "$sha" > "$release/storefront-revision"
