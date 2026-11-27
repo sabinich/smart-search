@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="static/site.css">
   <style>
     .ai-main { padding: clamp(1.65rem, 4vw, 3rem) 0 4rem; }
-    .ai-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); }
+    .ai-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); }
     .ai-card { background: var(--paper); border: 1px solid var(--line); border-radius: .7rem; padding: 1.15rem 1.25rem; }
     .ai-card h2 { margin: 0 0 .25rem; font-size: 1.2rem; }
     .ai-card p { margin: .35rem 0 .85rem; color: var(--muted); }
@@ -34,8 +34,9 @@
       <a class="brand" href="./" aria-label="Softline, поиск по каталогу">Softline</a>
       <nav aria-label="Разделы">
         <a href="./">Каталог</a>
-        <a href="analytics">Аналитика</a>
+        <a href="configure">Конфигуратор</a>
         <a href="ai" aria-current="page">ИИ-агент</a>
+        <a href="analytics">Аналитика</a>
       </nav>
     </div>
   </header>
@@ -95,8 +96,8 @@
     </div>
 
     <div class="shell ai-note">
-      <h2>Второй вход через Ключика</h2>
-      <p>Кнопка ниже призовёт Ключика и скопирует адрес MCP. Тот же вход доступен с главной страницы.</p>
+      <h2>Адрес MCP через Ключика</h2>
+      <p>Ключик скопирует адрес, который можно передать ИИ-агенту.</p>
       <button class="keychik-btn" id="ask-keychik" type="button">Спросить Ключика</button>
     </div>
   </main>

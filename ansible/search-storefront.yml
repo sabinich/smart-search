@@ -68,3 +68,23 @@
             path: "{{ archive.path }}"
             state: absent
           delegate_to: localhost
+    - name: Update the storefront handoff
+      ansible.builtin.copy:
+        src: search-preview/pm-live.md
+        dest: "{{ release }}/PM-LIVE.md"
+        mode: '0644'
+    - name: Record the active storefront image
+      ansible.builtin.replace:
+        path: /opt/forge-infra/AGENTS.md
+        regexp: '^(\| Умный поиск \(промежуточная версия\) \| `softline-search:storefront-)[0-9a-f]{12}(` \|[^\n]+)$'
+        replace: '\g<1>{{ revision.stdout[:12] }}\g<2>'
+    - name: Record the storefront routes
+      ansible.builtin.blockinfile:
+        path: /opt/forge-infra/AGENTS.md
+        marker: "<!-- {mark} STOREFRONT TOOLS -->"
+        block: |
+          ## Витрина, конструктор и аналитика
+          Активная ревизия витрины: {{ revision.stdout }}.
+          Конструктор по тексту ТЗ находится на /configure и обслуживается тем же контейнером, что поиск.
+          На /analytics доступен почасовой отчёт. /analytics?demo=1 рассчитывает учебные события в памяти.
+          Сценарии быстрой проверки приведены в {{ release }}/PM-LIVE.md.

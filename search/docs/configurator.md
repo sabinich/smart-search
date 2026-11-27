@@ -37,12 +37,4 @@ NODE_PATH=/path/to/node_modules node scripts/smoke_configurator_browser.cjs http
 
 Для самоподписанного сертификата передайте HTTP-сценарию `--ca-file` и HTTPS-адрес. Браузерный сценарий проверяет форму, повторную проверку, замену позиции, черновик КП и открытие ссылки на мобильной ширине. HTTP-сценарий проверяет реальный двухпозиционный комплект, конфликт по известным значениям, отсутствие лицензии Windows, ручные условия бэкапа и замену дополнения. Тесты моделируют изменение цены, снятие с продажи и удаление артикула без записи в рабочую БД.
 
-Локальный помощник запускает полный HTTP-preview из корня `softline-local`.
-
-```bash
-PYTHONPATH="$PWD/.runtime/forge-release/mcp-site" test_catalog_db=softline_release_1128 \
-  bash .runtime/forge-release/serve-strict-snapshot "$PWD/.runtime/forge-release/github/search" 8163 \
-  .venv/bin/python .runtime/forge-release/github/search/scripts/smoke_configurator.py http://127.0.0.1:8163
-```
-
-Для проверки HTTPS-ссылок запустите `searchapp.api:app_factory` с `--factory`, `--ssl-keyfile` и `--ssl-certfile` у Uvicorn или используйте HTTPS-адрес локального прокси.
+Для проверки в браузере можно использовать HTTPS-адрес локального прокси или включить TLS у Uvicorn через `--ssl-keyfile` и `--ssl-certfile`. [Запуск поискового сервиса](../../README.md)
