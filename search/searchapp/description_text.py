@@ -6,7 +6,10 @@ from lxml import etree, html
 
 from .normalize import text_key, visible_text
 
-_CHECKOUT_HEADINGS = {
+_NON_PRODUCT_HEADINGS = {
+    "отзывы",
+    "отзывы покупателей",
+    "отзывы о товаре",
     "как купить",
     "как заказать",
     "как оформить заказ",
@@ -52,13 +55,14 @@ def _html_text(value, excluded):
             "payment",
             "how-to-buy",
             "how_to_buy",
-        } or node.get("id", "").casefold() in {"delivery-block", "payment-block", "how-to-buy"}:
+            "reviews",
+        } or node.get("id", "").casefold() in {"delivery-block", "payment-block", "how-to-buy", "reviews-block"}:
             if node.getparent() is not None:
                 excluded.add(node.get("data-tab") or node.get("id"))
                 node.drop_tree()
     for heading in root.xpath(".//h1|.//h2|.//h3|.//h4|.//h5|.//h6"):
         label = text_key(heading.text_content()).rstrip(":")
-        if label not in _CHECKOUT_HEADINGS or heading.getparent() is None:
+        if label not in _NON_PRODUCT_HEADINGS or heading.getparent() is None:
             continue
         excluded.add(label)
         for sibling in list(heading.itersiblings()):
@@ -103,15 +107,15 @@ def split_description(raw):
 
     text = _TIER.sub(tier, text)
     kept = []
-    in_checkout = False
+    in_excluded_section = False
     for line in text.splitlines():
         label = text_key(line).rstrip(":")
-        if label in _CHECKOUT_HEADINGS:
+        if label in _NON_PRODUCT_HEADINGS:
             sections.add(label)
-            in_checkout = True
+            in_excluded_section = True
         elif label in _PRODUCT_HEADINGS:
-            in_checkout = False
-        elif not in_checkout:
+            in_excluded_section = False
+        elif not in_excluded_section:
             kept.append(_INLINE_CHECKOUT.sub(" ", line))
     product = visible_text(" ".join(kept))
     product = re.sub(r"(?:\s*[•·]\s*){2,}", " • ", product).strip(" •·")

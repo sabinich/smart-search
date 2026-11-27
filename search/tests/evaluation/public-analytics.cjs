@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const { test } = require("node:test");
 const { chromium } = require("playwright");
 
@@ -50,15 +51,163 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
       fmt(m.linked_purchases,numbers),fmt(m.p50_ms,numbers," мс"),fmt(m.p95_ms,numbers," мс")];
     assert.deepEqual(await page.locator("#overview .metric-value").allTextContents(), expected);
     assert.equal(await page.locator("#commerce tbody tr").count(), sales.items.length);
-    const reviews = page.waitForResponse(r => r.url().includes("sort=reviews"));
-    await page.locator("#sort").selectOption("reviews");
-    assert.equal((await reviews).status(), 200);
-    await page.locator("#dashboard").waitFor();
-    assert.ok(calls.length >= 9);
+    const pinned = calls.map(call => new URL(call.url()))
+      .filter(url => url.searchParams.get("as_of") === summary.period.to && url.pathname.endsWith("/commerce"));
+    assert.ok(pinned.some(url => url.searchParams.get("sort") === "sales"));
+    assert.ok(calls.length >= 6);
     for (const call of calls) {
       assert.ok(call.url().includes("/api/v1/analytics/public/"));
       assert.equal((await call.allHeaders()).authorization, undefined);
     }
   }
+  assert.deepEqual(errors, []);
+});
+
+const fixture = "https://analytics-fixture.test";
+const endpoint = "/api/v1/analytics/public/";
+const web = path.resolve(__dirname, "../../searchapp/web");
+const tableTitles = page => page.locator("#commerce tbody tr td:first-child").allTextContents();
+const afterPaint = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+function item(offer_id, paid, ratings) {
+  return { offer_id, title: offer_id, sku: offer_id,
+    sales: paid == null ? null : { paid_orders: paid, net_units: paid, quantity_lines: paid, observed_lines: paid, revenue: [] },
+    feedback: ratings == null ? null : { rating_count: ratings, average_rating: 4 },
+  };
+}
+
+function windowFor(days) {
+  const to = new Date(Date.UTC(2026, 10, 27, 10, days));
+  const from = new Date(to - days * 86400000);
+  return { from: from.toISOString(), to: to.toISOString() };
+}
+
+async function fixturePage(t, commerce, { ignoreAbort = false } = {}) {
+  const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  const calls = [];
+  page.on("pageerror", error => errors.push(error.message));
+  if (ignoreAbort) {
+    await page.addInitScript(() => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (url, { signal, ...options }) => fetch(url, options);
+    });
+  }
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/analytics") return route.fulfill({ path: path.join(web, "public-analytics.html") });
+    if (["/static/site.css", "/static/public-analytics.js"].includes(url.pathname)) {
+      return route.fulfill({ path: path.join(web, path.basename(url.pathname)) });
+    }
+    if (!url.pathname.startsWith(endpoint)) return route.fulfill({ status: 404 });
+    const name = url.pathname.slice(endpoint.length);
+    const days = Number(url.searchParams.get("days"));
+    const sort = url.searchParams.get("sort");
+    const asOf = url.searchParams.get("as_of");
+    calls.push({ name, days, sort, asOf });
+    const period = windowFor(days);
+    if (name === "dashboard") {
+      return route.fulfill({ json: { period, overview: { searches: days },
+        series: [{ date: "2026-11-27", searches: days }] } });
+    }
+    if (name === "products") return route.fulfill({ json: { period, items: [{ title: "Поиск " + days }] } });
+    const items = await commerce(days, sort);
+    if (items === null) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { period, items } });
+  });
+  return { page, calls, errors };
+}
+
+test("commerce sort is hidden for empty, single, tied and unavailable rankings", { timeout: 25000 }, async t => {
+  const a = item("A", 4, 1), b = item("B", 4, 1);
+  const rows = new Map([[7, []], [1, [a]], [30, [a, b]],
+    [90, [item("B без отзывов", 5, null), item("A без отзывов", 2, null)]]]);
+  const { page, calls, errors } = await fixturePage(t, (days, sort) => {
+    const items = rows.get(days);
+    return days === 90 && sort === "reviews" ? [...items].reverse() : items;
+  });
+  await page.goto(fixture + "/analytics");
+  for (const [days, items] of rows) {
+    const comparison = items.length > 1 && page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith("/commerce") && url.searchParams.get("days") === String(days)
+        && url.searchParams.get("sort") === "reviews";
+    });
+    if (days !== 7) await page.locator("#days").selectOption(String(days));
+    await page.locator("#ranked").getByText("Поиск " + days, { exact: true }).waitFor();
+    if (comparison) await (await comparison).finished();
+    await afterPaint(page);
+    assert.equal(await page.locator("#sort").isVisible(), false);
+    assert.deepEqual(await tableTitles(page), items.map(row => row.title));
+    const requests = calls.filter(call => call.days === days && call.name !== "dashboard");
+    assert.equal(requests.filter(request => request.name === "commerce").length, comparison ? 2 : 1);
+    assert.ok(requests.every(request => request.asOf === windowFor(days).to));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("commerce reorders only its table using both rankings from the displayed UTC window", { timeout: 20000 }, async t => {
+  const a = item("SKU A", 50, 1), b = item("SKU B", 3, 60), c = item("SKU C", 2, 0);
+  const { page, calls, errors } = await fixturePage(t, (_days, sort) => sort === "reviews" ? [b, a] : [a, c]);
+  await page.goto(fixture + "/analytics");
+  await page.locator("#sort").waitFor();
+  assert.deepEqual(await tableTitles(page), ["SKU A", "SKU C"]);
+  const snapshot = calls.slice();
+  assert.equal(snapshot.length, 4);
+  assert.deepEqual(snapshot.filter(call => call.name === "commerce").map(({ sort, asOf }) => [sort, asOf]).sort(),
+    [["reviews", windowFor(7).to], ["sales", windowFor(7).to]]);
+  const unchanged = ["#period", "#overview .metric", "#bars .chart-bar", "#daily tbody tr", "#ranked tbody tr"];
+  const nodes = await Promise.all(unchanged.map(selector => page.locator(selector).first().elementHandle()));
+  await page.locator("#dashboard").evaluate(dashboard => {
+    window.dashboardVisibility = [];
+    new MutationObserver(events => window.dashboardVisibility.push(...events.map(event => event.attributeName)))
+      .observe(dashboard, { attributes: true, attributeFilter: ["hidden"] });
+  });
+  await page.locator("#sort").selectOption("reviews");
+  assert.deepEqual(await tableTitles(page), ["SKU B", "SKU A"]);
+  await page.locator("#sort").selectOption("sales");
+  assert.deepEqual(await tableTitles(page), ["SKU A", "SKU C"]);
+  for (const [index, node] of nodes.entries()) {
+    assert.ok(await node.evaluate((element, selector) => element === document.querySelector(selector), unchanged[index]));
+  }
+  assert.deepEqual(await page.evaluate(() => window.dashboardVisibility), []);
+  assert.deepEqual(calls, snapshot);
+  assert.deepEqual(errors, []);
+});
+
+test("an unavailable comparison or late previous ranking leaves the current report intact", { timeout: 25000 }, async t => {
+  let finishOldReviews;
+  const oldReviews = new Promise(resolve => { finishOldReviews = resolve; });
+  t.after(() => finishOldReviews());
+  const oldSales = item("Старый период A", 8, 1), oldRating = item("Старый период B", 1, 7);
+  const newSales = item("Текущий период A", 11, 2), newRating = item("Текущий период B", 1, 10);
+  const { page, calls, errors } = await fixturePage(t, async (days, sort) => {
+    if (days === 7) {
+      if (sort === "reviews") {
+        await oldReviews;
+        return [oldRating, oldSales];
+      }
+      return [oldSales, oldRating];
+    }
+    return sort === "reviews" ? null : [newSales, newRating];
+  }, { ignoreAbort: true });
+  const oldResponse = page.waitForResponse(r => r.url().includes("days=7") && r.url().includes("sort=reviews"));
+  await page.goto(fixture + "/analytics");
+  await page.locator("#commerce").getByText(oldSales.title).waitFor();
+  assert.equal(await page.locator("#sort").isVisible(), false);
+  const failed = page.waitForResponse(r => r.url().includes("days=1") && r.url().includes("sort=reviews"));
+  await page.locator("#days").selectOption("1");
+  await page.locator("#commerce").getByText(newSales.title).waitFor();
+  assert.equal((await failed).status(), 503);
+  finishOldReviews();
+  await (await oldResponse).finished();
+  await afterPaint(page);
+  assert.deepEqual(await tableTitles(page), [newSales.title, newRating.title]);
+  assert.equal(await page.locator("#sort").isVisible(), false);
+  assert.equal(await page.locator("#status").textContent(), "");
+  assert.ok(calls.filter(call => call.name === "commerce").every(call => call.asOf === windowFor(call.days).to));
   assert.deepEqual(errors, []);
 });

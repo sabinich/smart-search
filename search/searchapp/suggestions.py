@@ -5,6 +5,7 @@ from math import log1p
 import re
 import unicodedata
 
+from .category_overview import CategoryOverview
 from .inventory_selection import stem
 from .topics import Topic
 from .guidance import is_repeated_input
@@ -207,6 +208,7 @@ class BrowseCatalog:
             if p.category_id in categories:
                 self._add(p.category_id, p.label, categories[p.category_id], p.title_pattern,
                           " ".join((*p.capabilities, *p.examples)))
+        self.overview = CategoryOverview(rows, self.topics)
         for name in self.vendor_sections:
             if name:
                 self.vendor_leads[name.split()[0]].add(name)
@@ -329,7 +331,7 @@ _CAPACITY_SUFFIX = re.compile(r"\s+\d+(?:[.,]\d+)?\s*(?:gb|tb|гб|тб)$")
 _COLOR_CODE = re.compile(r"\b([a-z]{1,10}-\d{3,})([cmyk])\b")
 
 
-def diverse_browse_rows(rows):
+def diverse_browse_rows(rows, *, distinct=False):
     """Defer variants of a named model while keeping every offer reachable."""
     codes = defaultdict(set)
     for row in rows:
@@ -350,4 +352,4 @@ def diverse_browse_rows(rows):
         else:
             first.append(row)
         models.add(model)
-    return first + variants
+    return first if distinct else first + variants

@@ -513,3 +513,30 @@ test("catalog discovery stays separate, rejects unsafe links, and uses only page
   assert.equal(searches.at(-1).discovery_categories, undefined);
   assert.deepEqual(searches.at(-1).filters, explicit);
 });
+
+test("slow catalog request preserves the draft and gives an independent route to the shop", async t => {
+  let attempts = 0;
+  const { page, input } = await storefront(t, (route, endpoint) => {
+    if (endpoint !== "search") return route.fulfill({ json: { suggestions: [] } });
+    attempts++;
+    if (attempts === 1) return;
+    return route.fulfill({ json: { status: "clarify", primary: [], guidance: {
+      question: "На какой системе будет работать программа?", options: [], follow_up: true,
+    } } });
+  });
+  await page.clock.install();
+  const query = "личный ассистент на ПК (не линукс)";
+  await input.fill(query);
+  await Promise.all([page.waitForRequest(origin + "/api/v1/search"), input.press("Enter")]);
+  await page.clock.runFor(3100);
+  const shop = page.getByRole("link", { name: "Открыть каталог Softline" });
+  assert.equal(await shop.getAttribute("href"), "https://store.softline.ru/");
+  await page.clock.runFor(9000);
+  const retry = page.getByRole("button", { name: "Повторить поиск" });
+  await retry.waitFor();
+  assert.equal(await input.inputValue(), query);
+  await retry.click();
+  await page.getByText("На какой системе будет работать программа?").waitFor();
+  assert.equal(await shop.count(), 0);
+  assert.equal(attempts, 2);
+});

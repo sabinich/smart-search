@@ -9,6 +9,7 @@
     day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
   });
   let active;
+  let commerceRankings;
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -37,7 +38,7 @@
     container.replaceChildren(result);
   }
 
-  function render(summary, products, commerce) {
+  function renderSearch(summary, products) {
     get("period").textContent = [summary.period.from, summary.period.to]
       .map(value => timestamp.format(new Date(value))).join(" — ") + " UTC";
     const m = summary.overview;
@@ -71,6 +72,9 @@
     table(get("daily"), ["Дата (UTC)", "Запросы"], days.map(day => [day.date, format(day.searches)]));
     table(get("ranked"), ["Предложение", "Выдано", "Видимые показы", "Переходы", "Интерес к КП", "Связанные оплаты"],
       products.items.map(p => [p.title || p.sku || p.offer_id, ...["served_results", "impressions", "clicks", "quote_requests", "linked_purchases"].map(k => format(p[k]))]));
+  }
+
+  function renderCommerce(commerce) {
     table(get("commerce"), ["Предложение", "Оплаченные заказы", "Продано, шт.", "Выручка", "Средняя оценка", "Число оценок"],
       commerce.items.map(p => {
         const sales = p.sales;
@@ -92,10 +96,17 @@
     return response.json();
   }
 
+  function hasRanking(commerce, sort) {
+    return commerce.items.length > 1 && commerce.items.some(item =>
+      sort === "sales" ? item.sales?.paid_orders > 0 : item.feedback?.rating_count > 0);
+  }
+
   async function load() {
     active?.abort();
     const controller = new AbortController();
     active = controller;
+    commerceRankings = undefined;
+    get("commerce-sort").hidden = true;
     const timeout = setTimeout(() => controller.abort(), 15000);
     const days = get("days").value;
     const sort = get("sort").value;
@@ -103,15 +114,28 @@
     get("status").textContent = "Загружаем отчёт…";
     try {
       const summary = await report("dashboard", { days }, controller.signal);
+      if (active !== controller) return;
       const period = { days, as_of: summary.period.to };
       const [products, commerce] = await Promise.all([
         report("products", period, controller.signal),
         report("commerce", { ...period, sort }, controller.signal),
       ]);
       if (active !== controller) return;
-      render(summary, products, commerce);
+      renderSearch(summary, products);
+      renderCommerce(commerce);
       get("dashboard").hidden = false;
       get("status").textContent = "";
+
+      if (!hasRanking(commerce, sort)) return;
+      const other = sort === "sales" ? "reviews" : "sales";
+      const alternate = await report("commerce", { ...period, sort: other }, controller.signal).catch(() => null);
+      if (active !== controller || controller.signal.aborted || !alternate || !hasRanking(alternate, other)) return;
+      if (alternate.period.from !== summary.period.from || alternate.period.to !== summary.period.to) return;
+      const sameOrder = commerce.items.length === alternate.items.length
+        && commerce.items.every((item, index) => item.offer_id === alternate.items[index].offer_id);
+      if (sameOrder) return;
+      commerceRankings = { [sort]: commerce, [other]: alternate };
+      get("commerce-sort").hidden = false;
     } catch {
       if (active === controller) get("status").textContent = "Не удалось загрузить отчёт. Нажмите «Обновить», чтобы повторить.";
     } finally {
@@ -120,7 +144,10 @@
   }
 
   get("days").addEventListener("change", load);
-  get("sort").addEventListener("change", load);
+  get("sort").addEventListener("change", event => {
+    const commerce = commerceRankings?.[event.target.value];
+    if (commerce) renderCommerce(commerce);
+  });
   get("period-form").addEventListener("submit", event => { event.preventDefault(); load(); });
   load();
 })();
