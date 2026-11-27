@@ -179,3 +179,12 @@ def test_assisted_rewrite_keeps_an_explicit_choice_of_interfaces(connector, acce
 def test_assistance_separates_owned_and_purchased_subjects(source, product, candidate, allowed):
     plan = Plan(action="find", product=product, query=candidate, evidence=[source])
     assert preserves_requirements(source, plan) is allowed
+
+
+def test_rewrite_keeps_workload_qualification():
+    source = "Хочу работать со сложными сценами в Blender на ноутбуке"
+    plan = Plan(action="find", product="ноутбук", query="ноутбук для Blender",
+                evidence=["сложными сценами"])
+    assert not preserves_requirements(source, plan)
+    assert preserves_requirements(source, plan.model_copy(
+        update={"query": "ноутбук для сложных сцен в Blender"}))

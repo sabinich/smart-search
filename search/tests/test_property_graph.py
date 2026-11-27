@@ -61,7 +61,7 @@ def test_planner_intersects_observations_and_cannot_import_a_fact_from_another_o
     from searchapp.property_planner import PropertyPlanner
 
     index = graph()
-    planner = PropertyPlanner("http://localhost")
+    planner = PropertyPlanner("http://127.0.0.1:18197")
 
     def choose(instruction, data, schema, deadline):
         if "categories" in data:
@@ -92,7 +92,7 @@ def test_planner_intersects_observations_and_cannot_import_a_fact_from_another_o
 def test_invalid_cross_condition_fact_reference_falls_back(monkeypatch):
     from searchapp.property_planner import PropertyPlanner
 
-    planner = PropertyPlanner("http://localhost")
+    planner = PropertyPlanner("http://127.0.0.1:18197")
     answers = iter(
         [
             {"category": "probes", "conditions": ["материал", "цвет"]},
@@ -108,7 +108,7 @@ def test_model_must_preserve_direction_and_multiplicity_of_bounds(monkeypatch):
     from time import monotonic
     from searchapp.property_planner import PropertyPlanner
 
-    planner = PropertyPlanner("http://localhost")
+    planner = PropertyPlanner("http://127.0.0.1:18197")
     calls = []
 
     def propose(instruction, data, schema, deadline):
@@ -153,7 +153,7 @@ def test_distinct_lengths_must_be_grounded_in_distinct_fields(monkeypatch):
     docs[0]["attributes"]["Ширина"] = ["20"]
     docs[0]["attribute_units"]["Ширина"] = ["см"]
     index = PropertyGraph(docs, "r1")
-    planner = PropertyPlanner("http://localhost")
+    planner = PropertyPlanner("http://127.0.0.1:18197")
     fields = ["Длина", "Длина"]
 
     def choose(instruction, data, schema, deadline):
@@ -201,3 +201,44 @@ def test_bound_accessory_field_preserves_host_filters_without_adding_screen_spec
     assert captured[0]["hardware_specs"] == []
     assert captured[0]["vendor"] == ["contoso"]
     assert captured[0]["max_price"] == 7000 and captured[0]["available"] is True
+
+
+def test_named_fields_can_search_across_vendors_and_tolerate_purchase_context():
+    index = graph()
+    match = index.match("Подберите щупы для закупки. Материал медь и длина от 70 см. Что есть в наличии?")
+    assert match.named_fields
+    assert match.ids == ("c", "e")
+    assert index.match("Подберите щупы. Материал медь и длина от 70 см для iPhone 16") is None
+    assert index.match("Подберите щупы. Материал медь и длина от 70 см без покрытия") is None
+
+
+def test_standalone_category_plan_has_no_authority_over_hard_requirements(monkeypatch):
+    from searchapp.property_planner import PropertyPlanner
+
+    planner = PropertyPlanner("http://127.0.0.1:18197")
+    index = graph()
+    calls = []
+
+    def choose(instruction, data, schema, deadline):
+        calls.append(data)
+        return {"category": "probes", "conditions": []}
+
+    monkeypatch.setattr(planner, "_ask", choose)
+    found = planner.match(index, "Для проверки цепи нужно приложить контакты к двум выводам")
+    assert found.ids == ("a", "b", "c", "d", "e")
+    assert found.label == "Раздел каталога: Щупы"
+    for query in ("Нужно приложить контакты к двум выводам длиной от 30 см",
+                  "Нужно приложить контакты к двум выводам без отдельного экрана"):
+        assert planner.match(index, query) is None
+    assert len(calls) == 2
+
+
+def test_category_name_inside_field_is_not_a_second_purchase_without_vendor():
+    lead = device("lead", material="медь", length="30", unit="см", color="черный")
+    lead["attributes"]["Тип монитора"] = ["LCD"]
+    screen = device("screen", material="медь", length="30", unit="см", color="черный")
+    screen.update(category_id="monitors", category_name="Мониторы")
+    index = PropertyGraph([lead, screen], "r1")
+    match = index.match("Щупы, если нужны тип монитора LCD и материал медь")
+    assert match is not None and match.ids == ("lead",)
+    assert index.match("Щупы и мониторы, тип монитора LCD и материал медь") is None

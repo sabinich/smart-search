@@ -6,7 +6,10 @@ from time import monotonic
 import json
 import re
 from urllib.error import URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+from .assistance import _RejectRedirect, loopback_origin
 
 from .property_graph import PropertyMatch
 from .property_graph_units import measurement, measurements
@@ -32,7 +35,13 @@ def _choices(indices, cap):
 
 class PropertyPlanner:
     def __init__(self, url, *, model="", timeout=5):
-        self.url, self.model, self.timeout = url, model, timeout
+        endpoint = urlsplit(url)
+        if endpoint.path not in {"", "/", "/v1/chat/completions"} or endpoint.query or endpoint.fragment:
+            raise ValueError("Property planner needs a loopback chat completions endpoint")
+        origin = endpoint._replace(path="").geturl()
+        self.url = loopback_origin(origin) + "/v1/chat/completions"
+        self.model, self.timeout = model, timeout
+        self.opener = build_opener(ProxyHandler({}), _RejectRedirect())
         self.slot = BoundedSemaphore(1)
         self.lock = Lock()
         self.cache = OrderedDict()
@@ -61,7 +70,7 @@ class PropertyPlanner:
         if self.model:
             body["model"] = self.model
         req = Request(self.url, json.dumps(body).encode(), {"Content-Type": "application/json"})
-        with urlopen(req, timeout=left) as response:
+        with self.opener.open(req, timeout=left) as response:
             result = json.loads(response.read(96000))
         return json.loads(result["choices"][0]["message"]["content"])
 
@@ -71,7 +80,7 @@ class PropertyPlanner:
         if _unsupported_operator(query):
             return None
         brands = graph.named_brands(query)
-        if len(brands) != 1:
+        if len(brands) > 1:
             return None
         key = graph.revision, query
         with self.lock:
@@ -81,7 +90,7 @@ class PropertyPlanner:
         if not self.slot.acquire(blocking=False):
             return None
         try:
-            result = self._plan(graph, query, brands.pop(), monotonic() + self.timeout)
+            result = self._plan(graph, query, next(iter(brands), None), monotonic() + self.timeout)
             with self.lock:
                 self.cache[key] = result
                 if len(self.cache) > 256:
@@ -96,13 +105,15 @@ class PropertyPlanner:
         return None
 
     def _plan(self, graph, query, brand, deadline):
-        cats = {cid: name for cid, name in graph.category_names.items() if (brand, cid) in graph.groups}
+        cats = {cid: name for cid, name in graph.category_names.items() if graph.members(brand, cid)}
         if not cats:
             return None
         category_plan = self._ask(
             "Выбери раздел именно покупаемого устройства. Если бренд относится к другому устройству или "
             "запрос неоднозначен, выбери пустой раздел. Перечисли отдельно ВСЕ обязательные свойства, кроме бренда "
-            "и самого названия категории. Сохрани направление, отрицания, единицы и числовые границы.",
+            "и самого названия категории. Сохрани направление, отрицания, единицы и числовые границы. "
+            "Если описано лишь назначение, которое однозначно определяет тип товара, условий может не быть. "
+            "Если нужен товар, которого нет в списке, либо выбрать тип для задачи можно только гаданием, верни пустой раздел.",
             {"query": query, "vendor": brand, "categories": cats},
             _object(
                 {
@@ -117,8 +128,14 @@ class PropertyPlanner:
             deadline,
         )
         cid, conditions = category_plan["category"], category_plan["conditions"]
-        if cid not in cats or not isinstance(conditions, list) or not 2 <= len(conditions) <= 8:
+        if cid not in cats or not isinstance(conditions, list) or len(conditions) > 8:
             return None
+        if not conditions:
+            # Category-only plans must not stand in for specification or compatibility checks.
+            if brand or re.search(r"\d|\b(?:совместим\w*|обязательн\w*|только)\b", text_key(query)):
+                return None
+            return PropertyMatch(cid, None, tuple(sorted(row[0] for row in graph.members(None, cid))),
+                                 (), graph.revision, named_fields=True, category_name=cats[cid])
         if not all(isinstance(c, str) and 0 < len(c) <= 210 for c in conditions):
             return None
 
@@ -126,7 +143,8 @@ class PropertyPlanner:
         # on the card cannot repair an omitted or reversed requirement.
         raw_bounds = _bound_keys(query)
         parsed_bounds = sum((_bound_keys(c) for c in conditions), Counter())
-        if parsed_bounds != raw_bounds:
+        numbers = lambda text: Counter(re.findall(r"\d+(?:[.,]\d+)?", text_key(text)))
+        if parsed_bounds != raw_bounds or sum((numbers(c) for c in conditions), Counter()) != numbers(query):
             return None
         # An identical bound on width and height needs the explicit field reader.
         if any(count > 1 for count in raw_bounds.values()):
@@ -212,7 +230,7 @@ class PropertyPlanner:
             return None
         proof = {oid: tuple(dict.fromkeys(w[oid] for w in witnesses)) for oid in common}
         labels = tuple(dict.fromkeys(k for facts in proof.values() for k, _ in facts))
-        return PropertyMatch(cid, brand, tuple(sorted(proof)), labels, graph.revision, proof)
+        return PropertyMatch(cid, brand, tuple(sorted(proof)), labels, graph.revision, proof, named_fields=True)
 
 
 def _bound_keys(text):

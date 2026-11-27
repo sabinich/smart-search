@@ -19,6 +19,7 @@ from .normalize import interpret, structured_code, text_key, tokens
 from .offer_facts import interface_terms
 from .offer_retrieval import offer_demand
 from .task_match import task_frames
+from .workload_selection import workload_constraints
 
 ShortText = Annotated[str, Field(max_length=160)]
 _Number = re.compile(r"(?<!\w)\d+(?:[.,]\d+)?(?!\w)")
@@ -219,6 +220,8 @@ def preserves_requirements(original, plan):
     # The request clause omits already-owned equipment. An explicit brand choice can precede it.
     literals = set(_LatinTerms.findall(requested_spec_text(source))) | set(_QualifiedName.findall(source))
     if not literals <= set(_LatinTerms.findall(target)):
+        return False
+    if workload_constraints(source) != workload_constraints(target):
         return False
     if not _preserves_purchase_roles(source, target, plan.product):
         return False
