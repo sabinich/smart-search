@@ -16,7 +16,7 @@ standby="softline-standby-${rev:0:12}"
 basefile="$release/preview-service.yml"
 conf=nginx/nginx.conf
 (cd "$update" && printf '%s  %s\n' "$sha" source.tar.gz | sha256sum -c -)
-if [[ -f "$update/complete" ]] && grep -Fqx "    image: $tag" "$basefile"; then exit 0; fi
+if [[ "${3:-}" != "--refresh" && -f "$update/complete" ]] && grep -Fqx "    image: $tag" "$basefile"; then exit 0; fi
 if grep -q "server softline-preview:8955;" "$conf" && ! grep -q 'server softline-standby-' "$conf"; then :; else
     echo 'Root has changed. Read the current infrastructure journal before switching.' >&2; exit 1
 fi
@@ -93,7 +93,7 @@ switch_proxy "$slot/before.nginx" "$slot/standby.nginx"
 health
 cmp -s "$basefile" "$slot/before.service.yml"
 cp "$slot/candidate.yml" "$basefile"
-docker compose up -d --no-deps softline-preview
+docker compose up -d --no-deps --force-recreate softline-preview
 ready "$(docker compose ps -q softline-preview)"
 switch_proxy "$slot/standby.nginx" "$slot/before.nginx"
 health

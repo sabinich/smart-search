@@ -23,7 +23,7 @@ bash deploy/forge/package.sh ../runtime .local/model/e5-small softline-local-pg 
 | Витрина | `https://forge.sabini.ch/`, ввести «астра линукс» и раскрыть варианты |
 | Индекс и API | `/health/ready`, документация API по `/docs` |
 | Помощник | `/assistant/` и компонент на главной |
-| Панель | `/analytics`. Ключ для уполномоченного аналитика хранится в `secrets/analytics` внутри каталога выпуска |
+| Панель | `/analytics`. Публичная сводка открывается автоматически после обновления витрины. Для деталей существует `/analytics/private`. Ключ для уполномоченного аналитика хранится в `secrets/analytics` внутри каталога выпуска |
 | Состояние | В `/opt/forge-infra/` выполнить `docker compose ps softline-preview` и `docker compose logs --tail=50 softline-preview` |
 
 Проверенная конфигурация перед переключением сохраняется в `nginx.rollback.conf` внутри выпуска. При откате сравните текущий конфиг с применённым кандидатом, чтобы сохранить более поздние правки. Восстановите содержимое через запись в существующий файл `nginx/nginx.conf`, проверьте `docker compose exec -T nginx nginx -t` и выполните `docker compose exec -T nginx nginx -s reload`. Проверьте главную и помощника, затем снимите маркер `active` и запишите результат в журнал. Поиск и его базу можно оставить для диагностики.
