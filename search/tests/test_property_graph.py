@@ -54,6 +54,26 @@ def test_other_conditions_and_disjunction_are_preserved():
         assert index.match(query) is None
 
 
+def test_recovers_scoped_field_and_value_with_units_and_compound_constraints_intact():
+    index = graph()
+    matched = index.match("Нужны шупы Contoso. Условия: Матреиал медь и Цвет чёрынй и Длина 100 см")
+    assert matched.ids == ("c",)
+    assert matched.labels == ("Материал", "Цвет", "Длина")
+    assert index.match("Щупы Contoso, материал медь и длина 900 см").ids == ()
+    assert index.match("Щупы Contoso, материал медь и длина 100").ids == ()
+    for query in ("Щупы Contoso материал неизвестный и цвет черный",
+                  "Щупы Contoso не матреиал медь и цвет чёрынй"):
+        assert index.match(query) is None
+
+
+def test_protocol_is_a_literal_constraint_not_a_spelling_hint():
+    gateway = device("secure", material="сталь", length="80", unit="см", color="белый")
+    gateway.update(category_name="Шлюзы", attributes={"Протокол": ["HTTPS"], "Цвет": ["Белый"]})
+    index = PropertyGraph([gateway], "snapshot-1")
+    assert index.match("Шлюзы Contoso, протокол HTTPS и цвет белый").ids == ("secure",)
+    assert index.match("Шлюзы Contoso, протокол HTTP и цвет белый").ids == ()
+
+
 def test_planner_intersects_observations_and_cannot_import_a_fact_from_another_offer(
     monkeypatch,
 ):

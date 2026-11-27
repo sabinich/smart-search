@@ -11,7 +11,8 @@ from psycopg.errors import QueryCanceled
 
 from .analogs import analogous_offers
 from .catalog_addons import catalog_addons
-from .catalog_intent import catalogue_topics, focused_terms, requested_text
+from .catalog_intent import catalogue_topics, focused_terms, requested_text, requests_software
+from .family_identity import conflicting_purchases, identity_releases
 from .encoder import vector_literal
 from .graph import recommend, recommend_bought_together
 from .guidance import dead_end_guidance, is_repeated_input, is_unspecified_product_request
@@ -773,7 +774,7 @@ def _recover(conn, query, intent, params, filters, *, missing, deadline):
         if term in seen:
             continue
         seen.add(term)
-        repaired["term"] = term
+        repaired = _with_layout(conn, repaired, term)
         rows = conn.execute(_LEXICAL, repaired).fetchall()
         best = _matching_names(rows, _product_term(term, repaired)) or _version_candidates(conn, repaired)
         if best:
@@ -867,7 +868,7 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
               "topic_title": "",
               "releases": list(dict.fromkeys(RELEASE.findall(intent.literal)))[:3] if query_kind != "hardware" else [],
               "context_pattern": "",
-              "title_anchors": [], "preferred_prefix": "microsoft 365 для семьи" if intent.literal == "365" else None,
+              "title_anchors": [], "license_counts": [], "preferred_prefix": "microsoft 365 для семьи" if intent.literal == "365" else None,
               "code": intent.exact_code, "numeric_code": bool(intent.exact_code and len(intent.exact_code) >= 6 and intent.exact_code.isdigit()),
               "cap": LANE_SIZE}
     params.update(spec_args)
@@ -876,7 +877,6 @@ def search_parameters(conn, intent, resolved, *, equipment_request=None, invento
     if re.search(r"\bwindows\s+server\b", term):
         params["title_anchors"] = [word for word in tokens(term) if word.isdigit() or word in
                                    {"windows", "server", "datacenter", "standard", "essential", "essentials"}]
-    params["layout_term"] = _layout_term(conn, term)
     return params
 
 
@@ -987,8 +987,18 @@ def _inventory_guidance(conn, query, selected, selector, revision, params, filte
 
 def named_family_parameters(conn, intent, resolved, inventory, family, *, fixed_license=False):
     params = search_parameters(conn, replace(intent, kind="software"), resolved, inventory=inventory)
+    releases = list(identity_releases(intent.literal, family.identity))
+    if family.release and family.release not in releases:
+        releases.append(family.release)
     params.update(family_docs=list(family.docs), kind="software", equipment=None,
-                  title_anchors=list(family.qualifiers), releases=[])
+                  title_anchors=list(family.qualifiers), releases=releases)
+    counts = dict((unit, amount) for amount, unit in family.counts)
+    if "user" in counts:
+        params["min_seats"] = max(params["min_seats"] or 0, counts["user"])
+    license_counts = {"device": r"(?:пк\M|компьютер[[:alpha:]]*|устройств[[:alpha:]]*)",
+                      "projector": r"проектор[[:alpha:]]*"}
+    params["license_counts"] = [rf"\m{counts[unit]}[- ]?{pattern}" for unit, pattern in license_counts.items()
+                                if unit in counts]
     constraints = {}
     if family.duration:
         constraints["duration"] = [family.duration]
@@ -1171,6 +1181,10 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
         purchase = requested_text(task_frames(intent.literal).goal)
         if typed_purchase_topic(purchase) and requested_values(purchase) and interpret(purchase).kind != "software":
             intent = replace(intent, kind="hardware")
+    if (intent.kind != "software" and not intent.explicit_code and "kind" not in filters
+            and requests_software(intent.literal)
+            and not typed_purchase_topic(requested_text(intent.literal), exact=True)):
+        intent = replace(intent, kind="software")
     intent, procurement = prepare_intent(conn, intent)
     if procurement.get("unknown_supplier"):
         result.update(reason="no_named_offer", route="clarify")
@@ -1184,13 +1198,22 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             intent = replace(intent, exact_code=embedded, explicit_code=True,
                              kind=resolved.get("kind"), equipment_only=False)
     names = getattr(offer_index, "family_names", None)
-    family = names.match(query) if names and not intent.explicit_code and resolved.get("kind") != "hardware" else None
+    family, repaired_name = None, None
+    if names and not intent.explicit_code and not structured_code(intent.exact_code) and resolved.get("kind") != "hardware":
+        family = names.match(query)
+        if family is None and (repair := names.recover(query)):
+            repaired_name, family = repair
     if family:
+        if conflicting_purchases(query, family):
+            result.update(status="clarify", reason="conflicting_constraints", route="clarify")
+            return finish()
         params = named_family_parameters(conn, intent, resolved, inventory, family, fixed_license="license_type" in filters)
         rows = conn.execute(_NAMED_FAMILIES, params).fetchall()
         result["primary"] = _primary_page(result, rows, limit, "Семейство и условия лицензии из каталога")
         if rows:
             result.update(status="ok", reason="catalog_match", route="catalog_title", facets=_facet_values(result["primary"]))
+            if repaired_name:
+                result["correction"] = {"query": repaired_name, "label": repaired_name}
             family_counts(conn, result["primary"], params)
             add_supplements(conn, result, filters, intent.literal)
         else:
@@ -1502,7 +1525,7 @@ def _search_pass(conn, query, filters, limit, mode, semantic, settings, *, inven
             params["title_anchors"] = list(dict.fromkeys(tokens(lexical_term)))
         protected_titles = bool(lexical)
         if not protected_titles:
-            lexical = conn.execute(_LEXICAL, params).fetchall()
+            lexical = conn.execute(_LEXICAL, _with_layout(conn, params, params["term"])).fetchall()
         if not protected_titles and not exact_like and not params["releases"]:
             direct = _matching_names(lexical[:3], lexical_term)
             if topics and not direct and not named_product and not catalog_name:

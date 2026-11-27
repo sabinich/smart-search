@@ -11,8 +11,11 @@ from .topics import Topic
 
 
 _WORD = re.compile(r"[а-яa-z0-9]+")
+_CLASS_QUERY = re.compile(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}")
 _OS = re.compile(r"операционные системы\b")
 _BASE = ("полная версия", "базовая", "full", "подписка", "oem", "дистрибутив")
+_GENERIC_HEADS = re.compile(r"^(?:аксессуар|систем|устройств|оборудован|комплект|расходн|проч|набор|товар|материал|средств)")
+_ADJECTIVE = re.compile(r"(?:ые|ие|ой|ый|ий|ая|ое)$")
 
 
 def _words(text):
@@ -128,10 +131,14 @@ class CategoryOverview:
                 item = (cid, name, kind, _prefix(part))
                 self.entries[words].add(item)
                 modifiers = _WORD.findall(part)[:-1]
-                if all(w.isascii() or re.search(r"(?:ые|ие|ой|ый|ий|ая|ое)$", w) for w in modifiers):
+                if all(w.isascii() or _ADJECTIVE.search(w) for w in modifiers):
                     self.entries[words[-1:]].add(item)
                 for abbreviation in re.findall(r"\(([A-Za-zА-ЯЁ]{2,6})\)", name):
                     self.entries[_words(abbreviation)].add(item)
+            label = text_key(name).split("(")[0].strip()
+            full, short = _words(label), _words(head)
+            if " для " in label and 2 <= len(full) <= 4 and short and _CLASS_QUERY.fullmatch(label):
+                self.entries[full].add((cid, name, kind, _prefix(head)))
         names = {cid: name for cid, name, _ in categories}
         for topic in topics.values():
             label = _words(topic.label)
@@ -140,6 +147,18 @@ class CategoryOverview:
 
         self.keywords = {words[0]: alias_key(words[0]) for words in self.entries
                          if len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4}
+        self.folded = defaultdict(set)
+        self.class_neighbors = defaultdict(set)
+        for words, choices in self.entries.items():
+            if len(words) > 1 or all(len(word) >= 5 for word in words):
+                surfaces = {words}
+                surfaces.update(tuple(_WORD.findall(text_key(name))) for _, name, _, _ in choices
+                                if _words(name) == words)
+                for surface in surfaces:
+                    self.folded[alias_key(" ".join(surface))].add(words)
+                    for i, word in enumerate(surface):
+                        if len(word) >= 4 and word.isalpha():
+                            self.class_neighbors[i, surface[:i], surface[i+1:]].add((word, words))
 
     def _recover_keyword(self, word):
         folded = alias_key(word)
@@ -164,11 +183,32 @@ class CategoryOverview:
                 return nearby[0], True
         return None, False
 
+    def _recover_class(self, literal, words):
+        options = {_words(proposal.query) for proposal in layout_candidates(literal)
+                   if _CLASS_QUERY.fullmatch(text_key(proposal.query))}
+        surface = tuple(_WORD.findall(literal)) if words else ()
+        if 2 <= len(surface) <= 4:
+            for i, word in enumerate(surface):
+                options.update(_words(" ".join((*surface[:i], suggestion.query, *surface[i+1:])))
+                               for suggestion in layout_candidates(word))
+        folded = alias_key(literal)
+        if len(folded) >= 6 and _CLASS_QUERY.fullmatch(literal):
+            options.update(self.folded.get(folded, ()))
+            options.update(self.folded.get(alias_key(" ".join(words)), ()))
+        if 2 <= len(surface) <= 4:
+            for form in {surface, words}:
+                for i, word in enumerate(form):
+                    if len(word) >= 3 and word.isalpha():
+                        nearby = self.class_neighbors.get((i, form[:i], form[i+1:]), ())
+                        options.update(canonical for expected, canonical in nearby if one_edit(word, expected))
+        matches = options.intersection(self.entries)
+        return next(iter(matches)) if len(matches) == 1 else None
+
     def match(self, query):
         literal = text_key(query).strip(" .!?")
-        if not re.fullmatch(r"[а-яa-z0-9]+(?:[- ][а-яa-z0-9]+){0,3}", literal):
+        if not literal or len(literal) > 72 or re.search(r"\b(?:не|без|или|либо)\b", literal):
             return None
-        words = _words(literal)
+        words = _words(literal) if _CLASS_QUERY.fullmatch(literal) else ()
         choices = self.entries.get(words)
         spelling = None
         if not choices and len(words) == 1 and words[0].isalpha() and len(words[0]) >= 4:
@@ -182,13 +222,29 @@ class CategoryOverview:
                         (name for _, name, _, _ in choices), key=lambda name: (len(name), name)
                     ).lower()
                     spelling = literal, label
+        if not choices and (recovered_class := self._recover_class(literal, words)):
+            words = recovered_class
+            choices = self.entries[words]
+            labels = [name for _, name, _, _ in choices if _words(name) == words]
+            if labels:
+                label = min(labels, key=lambda name: (len(name), name))
+            else:
+                label = " ".join(words)
+                if len(words) == 1 and label.isascii():
+                    label = label.capitalize()
+            spelling = literal, label
         if not choices or len({row[2] for row in choices}) != 1:
             return None
         kind = next(iter(choices))[2]
         ids = tuple(sorted({cid for cid, _, _, _ in choices}))
         sections = "|".join(sorted({re.escape(text_key(name)) for _, name, _, _ in choices}))
-        patterns = "|".join(sorted({p for _, _, _, p in choices}))
-        return Overview(literal, "^(?:" + sections + ")$", re.compile(""), "(?:" + patterns + ")", kind,
-                        ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else (),
-                        kind == "hardware" and len(ids) == 1 and all(_words(name) == words for _, name, _, _ in choices),
-                        spelling)
+        exact_section = kind == "hardware" and len(ids) == 1 and all(_words(name) == words for _, name, _, _ in choices)
+        patterns = {p for _, _, _, p in choices}
+        if exact_section and len(words) > 1:
+            label = next(iter(choices))[1]
+            head, *modifiers = _WORD.findall(text_key(label))
+            if (len(head) >= 4 and not _GENERIC_HEADS.search(head) and not _ADJECTIVE.search(head)
+                    and all(modifier.isascii() or _ADJECTIVE.search(modifier) for modifier in modifiers)):
+                patterns.add(_prefix(head))
+        return Overview(literal, "^(?:" + sections + ")$", re.compile(""), "(?:" + "|".join(sorted(patterns)) + ")", kind,
+                        ids[0] if len(ids) == 1 else None, ids, _BASE if kind == "software" else (), exact_section, spelling)

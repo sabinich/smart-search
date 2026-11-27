@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>Аналитика поиска — Softline</title>
   <link rel="stylesheet" href="../static/site.css">
   <script defer src="../static/analytics.js"></script>
@@ -20,7 +21,7 @@
   <main class="shell analytics-main">
     <div class="page-heading">
       <h1>Аналитика поиска</h1>
-      <p>Запросы, действия с выдачей и заказы, связанные с поиском.</p>
+      <p>Качество выдачи, взаимодействие с карточками и связанные оплаты.</p>
     </div>
     <form id="dashboard-form" class="dashboard-toolbar" aria-label="Параметры отчёта">
       <div class="field token-field">
@@ -36,45 +37,63 @@
           <option value="90">90 дней</option>
         </select>
       </div>
-      <div id="route-field" class="field" hidden>
+      <div id="route-field" class="field">
         <label for="route">Маршрут поиска</label>
         <select id="route"><option value="">Все маршруты</option></select>
+      </div>
+      <div class="field">
+        <label for="filter-use">Фильтры поиска</label>
+        <select id="filter-use">
+          <option value="">Все запросы</option>
+          <option value="with_filters">С фильтрами</option>
+          <option value="without_filters">Без фильтров</option>
+        </select>
       </div>
       <label class="comparison-toggle">
         <input id="compare" type="checkbox" name="compare" value="previous">
         <span>Сравнить периоды</span>
       </label>
-      <button class="action" type="submit">Загрузить отчёт</button>
+      <div class="report-actions">
+        <button class="action" type="submit">Загрузить отчёт</button>
+        <button id="close-report" class="secondary-action" type="button" hidden>Закрыть отчёт</button>
+      </div>
     </form>
     <p id="dashboard-status" class="dashboard-status" role="status" aria-atomic="true"></p>
     <section id="dashboard" aria-label="Отчёт по поиску" hidden>
       <section id="overview-panel" class="report-overview" aria-labelledby="overview-heading">
         <div class="report-heading">
-          <h2 id="overview-heading">Сводка</h2>
+          <h2 id="overview-heading" tabindex="-1">Сводка по поиску</h2>
           <div class="report-dates">
             <p id="report-period" class="report-context"></p>
             <p id="comparison-period" class="report-context" hidden></p>
           </div>
         </div>
+        <p class="report-source">Источники данных — запросы к API каталога, события виджета и статусы связанных заказов.</p>
+        <p id="freshness" class="report-context freshness"></p>
         <dl id="overview" class="metrics"></dl>
         <p id="report-empty" class="empty-data" hidden>За выбранный период поисковых запросов не было.</p>
       </section>
       <nav class="report-nav" aria-label="Разделы отчёта">
         <a href="#journey">Путь запроса</a>
         <a href="#diagnostics">Диагностика</a>
-        <a href="#products-panel">Популярность предложений</a>
+        <a href="#placement-panel">Карточки и допродажи</a>
         <a href="#commerce-panel">Продажи и отзывы</a>
         <a href="#orders-panel">Оплаченные заказы</a>
       </nav>
       <div id="journey" class="report-columns report-journey">
         <section class="panel funnel-panel" aria-labelledby="funnel-heading">
-          <h2 id="funnel-heading">Путь запроса</h2>
-          <p class="section-note">Доля от всех запросов в отчёте. События на каждом этапе учитываются отдельно.</p>
-          <div id="funnel"></div>
+          <h2 id="funnel-heading">Где теряется взаимодействие</h2>
+          <p class="section-note">Каждый запрос попадает в одну группу по наблюдаемым событиям.</p>
+          <div id="search-losses"></div>
+          <details class="data-disclosure">
+            <summary>Все этапы, интерес к КП и оплаты</summary>
+            <p class="section-note">Каждый этап считается независимо. Знаменатель — все запросы из отчёта.</p>
+            <div id="funnel"></div>
+          </details>
         </section>
         <section class="panel chart-panel" aria-labelledby="chart-heading">
           <div class="panel-heading">
-            <h2 id="chart-heading">Динамика и сравнение</h2>
+            <h2 id="chart-heading">Динамика и разрезы</h2>
             <div class="panel-controls">
               <div class="field">
                 <label for="chart">Показатель</label>
@@ -97,7 +116,18 @@
         <h2 id="diagnostics-heading">Диагностика поиска</h2>
         <div class="report-columns">
           <section class="panel" aria-labelledby="reasons-heading">
-            <h3 id="reasons-heading">Причины неуспешных запросов</h3>
+            <div class="panel-heading">
+              <h3 id="reasons-heading">Причины по данным поиска</h3>
+              <label class="field">Исход
+                <select id="reason-status">
+                  <option value="">Все проблемы</option>
+                  <option value="no_match">Без совпадений</option>
+                  <option value="clarify">Нужно уточнение</option>
+                  <option value="error">Ошибки</option>
+                </select>
+              </label>
+            </div>
+            <p id="reason-scope" class="section-note"></p>
             <div id="reasons"></div>
             <details id="terms-panel" class="data-disclosure" hidden>
               <summary>Термины проблемных запросов</summary>
@@ -119,13 +149,23 @@
           </section>
         </div>
       </section>
+      <section id="placement-panel" class="panel report-section" aria-labelledby="placement-heading">
+        <h2 id="placement-heading">Карточки и допродажи</h2>
+        <p class="section-note">Выберите группу, чтобы увидеть её предложения. Оплаты привязаны к конкретной позиции в выдаче.</p>
+        <p id="placement-scroll-hint" class="table-hint" hidden>Прокрутите таблицу вправо, чтобы увидеть остальные показатели.</p>
+        <div id="placement-groups"></div>
+      </section>
       <section id="products-panel" class="panel report-section" aria-labelledby="products-heading">
         <div class="panel-heading">
           <div>
-            <h2 id="products-heading">Популярность и эффективность предложений</h2>
-            <p class="section-note">Оценок работы поиска нет. Отзывы о товарах доступны в разделе «Продажи и отзывы».</p>
+            <h2 id="products-heading" tabindex="-1">Предложения в выдаче</h2>
+            <p class="section-note">Откройте предложение, чтобы проверить события и связанные оплаты.</p>
           </div>
           <div class="panel-controls">
+            <div class="field" id="product-group-field" hidden>
+              <label for="product-group">Группа карточек</label>
+              <select id="product-group"><option value="">Все группы</option></select>
+            </div>
             <div class="field" id="product-view-field" hidden>
               <label for="product-view">Разрез предложений</label>
               <select id="product-view">
@@ -156,11 +196,36 @@
         <div id="products"></div>
         <button id="products-more" class="secondary-action" type="button" aria-controls="products" aria-expanded="false" hidden>Показать все предложения</button>
       </section>
+      <section id="placement-detail" class="panel report-section" aria-labelledby="placement-detail-heading" hidden>
+        <div class="panel-heading">
+          <div>
+            <h2 id="placement-detail-heading" tabindex="-1">События предложения</h2>
+            <p id="placement-context" class="section-note"></p>
+          </div>
+          <button id="close-placement" class="secondary-action" type="button">Закрыть детализацию</button>
+        </div>
+        <div class="detail-controls">
+          <label class="field">Этап
+            <select id="placement-stage">
+              <option value="served_result">Выдача</option>
+              <option value="impression">Видимый показ</option>
+              <option value="click">Переход</option>
+              <option value="quote">Интерес к КП</option>
+              <option value="paid">Связанная оплата</option>
+            </select>
+          </label>
+          <button id="reload-placement" class="secondary-action" type="button">Обновить события</button>
+          <button id="placement-commerce" class="secondary-action" type="button">Продажи и отзывы по товару</button>
+        </div>
+        <p id="placement-status" class="section-note" role="status" aria-atomic="true"></p>
+        <div id="placement-rows"></div>
+        <button id="placement-more" class="secondary-action" type="button" hidden>Ещё события</button>
+      </section>
       <section id="commerce-panel" class="panel report-section" aria-labelledby="commerce-heading">
         <div class="panel-heading">
           <div>
-            <h2 id="commerce-heading">Продажи и отзывы по товарам</h2>
-            <p class="section-note">Данные магазина за период отчёта. Фильтр маршрута поиска здесь не применяется.</p>
+            <h2 id="commerce-heading" tabindex="-1">Продажи и отзывы по товарам</h2>
+            <p class="section-note">Данные магазина за период отчёта. Учитывается весь магазин, включая продажи вне поиска. Фильтры поиска здесь не применяются.</p>
           </div>
           <form id="commerce-filter" class="panel-controls" aria-label="Фильтр продаж и отзывов">
             <div class="field">

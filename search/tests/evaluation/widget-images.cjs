@@ -60,6 +60,9 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
       events.push(request.postDataJSON());
       return route.fulfill({ status: 200 });
     }
+    if (url.origin === app && url.pathname === "/api/v1/analytics/exits") {
+      return route.fulfill({ status: 200 });
+    }
     if (request.resourceType() === "image") {
       imageRequests.push({ url: request.url(), referer: request.headers().referer });
       await imagesReady;
@@ -91,6 +94,8 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   const basket = page.locator('[data-group="bought_together"]');
 
   await page.goto(app);
+  const firstImpression = page.waitForResponse(response => response.url() === `${app}/api/v1/events`
+    && response.request().postDataJSON().event_type === "impression");
   await search("каталог");
   assert.equal(await page.locator(".slw-card img").count(), 2);
   assert.equal(await card("ссылка-на-фото").getByRole("link").count(), 0);
@@ -115,6 +120,16 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   assert.ok(imageRequests.every(({ referer }) => referer === undefined));
 
   await page.getByRole("heading", { name: /Дополнения 1/ }).waitFor();
+  async function exit(beacon = page.waitForRequest(`${app}/api/v1/analytics/exits`)) {
+    await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+    return (await beacon).postDataJSON();
+  }
+  await firstImpression;
+  const passiveExit = await exit();
+  assert.equal(passiveExit.engaged, false);
+  assert.equal(passiveExit.search_id, receipt);
+  await search("каталог");
+
   await basket.getByRole("heading", { name: /Покупают вместе 2/ }).waitFor();
   await page.getByRole("heading", { name: "Подходящие предложения 9", exact: true }).waitFor();
   await page.evaluate(() => document.addEventListener("softline:selection", (event) => {
@@ -122,6 +137,7 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
   }));
   const second = card("из-корзины-2");
   const selection = { search_id: receipt, result_group: "bought_together", position: 2, offer_id: "из-корзины-2" };
+  const engagedBeacon = page.waitForRequest(`${app}/api/v1/analytics/exits`);
   const [popup] = await Promise.all([
     page.waitForEvent("popup"), second.locator("a.slw-product-link").tap(),
   ]);
@@ -142,6 +158,11 @@ test("catalog thumbnails and paid basket placements in Chromium", async (t) => {
     assert.match(event_id, /^[0-9a-f-]{36}$/i);
     assert.deepEqual(detail, { ...selection, event_type });
   }
+
+  const engagedExit = await exit(engagedBeacon);
+  assert.equal(engagedExit.engaged, true);
+  assert.equal(engagedExit.session_id, passiveExit.session_id);
+  assert.notEqual(engagedExit.exit_id, passiveExit.exit_id);
 
   await search("без покупок");
   assert.equal(await basket.count(), 0);

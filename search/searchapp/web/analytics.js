@@ -6,6 +6,13 @@
   const token = get("token");
   const days = get("days");
   const route = get("route");
+  const filterUse = get("filter-use");
+  const closeReport = get("close-report");
+  const reasonStatus = get("reason-status");
+  const productGroup = get("product-group");
+  const placementDetail = get("placement-detail");
+  const placementStage = get("placement-stage");
+  const placementMore = get("placement-more");
   const compare = get("compare");
   const status = get("dashboard-status");
   const dashboard = get("dashboard");
@@ -29,7 +36,9 @@
   const decimal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 });
   const percentage = new Intl.NumberFormat("ru-RU", { style: "percent", maximumFractionDigits: 1 });
   const dateFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
-  const timeFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+  const timeFormat = new Intl.DateTimeFormat("ru-RU", {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC",
+  });
   const ratioKeys = new Set(["no_match_rate", "ctr", "impression_coverage", "search_ctr", "quote_search_rate", "paid_search_rate"]);
   const metrics = {
     searches: "Запросы",
@@ -100,6 +109,10 @@
     timeout: "Превышено время ожидания",
     technical_error: "Техническая ошибка",
     unspecified: "Причина не указана",
+    other: "Другая причина",
+    empty_query: "Пустой запрос", invalid_filters: "Недопустимые фильтры",
+    ambiguous_recovery: "Несколько вариантов уточнения",
+    semantic_unavailable: "Семантический поиск недоступен",
   };
   const stages = {
     search: "Отправили запрос",
@@ -117,6 +130,7 @@
     primary: "Подходящие предложения", alternatives: "Альтернативы", complements: "Дополнения",
     variants: "Варианты лицензии", bought_together: "Покупали вместе",
   };
+  const filterLabels = { with_filters: "С фильтрами", without_filters: "Без фильтров" };
   const paymentLabels = { paid: "Оплачен", completed: "Завершён после оплаты" };
   const warningLabels = {
     no_baseline: "Нет данных базового периода для сравнения.",
@@ -128,6 +142,13 @@
   };
 
   let activeRequest;
+  let placementRequest;
+  let selectedPlacement;
+  let placementOrigin;
+  let placementRows = [];
+  let nextPlacementOffset;
+  let reasonRows = [];
+  let activeOverview;
   let orderRequest;
   let productRequest;
   let commerceRequest;
@@ -234,9 +255,7 @@
   }
 
   function reportDates(period) {
-    const from = typeof period?.from === "string" ? day(period.from.slice(0, 10)) : "";
-    const to = typeof period?.to === "string" ? day(period.to.slice(0, 10)) : "";
-    return from && to ? [from, ...(from === to ? [] : [to])].join(" — ") + " (UTC)" : "";
+    return period?.from && period?.to ? timestamp(period.from, false) + " — " + timestamp(period.to) : "";
   }
 
   function overviewDenominators(data) {
@@ -252,7 +271,15 @@
     const list = get("overview");
     list.replaceChildren();
     const routeName = period?.route ? label(routeLabels, period.route) : "Все маршруты";
-    get("report-period").textContent = [reportDates(period), routeName].filter(Boolean).join(" · ");
+    const filterName = filterLabels[period?.filter_use] ?? "Все запросы";
+    get("report-period").textContent = [reportDates(period), routeName, filterName].filter(Boolean).join(" · ");
+    const latest = Date.parse(data.latest_search_at);
+    const stale = Date.parse(period?.to) - latest >= 86400000;
+    const freshness = get("freshness");
+    freshness.toggleAttribute("data-stale", stale);
+    freshness.textContent = Number.isFinite(latest)
+      ? "Последний запрос в выборке " + timestamp(data.latest_search_at) + (stale ? " · Более суток до конца периода" : "")
+      : "";
     const earlier = compareRequested ? comparison?.overview : undefined;
     const comparisonPeriod = get("comparison-period");
     comparisonPeriod.hidden = !compareRequested;
@@ -262,7 +289,7 @@
     const denominators = overviewDenominators(data);
     const earlierDenominators = earlier ? overviewDenominators(earlier) : {};
     const metricsToShow = [
-      ["searches", "Запросы", numeric(data.searches) === 0 ? "За выбранный период" : "Все отправленные запросы"],
+      ["searches", "Запросы", "Зарегистрированные запросы"],
       ["no_match_rate", "Без совпадений", denominators.no_match_rate],
       ["ctr", "Показы с переходом", denominators.ctr],
       ["p95_ms", "Задержка p95", "95% запросов обработано за это время или быстрее"],
@@ -298,6 +325,52 @@
     const list = get("warnings");
     list.replaceChildren(...messages.map((message) => element("li", message)));
     get("coverage").hidden = !messages.length;
+  }
+
+  function renderLosses(overview) {
+    const container = get("search-losses");
+    const total = numeric(overview.searches);
+    if (!total) {
+      empty(container, "Нет запросов по выбранным условиям. Измените период или сбросьте фильтры.");
+      return;
+    }
+    const served = overview.searches_with_results;
+    const seen = overview.searches_with_impressions;
+    const paired = overview.searches_with_rendered_clicks;
+    if ([served, seen, paired].some((value) => numeric(value) === null)) {
+      empty(container, "Нет данных об охвате выдачи.");
+      return;
+    }
+    const groups = [
+      ["Без выданных карточек", total - served, "no-results"],
+      ["Карточки выданы, показ не зафиксирован", served - seen, "unseen"],
+      ["Есть показ, переход с показанной позиции не зафиксирован", seen - paired, "no-click"],
+      ["Есть показ и переход на той же позиции", paired, "clicked"],
+    ];
+    const bar = element("div", undefined, "loss-strip");
+    bar.setAttribute("aria-hidden", "true");
+    const list = element("dl", undefined, "loss-list");
+    for (const [title, count, tone] of groups) {
+      if (count > 0) {
+        const segment = element("span", undefined, tone);
+        segment.style.flexGrow = count;
+        bar.append(segment);
+      }
+      const row = element("div", undefined, tone);
+      const value = element("dd", undefined);
+      value.append(element("strong", format(count)), element("span", percentage.format(count / total)));
+      row.append(element("dt", title), value);
+      list.append(row);
+    }
+    container.replaceChildren(bar, list);
+    const unpaired = overview.clicks - overview.rendered_clicks;
+    if (unpaired > 0) {
+      container.append(element("p", "Позиции с переходом без зарегистрированного показа — " + format(unpaired) + ".",
+        "section-note"));
+    }
+    if (served && !seen) {
+      container.append(element("p", "В этой выборке видимые показы не зарегистрированы.", "section-note"));
+    }
   }
 
   function renderFunnel(rows, overview) {
@@ -370,6 +443,43 @@
     }, "За выбранный период запросов в этих сегментах нет.");
   }
 
+  function renderReasons() {
+    const selected = reasonStatus.value;
+    const statusKey = selected === "error" ? "errors" : selected;
+    const total = selected ? activeOverview?.[statusKey] :
+      (activeOverview?.no_match ?? 0) + (activeOverview?.clarify ?? 0) + (activeOverview?.errors ?? 0);
+    const rows = reasonRows.filter((row) => !selected || row.status === selected);
+    get("reason-scope").textContent = numeric(total) === null ? "" :
+      fraction(rows.reduce((sum, row) => sum + row.searches, 0), total, "запросов в списке причин");
+    breakdown(get("reasons"), rows, (row) => [
+      label(reasons, row.reason),
+      [label(statusLabels, row.status), label(routeLabels, row.route)].join(" · "),
+    ], total > 0 ? "Этот исход за пределами списка частых причин." : "За период таких исходов нет.");
+  }
+
+  function detailButton(title, callback) {
+    const button = element("button", title, "report-link");
+    button.type = "button";
+    button.addEventListener("click", callback);
+    return button;
+  }
+
+  function renderPlacementGroups(rows) {
+    get("placement-scroll-hint").hidden = !rows.length;
+    table(get("placement-groups"), "Эффективность групп карточек", rows, [
+      ["Группа", (row) => detailButton(label(placementLabels, row.result_group), () => {
+        productGroup.value = row.result_group;
+        get("products-heading").focus();
+        void loadProducts();
+      })],
+      ["Видимые показы", (row) => labeledCell(format(row.impressions), "из " + format(row.served_results) + " позиций"), true],
+      ["CTR", (row) => productRate(row.ctr, row.rendered_clicks, row.impressions, "показов", 10), true],
+      ["Интерес к КП", (row) => format(row.quote_requests), true],
+      ["Связанные оплаты", (row) => numeric(row.linked_purchases) === null ? unknown :
+        labeledCell(format(row.linked_purchases), "из " + format(row.linked_orders) + " заказов со статусом"), true],
+    ]);
+  }
+
   function productRate(value, numerator, denominator, noun, threshold) {
     if (numeric(value) === null) return unknown;
     const cell = labeledCell(percentage.format(value), fraction(numerator, denominator, noun));
@@ -388,14 +498,19 @@
     productsMore.setAttribute("aria-expanded", String(expandedProducts));
     productsMore.textContent = expandedProducts ? "Свернуть список" : "Показать ещё " + format(rows.length - 6);
     if (!rows.length) {
-      empty(get("products"), "В выбранном периоде поисковые предложения не выдавались.");
+      empty(get("products"), productGroup.value ? "В этой группе за период нет предложений." :
+        "За период в выбранной выборке нет выданных предложений.");
       return;
     }
     const columns = [
       ["Предложение", (row) => {
         const detail = byPosition ? label(placementLabels, row.result_group) + " · позиция " + format(row.position)
           : (row.title ? displayText(row.offer_id, "") : "");
-        return labeledCell(displayText(row.title, displayText(row.offer_id)), detail);
+        const title = displayText(row.title, displayText(row.offer_id));
+        const cell = document.createDocumentFragment();
+        cell.append(detailButton(title, (event) => openPlacement(row, event.currentTarget)));
+        if (detail) cell.append(element("small", detail));
+        return cell;
       }],
       ["Видимые показы", (row) => labeledCell(format(row.impressions), "из " + format(row.served_results) + " выданных"), true, "impressions"],
       ["Переходы", (row) => format(row.clicks), true, "clicks"],
@@ -413,11 +528,13 @@
 
   async function loadProducts() {
     if (!reportParams || !productRows.length) return;
+    closePlacement();
     productRequest?.abort();
     const controller = new AbortController();
     productRequest = controller;
     const timeout = window.setTimeout(() => controller.abort(), 20000);
     const params = new URLSearchParams(reportParams);
+    if (productGroup.value) params.set("result_group", productGroup.value);
     params.set("view", productView.value);
     params.set("sort", productSort.value);
     params.set("limit", productView.value === "position" ? "100" : "30");
@@ -429,11 +546,7 @@
     productsStatus.textContent = "Загружаем показатели предложений…";
     try {
       const response = await getReport("products", params, token.value.trim(), controller.signal);
-      if (productRequest !== controller) return;
-      if (response.status === 401 || response.status === 403) {
-        productsStatus.textContent = "Введите токен доступа снова и загрузите отчёт.";
-        return;
-      }
+      if (productRequest !== controller || rejectAccess(response)) return;
       if (!response.ok) throw new Error("Product ranking request failed");
       const data = await response.json();
       if (productRequest !== controller) return;
@@ -507,6 +620,7 @@
     const timeout = window.setTimeout(() => controller.abort(), 20000);
     const params = new URLSearchParams(reportParams);
     params.delete("route");
+    params.delete("filter_use");
     params.set("sort", get("commerce-sort").value);
     const offer = get("commerce-offer").value.trim();
     if (offer) params.set("offer_id", offer);
@@ -515,11 +629,7 @@
     commerceStatus.textContent = "Загружаем продажи и отзывы…";
     try {
       const response = await getReport("commerce", params, token.value.trim(), controller.signal);
-      if (commerceRequest !== controller) return;
-      if (response.status === 401 || response.status === 403) {
-        commerceStatus.textContent = "Введите токен доступа снова и загрузите отчёт.";
-        return;
-      }
+      if (commerceRequest !== controller || rejectAccess(response)) return;
       if (!response.ok) throw new Error("Commerce report request failed");
       const data = await response.json();
       if (commerceRequest !== controller) return;
@@ -544,17 +654,117 @@
     return Number.isNaN(parsed.getTime()) ? raw : dateFormat.format(parsed);
   }
 
-  function timestamp(value) {
+  function timestamp(value, timezone = true) {
     if (typeof value !== "string" || !value) return "—";
     const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? "—" : timeFormat.format(parsed) + " UTC";
+    return Number.isNaN(parsed.getTime()) ? "—" : timeFormat.format(parsed) + (timezone ? " UTC" : "");
   }
 
   function getReport(resource, params, bearer, signal) {
     return fetch("../api/v1/analytics/" + resource + "?" + params, {
       headers: { Authorization: "Bearer " + bearer, Accept: "application/json" },
-      cache: "no-store", credentials: "omit", redirect: "error", signal,
+      cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", signal,
     });
+  }
+
+  function closePlacement(restoreFocus = false) {
+    placementRequest?.abort();
+    placementRequest = undefined;
+    selectedPlacement = undefined;
+    placementRows = [];
+    nextPlacementOffset = undefined;
+    placementDetail.hidden = true;
+    get("placement-rows").replaceChildren();
+    get("placement-rows").removeAttribute("aria-busy");
+    get("placement-context").textContent = "";
+    get("placement-status").textContent = "";
+    placementMore.hidden = true;
+    placementMore.removeAttribute("aria-disabled");
+    if (restoreFocus) (placementOrigin?.isConnected ? placementOrigin : get("products-heading")).focus();
+    placementOrigin = undefined;
+  }
+
+  function openPlacement(row, origin) {
+    closePlacement();
+    selectedPlacement = { offer: row.offer_id, group: row.result_group ?? productGroup.value, position: row.position };
+    placementOrigin = origin;
+    const group = selectedPlacement.group;
+    get("placement-context").textContent = [displayText(row.title, row.offer_id), "ID " + row.offer_id,
+      group ? label(placementLabels, group) : "Все группы",
+      row.position ? "Позиция " + format(row.position) : "",
+      "Срез на " + timestamp(reportParams.get("as_of"))].filter(Boolean).join(" · ");
+    placementStage.value = row.clicks > 0 ? "click" : row.impressions > 0 ? "impression" : "served_result";
+    placementDetail.hidden = false;
+    get("placement-detail-heading").focus();
+    void loadPlacement(0);
+  }
+
+  async function loadPlacement(offset) {
+    if (!reportParams || !selectedPlacement) return;
+    placementRequest?.abort();
+    const controller = new AbortController();
+    placementRequest = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const params = new URLSearchParams(reportParams);
+    params.set("offer_id", selectedPlacement.offer);
+    if (selectedPlacement.group) params.set("result_group", selectedPlacement.group);
+    if (selectedPlacement.position) params.set("position", selectedPlacement.position);
+    params.set("stage", placementStage.value);
+    params.set("limit", "15");
+    params.set("offset", String(offset));
+    const container = get("placement-rows");
+    const message = get("placement-status");
+    const focusNewRow = offset > 0 && placementMore.matches(":focus");
+    const firstNewRow = placementRows.length;
+    if (offset === 0) {
+      container.replaceChildren();
+      placementRows = [];
+      nextPlacementOffset = undefined;
+      placementMore.hidden = true;
+    }
+    placementMore.setAttribute("aria-disabled", "true");
+    container.setAttribute("aria-busy", "true");
+    message.textContent = "Загружаем события…";
+    try {
+      const response = await getReport("journeys", params, token.value.trim(), controller.signal);
+      if (placementRequest !== controller || rejectAccess(response)) return;
+      if (!response.ok) throw new Error("Placement report request failed");
+      const data = await response.json();
+      if (placementRequest !== controller) return;
+      if (!Array.isArray(data?.items)) throw new Error("Unexpected placement report");
+      placementRows.push(...data.items);
+      nextPlacementOffset = numeric(data.next_offset) ?? undefined;
+      placementMore.hidden = nextPlacementOffset === undefined;
+      if (placementRows.length) {
+        const columns = [
+          ["Время запроса", (row) => timestamp(row.submitted_at)],
+          ["Группа и позиция", (row) => labeledCell(label(placementLabels, row.result_group), "Позиция " + format(row.position))],
+          ["Маршрут", (row) => label(routeLabels, row.route)],
+          ["Выдача", (row) => timestamp(row.served_at)],
+          ["Показ", (row) => timestamp(row.impressed_at)],
+          ["Переход", (row) => timestamp(row.clicked_at)],
+          ["Интерес к КП", (row) => timestamp(row.quoted_at)],
+        ];
+        if (placementStage.value === "paid") columns.push(["Оплата", (row) => timestamp(row.order?.paid_at)]);
+        table(container, "События предложения", placementRows, columns);
+        const nextRow = container.querySelectorAll("tbody th")[firstNewRow];
+        if (focusNewRow && nextRow) {
+          nextRow.tabIndex = -1;
+          nextRow.focus();
+        }
+      }
+      message.textContent = placementRows.length ? "Строк в списке: " + format(placementRows.length)
+        : "На этом этапе событий за период нет. Выберите другой этап.";
+    } catch {
+      if (placementRequest === controller) message.textContent = "Не удалось загрузить события. Повторите попытку.";
+    } finally {
+      window.clearTimeout(timeout);
+      if (placementRequest === controller) {
+        placementRequest = undefined;
+        placementMore.removeAttribute("aria-disabled");
+        container.removeAttribute("aria-busy");
+      }
+    }
   }
 
   function outcomeMetric(list, title, value, note) {
@@ -619,11 +829,7 @@
     }
     try {
       const response = await getReport("journeys", params, token.value.trim(), controller.signal);
-      if (orderRequest !== controller) return;
-      if (response.status === 401 || response.status === 403) {
-        message.textContent = "Введите токен доступа снова, чтобы открыть детализацию.";
-        return;
-      }
+      if (orderRequest !== controller || rejectAccess(response)) return;
       if (!response.ok) throw new Error("Order detail request failed");
       const data = await response.json();
       if (orderRequest !== controller) return;
@@ -716,12 +922,19 @@
     renderOverview(overview, data.period, data.comparison, compareRequested);
     renderWarnings(data.warnings);
     renderFunnel(records(data.conversion?.stages ?? data.funnel), overview);
-    const reasonRows = records(data.reasons).map((row) => ({ ...row, searches: row.searches ?? row.count }));
-    breakdown(get("reasons"), reasonRows, (row) => [
-      label(reasons, row.reason),
-      [row.status && label(statusLabels, row.status), row.route && label(routeLabels, row.route)].filter(Boolean).join(" · "),
-    ], "За период не зафиксировано запросов без совпадений, уточнений или ошибок.");
+    renderLosses(overview);
+    activeOverview = overview;
+    reasonRows = records(data.reasons).map((row) => ({ ...row, searches: row.searches ?? row.count }));
+    renderReasons();
     productRows = records(data.products);
+    const byGroup = new Map(records(data.placement_groups).map((row) => [row.result_group, row]));
+    const groups = Object.keys(placementLabels).map((group) => byGroup.get(group)).filter(Boolean);
+    const groupChoice = productGroup.value;
+    productGroup.replaceChildren(new Option("Все группы", ""), ...groups.map((row) =>
+      new Option(label(placementLabels, row.result_group), row.result_group)));
+    if (groups.some((row) => row.result_group === groupChoice)) productGroup.value = groupChoice;
+    get("product-group-field").hidden = !groups.length;
+    renderPlacementGroups(groups);
     const hasPositions = records(data.product_positions).length > 0;
     get("product-view-field").hidden = !hasPositions;
     get("product-sort-field").hidden = !productRows.length;
@@ -743,14 +956,18 @@
     ]);
 
     chartRows = { day: records(data.series), route: records(data.routes), status: records(data.statuses) };
-    const routeChoices = Array.isArray(data.chart_options?.routes) ? data.chart_options.routes : [];
+    setRoutes(data.chart_options?.routes);
+    renderSegments();
+    setChartOptions();
+  }
+
+  function setRoutes(values = Object.keys(routeLabels)) {
+    const routeChoices = Array.isArray(values) ? values : Object.keys(routeLabels);
     const selected = route.value;
     route.replaceChildren(new Option("Все маршруты", ""), ...routeChoices.filter((value) => typeof value === "string")
       .map((value) => new Option(label(routeLabels, value), value)));
     if (routeChoices.includes(selected)) route.value = selected;
     get("route-field").hidden = !routeChoices.length;
-    renderSegments();
-    setChartOptions();
   }
 
   function announce(message, error = false) {
@@ -758,9 +975,56 @@
     status.textContent = message;
   }
 
+  function clearReport(preserveCommerceFilter = false) {
+    activeRequest?.abort();
+    orderRequest?.abort();
+    productRequest?.abort();
+    commerceRequest?.abort();
+    activeRequest = orderRequest = productRequest = commerceRequest = undefined;
+    reportParams = activeOverview = productRanking = undefined;
+    chartRows = { day: [], route: [], status: [] };
+    reasonRows = productRows = orderRows = [];
+    closePlacement();
+    closeReport.hidden = dashboard.hidden = true;
+    dashboard.removeAttribute("aria-busy");
+    for (const id of ["overview", "report-period", "comparison-period", "freshness", "search-losses",
+      "funnel", "chart-content", "reason-scope", "reasons", "terms", "segments", "placement-groups",
+      "products", "products-status", "commerce-status", "commerce-products", "order-summary",
+      "order-status", "order-rows", "warnings", "order-offer"]) {
+      const node = get(id);
+      node.replaceChildren();
+      node.removeAttribute("aria-busy");
+    }
+    if (!preserveCommerceFilter) get("commerce-offer").value = "";
+  }
+
+  function rejectAccess(response) {
+    if (response.status !== 401 && response.status !== 403) return false;
+    clearReport();
+    token.value = "";
+    announce("Доступ отклонён. Введите действующий токен и загрузите отчёт.", true);
+    token.focus();
+    return true;
+  }
+
+  setRoutes();
   chart.addEventListener("change", renderChart);
   chartGroup.addEventListener("change", setChartOptions);
   segmentBy.addEventListener("change", renderSegments);
+  reasonStatus.addEventListener("change", renderReasons);
+  productGroup.addEventListener("change", loadProducts);
+  placementStage.addEventListener("change", () => void loadPlacement(0));
+  get("reload-placement").addEventListener("click", () => void loadPlacement(0));
+  placementMore.addEventListener("click", () => {
+    if (!placementRequest && nextPlacementOffset !== undefined) void loadPlacement(nextPlacementOffset);
+  });
+  get("close-placement").addEventListener("click", () => closePlacement(true));
+  get("placement-commerce").addEventListener("click", () => {
+    if (!selectedPlacement) return;
+    get("commerce-offer").value = selectedPlacement.offer;
+    get("commerce-heading").focus();
+    void loadCommerce();
+  });
   productView.addEventListener("change", loadProducts);
   productSort.addEventListener("change", loadProducts);
   commerceFilter.addEventListener("submit", (event) => {
@@ -781,7 +1045,24 @@
   ordersMore.addEventListener("click", () => {
     if (!orderRequest && nextOrderOffset !== undefined) void loadOrders(nextOrderOffset, loadedOrderOffer);
   });
-  token.addEventListener("input", () => token.setCustomValidity(""));
+  closeReport.addEventListener("click", () => {
+    clearReport();
+    token.value = "";
+    announce("Отчёт закрыт.");
+    token.focus();
+  });
+  token.addEventListener("input", () => {
+    token.setCustomValidity("");
+    if (reportParams || activeRequest) {
+      clearReport();
+      announce("Загрузите отчёт с новым токеном.");
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    clearReport();
+    token.value = "";
+    announce("");
+  });
   token.addEventListener("invalid", () => {
     if (!token.value.trim()) token.setCustomValidity("Введите токен доступа.");
   });
@@ -793,21 +1074,13 @@
       token.reportValidity();
       return;
     }
-    activeRequest?.abort();
-    orderRequest?.abort();
-    productRequest?.abort();
-    commerceRequest?.abort();
-    orderRequest = undefined;
-    productRequest = undefined;
-    commerceRequest = undefined;
-    get("products").removeAttribute("aria-busy");
-    commerceProducts.removeAttribute("aria-busy");
-    reportParams = undefined;
+    clearReport(true);
     const controller = new AbortController();
     activeRequest = controller;
     const period = days.value;
     const params = new URLSearchParams({ days: period });
     if (route.value) params.set("route", route.value);
+    if (filterUse.value) params.set("filter_use", filterUse.value);
     if (compare.checked) params.set("compare", "previous");
     const timeout = window.setTimeout(() => controller.abort(), 20000);
     dashboard.hidden = true;
@@ -815,23 +1088,18 @@
     announce("Загружаем отчёт…");
     try {
       const response = await getReport("dashboard", params, bearer, controller.signal);
-      if (activeRequest !== controller) return;
-      if (response.status === 401 || response.status === 403) {
-        announce("Доступ отклонён. Проверьте токен и повторите загрузку.", true);
-        return;
-      }
+      if (activeRequest !== controller || rejectAccess(response)) return;
       if (!response.ok) throw new Error("Dashboard request failed");
       const data = await response.json();
       if (activeRequest !== controller) return;
-      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Unexpected dashboard response");
+      if (!data?.overview || !Number.isFinite(Date.parse(data.period?.to))) throw new Error("Unexpected dashboard response");
       reportParams = new URLSearchParams(params);
       reportParams.delete("compare");
-      if (typeof data.period?.to === "string" && !Number.isNaN(Date.parse(data.period.to))) {
-        reportParams.set("as_of", data.period.to);
-      }
+      reportParams.set("as_of", data.period.to);
       render(data, params.has("compare"));
       dashboard.hidden = false;
-      announce("Отчёт за " + period + " дней загружен.");
+      closeReport.hidden = false;
+      announce("Отчёт загружен.");
     } catch {
       if (activeRequest === controller) {
         announce(controller.signal.aborted ? "Загрузка заняла слишком много времени. Повторите попытку."

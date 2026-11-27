@@ -84,6 +84,11 @@ _PERIPHERALS = (
 # Each rule needs an affirmative operation and independent evidence about what
 # it acts on. A title predicate narrows leaves with more than one product type.
 _FUNCTIONS = (
+    _function("Настенный монтаж экрана", "Кронштейны",
+              r"\b(?:повес\w*|подвес\w*|закреп\w*|установ\w*|смонтир\w*)\b",
+              r"\b(?:монитор\w*|диспле\w*|телевизор\w*|экран\w*)\b",
+              r"\b(?:на\s+стен\w*|настенн\w*|стенов\w*)\b",
+              title=r"(?=.*(?:кронштейн|креплен|mount))(?=.*(?:настенн|на стен|wall))"),
     _function("Подключение периферии к ноутбуку одним кабелем", "Док-станции для ноутбуков",
               r"\b(?:подхват\w*|подключ\w*|присоедин\w*|соедин\w*|цепля\w*)\b",
               r"\b(?:ноут\w*|laptop\w*)\b",

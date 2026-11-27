@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from .catalog_intent import requested_text
+from .catalog_intent import requested_text, requests_software
 from .hardware_specs import parse_requested_specs
 from .hardware_topics import hardware_subject, typed_purchase_topic
 from .normalize import interpret, structured_code, tokens
@@ -32,6 +32,7 @@ class PurposeRequest:
         intent = interpret(query)
         if (intent.navigation or intent.explicit_code or structured_code(intent.exact_code)
                 or intent.kind == "software" or filters.get("kind") == "software"
+                or (filters.get("kind") != "hardware" and requests_software(intent.literal))
                 or len(tokens(intent.lexical)) < 7
                 or not (describes_task(intent.lexical) or _PURCHASE.search(intent.lexical))
                 or has_search_choices(intent.lexical)):

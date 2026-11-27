@@ -220,7 +220,8 @@ def _recommend(conn, query: str, primary: list[dict], limit: int,
             and not conn.execute(_HAS_OUTGOING_EDGES, anchor_params).fetchone()["has_edges"]):
         return []
 
-    params = {"offer_family": None, **(scope or {}), **anchor_params, "limit": limit, "require_verified": require_verified}
+    params = {"offer_family": None, "license_counts": [], **(scope or {}), **anchor_params,
+              "limit": limit, "require_verified": require_verified}
     return conn.execute(query, params).fetchall()
 
 

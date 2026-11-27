@@ -31,6 +31,10 @@ fi
 slot=$(mktemp -d "$update/run.XXXXXXXX")
 cp "$basefile" "$slot/before.service.yml"
 cp "$conf" "$slot/before.nginx"
+legacy_analytics=1
+if docker compose exec -T softline-preview grep -q '^_PUBLIC_TERM_MIN_SEARCHES =' /opt/smart-search/searchapp/analytics.py; then
+    legacy_analytics=0
+fi
 mkdir "$slot/context"
 tar -xzf "$update/source.tar.gz" -C "$slot/context"
 chmod -R a+rX "$slot/context/searchapp" "$slot/context/migrations"
@@ -48,11 +52,20 @@ COPY searchapp/ /opt/smart-search/searchapp/
 COPY migrations/ /opt/smart-search/migrations/
 DOCKER
 docker build --network host --pull=false --tag "$tag" "$slot/context"
-python3 - "$slot" "$tag" "$standby" <<'PY'
+python3 - "$slot" "$tag" "$standby" "$legacy_analytics" <<'PY'
 from pathlib import Path
 import re,sys
-work=Path(sys.argv[1]); tag,standby=sys.argv[2:]
+work=Path(sys.argv[1]); tag,standby,legacy=sys.argv[2:]
 before=(work/'before.service.yml').read_text()
+rollback=before
+if legacy == '1':
+    rollback,n=re.subn(r'(?m)^(      SOFTLINE_PUBLIC_ANALYTICS:).*$',
+                       r'\1 "0"', before)
+    assert n<=1
+    if not n:
+        assert before.count('    environment:\n')==1
+        rollback=before.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "0"\n')
+(work/'rollback.service.yml').write_text(rollback)
 source,n=re.subn(r'(?m)^    image: softline-search:[\w.-]+$', '    image: '+tag, before)
 assert n==1
 if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
@@ -89,19 +102,32 @@ health() {
     curl -fsS --max-time 10 --resolve forge.sabini.ch:443:127.0.0.1 https://forge.sabini.ch/health/ready |
         python3 -c 'import sys,json; r=json.load(sys.stdin);assert r["semantic"] and r["offer_evidence"]'
 }
+rollback_audience_is_safe() {
+    [[ "$legacy_analytics" == 0 ]] || docker compose exec -T softline-preview python -c '
+import sys, urllib.error, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:8955/api/v1/analytics/public/search-queries", timeout=5)
+except urllib.error.HTTPError as error:
+    sys.exit(0 if error.code == 404 else 1)
+sys.exit(1)
+'
+}
 cleanup() {
     local status=$?
     trap - EXIT
     if (( status != 0 )); then
         echo "Storefront rollout interrupted; artifacts: $slot" >&2
         if cmp -s "$conf" "$slot/standby.nginx" || cmp -s "$conf" "$slot/before.nginx"; then
-            if cmp -s "$basefile" "$slot/candidate.yml"; then
-                cp "$slot/before.service.yml" "$basefile"
-                if docker compose up -d --no-deps softline-preview && ready "$(docker compose ps -q softline-preview)"; then
-                    if cmp -s "$conf" "$slot/standby.nginx"; then switch_proxy "$slot/standby.nginx" "$slot/before.nginx"; fi
+            if cmp -s "$basefile" "$slot/candidate.yml" ||
+                    { cmp -s "$conf" "$slot/standby.nginx" && cmp -s "$basefile" "$slot/before.service.yml"; }; then
+                if [[ "$legacy_analytics" == 0 ]] || cmp -s "$conf" "$slot/standby.nginx" ||
+                        { ready "$standby" && switch_proxy "$slot/before.nginx" "$slot/standby.nginx"; }; then
+                    cp "$slot/rollback.service.yml" "$basefile"
+                    if docker compose up -d --no-deps softline-preview && ready "$(docker compose ps -q softline-preview)" &&
+                            rollback_audience_is_safe; then
+                        if cmp -s "$conf" "$slot/standby.nginx"; then switch_proxy "$slot/standby.nginx" "$slot/before.nginx"; fi
+                    fi
                 fi
-            elif cmp -s "$conf" "$slot/standby.nginx"; then
-                switch_proxy "$slot/standby.nginx" "$slot/before.nginx"
             fi
         fi
     fi

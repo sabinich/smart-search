@@ -57,6 +57,35 @@ def test_transliterated_edit_and_wrong_layout_keep_the_original_budget():
         assert index.match(raw) is None
 
 
+def test_compound_class_recovers_edits_without_consuming_the_specification():
+    index = CategoryOverview([
+        dict(category_id="a", name="Флешки USB", kind="hardware"),
+        dict(category_id="b", name="Моноблоки", kind="hardware"),
+        dict(category_id="c", name="Складские весы", kind="hardware"),
+        dict(category_id="d", name="Подставки для ноутбуков", kind="hardware"),
+    ], {})
+    for raw, category, corrected in (
+        ("aktirb USB", "a", "флешки USB"),
+        ("vjyj,kjrb", "b", "моноблоки"),
+        ("складские всесы", "c", "складские весы"),
+        ("флешкиusb", "a", "флешки usb"),
+        ("Подставки для noutbukov", "d", "Подставки для ноутбуков"),
+    ):
+        topic = index.match(raw)
+        assert topic.category_ids == (category,)
+        assert topic.correction(f"{raw} до 15000 рублей").casefold() == f"{corrected} до 15000 рублей".casefold()
+    for query in ("Флешки USB 32", "моноблоки Dell", "не складские весы", "флешки или моноблоки"):
+        assert index.match(query) is None
+
+
+def test_bare_sku_is_never_treated_as_a_category_spelling():
+    section = CategoryOverview([dict(category_id="w", name="WiFi 6E", kind="hardware")], {})
+    state = SimpleNamespace(browse_catalog=SimpleNamespace(overview=section))
+    # Category recovery could otherwise conflate separators when given a clean class.
+    assert section.match("WiFi 6E").category_id == "w"
+    assert catalog_turn(None, "WIFI6-E", None, {}, interpret("WIFI6-E"), state) is None
+
+
 def test_task_selection_intersects_host_category_and_preserves_draft(monkeypatch):
     roots = {"rooms": ["rooms", "70824", "subtype"], "70824": ["70824", "subtype"], "subtype": ["subtype"]}
     monkeypatch.setattr("searchapp.api.category_scope", lambda conn, ids: [

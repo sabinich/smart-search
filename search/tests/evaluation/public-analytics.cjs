@@ -27,7 +27,7 @@ test("dashboard uses the configured audience and real aggregate API", { skip: !b
     if (process.env.ANALYTICS_TEST_READ_TOKEN) {
       assert.ok(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname));
       await page.locator("#token").fill(process.env.ANALYTICS_TEST_READ_TOKEN);
-      await page.locator("#dashboard-form button").click();
+      await page.getByRole("button", { name: "Загрузить отчёт" }).click();
       await page.locator("#dashboard").waitFor();
     }
   } else {
@@ -219,5 +219,17 @@ test("an unavailable comparison or late previous ranking leaves the current repo
   assert.equal(await page.locator("#sort").isVisible(), false);
   assert.equal(await page.locator("#status").textContent(), "");
   assert.ok(calls.filter(call => call.name === "commerce").every(call => call.asOf === windowFor(call.days).to));
+  assert.deepEqual(errors, []);
+});
+
+test("public search remains available if the commerce feed fails", { timeout: 15000 }, async t => {
+  const { page, calls, errors } = await fixturePage(t, () => null);
+  await page.goto(fixture + "/analytics");
+  await page.locator("#ranked").getByText("Поиск 7", { exact: true }).waitFor();
+  await page.getByText("Не удалось загрузить продажи и отзывы.", { exact: false }).waitFor();
+  assert.equal(await page.locator("#dashboard").isVisible(), true);
+  assert.equal(await page.locator("#sort").isVisible(), false);
+  assert.equal(await page.locator("#status").textContent(), "");
+  assert.deepEqual(calls.map(call => call.name).sort(), ["commerce", "dashboard", "products", "search-queries"]);
   assert.deepEqual(errors, []);
 });
