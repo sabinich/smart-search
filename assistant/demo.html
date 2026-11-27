@@ -36,15 +36,8 @@
          background:#f6f7fb; border-radius:8px; padding:10px; }
   #log div + div { margin-top:4px; }
   .hint { font-size:13px; opacity:.7; }
-  #manager-chat {
-    position:fixed; right:24px; bottom:24px; z-index:9500;
-    padding:12px 16px; background:var(--blue); color:#fff;
-    border:3px solid var(--ink); border-radius:12px; box-shadow:4px 4px 0 var(--ink);
-    font:700 13px/1.2 ui-monospace, monospace; cursor:pointer;
-  }
-  #chat-state { max-width:60ch; font-size:13px; opacity:.8; }
   #secret-keyhole {
-    position:fixed; right:128px; bottom:26px; z-index:9400;
+    position:absolute; z-index:9400;
     width:62px; height:62px; border:3px solid var(--ink); border-radius:50%;
     background: radial-gradient(circle at 50% 42%, #12142b 0 9px, #d9d5c5 10px 13px, #7a7d93 14px 100%);
     box-shadow:4px 4px 0 var(--ink); cursor:pointer;
@@ -55,6 +48,7 @@
     transform:translateX(-50%); background:#12142b;
     clip-path:polygon(50% 100%, 0 0, 100% 0);
   }
+  #secret-keyhole.hidden { display:none; }
   #secret-keyhole.near { transform:scale(1.12); box-shadow:0 0 0 6px #ffd166, 4px 4px 0 var(--ink); }
   #secret-keyhole.unlocked { background:radial-gradient(circle at 50% 42%, #ffd166 0 9px, #fffdf6 10px 13px, #ffb3d1 14px 100%); }
   #reward-panel {
@@ -71,7 +65,7 @@
 <main>
   <span class="tag">КЛЮЧИК · 16 НА 16 ПИКСЕЛЕЙ · БЕЗ ЗАВИСИМОСТЕЙ</span>
   <h1>Ключик<br>для Store Softline</h1>
-  <p>Пиксельный ключ помогает сориентироваться в каталоге и доводит посетителя до менеджера. Он не заменяет чат, а открывает тот самый чат Менеджер Store, который уже есть на сайте. Иногда Ключик просит дверь. Перетащите его мышью на замочную скважину справа внизу и получите промокод.</p>
+  <p>Пиксельный ключ помогает сориентироваться в каталоге. Иногда у него возникает непреодолимое желание найти дверь. Когда это случится, на странице в случайном месте появится замочная скважина. Найдите ее прокруткой и перетащите Ключика.</p>
 
   <h2>Попробуйте прямо тут</h2>
   <div class="card">
@@ -80,64 +74,78 @@
       <button class="ctl" id="say">Сказать реплику</button>
       <button class="ctl" id="wave">Поклониться</button>
       <button class="ctl" id="happy">Повернуть ключ</button>
-      <button class="ctl" id="chat">Открыть чат</button>
       <button class="ctl" id="hint">Подсказка про дверь</button>
       <button class="ctl" id="reset">Сбросить пасхалку</button>
       <button class="ctl" id="move">Сменить угол</button>
       <button class="ctl" id="revisit">Сбросить визит</button>
     </div>
     <div id="log" aria-live="polite"></div>
-    <p id="chat-state">Чат пока не открывался.</p>
   </div>
 
   <h2>Встраивание</h2>
-  <div class="card"><pre><code>&lt;script type="module" src="/pixel-assistant/pixel-assistant.js"&gt;&lt;/script&gt;
-&lt;button id="manager-chat"&gt;Менеджер Store&lt;/button&gt;
-&lt;pixel-assistant position="bottom-left"
-  chat-selector="#manager-chat" scale="6"&gt;
+  <div class="card"><pre><code>&lt;script type="module" src="/assistant/pixel-assistant.js"&gt;&lt;/script&gt;
+&lt;pixel-assistant position="bottom-left" scale="6" keyhole-selector="#secret-keyhole"&gt;
 &lt;/pixel-assistant&gt;</code></pre></div>
 
   <h2>Свои реплики и API</h2>
   <div class="card"><pre><code>&lt;pixel-assistant
   messages='["Здесь офисные пакеты Microsoft.", "Счет формируется в корзине."]'
-  chat-selector="#manager-chat"&gt;
+  keyhole-selector="#secret-keyhole"&gt;
 &lt;/pixel-assistant&gt;
 
 &lt;script type="module"&gt;
   const m = document.querySelector('pixel-assistant');
   m.say('Электронная лицензия приходит на почту.');
   m.play('happy');
-  m.openChat();
-  m.addEventListener('assistant:say', e =&gt; console.log(e.detail));
+  m.addEventListener('assistant:say', e =&gt; {
+    if (e.detail.reason === 'secret') showKeyhole();
+  });
 &lt;/script&gt;</code></pre></div>
 
-  <p>Ключик слушает события <code>assistant:say</code>, <code>assistant:start</code> и <code>assistant:chat</code>, уважает <code>prefers-reduced-motion</code> и не перекрывает чат. Слой ассистента намеренно ниже кнопки менеджера.</p>
+  <p>Ключик слушает события <code>assistant:say</code>, <code>assistant:start</code>, <code>assistant:unlock</code> и <code>assistant:reward</code>, уважает <code>prefers-reduced-motion</code>. Скважина создается страницей только после реплики с причиной <code>secret</code> и размещается в случайном месте документа.</p>
 </main>
 
-<button id="manager-chat" type="button">Менеджер Store</button>
-<div id="secret-keyhole" data-keyhole role="img" aria-label="Замочная скважина"></div>
 <div id="reward-panel" role="status" aria-live="polite">
   <div>Тайная дверь открыта. Ваш код:</div>
   <div id="reward-code"></div>
   <button class="ctl" id="copy-code" type="button">Скопировать</button>
 </div>
-<pixel-assistant id="assistant" position="bottom-left" scale="6" chat-selector="#manager-chat" keyhole-selector="#secret-keyhole"></pixel-assistant>
+<pixel-assistant id="assistant" position="bottom-left" scale="6" keyhole-selector="#secret-keyhole"></pixel-assistant>
 
 <script type="module">
   const assistant = document.getElementById('assistant');
   const log = document.getElementById('log');
-  const chatState = document.getElementById('chat-state');
   const add = (s) => {
     const line = document.createElement('div');
     line.textContent = `${new Date().toLocaleTimeString('ru-RU')} ${s}`;
     log.prepend(line);
   };
 
-  assistant.addEventListener('assistant:say', e => add(`реплика [${e.detail.reason}]: ${e.detail.text}`));
-  assistant.addEventListener('assistant:start', () => add('Ключик запущен'));
-  assistant.addEventListener('assistant:chat', e => {
-    add(`запрос чата: ${e.detail.opened ? 'кнопка найдена' : 'кнопка не найдена'}`);
+  const showKeyhole = () => {
+    if (document.getElementById('secret-keyhole')) return;
+    const hole = document.createElement('div');
+    hole.id = 'secret-keyhole';
+    hole.dataset.keyhole = '';
+    hole.setAttribute('role', 'img');
+    hole.setAttribute('aria-label', 'Замочная скважина');
+    document.body.appendChild(hole);
+
+    const docHeight = document.documentElement.scrollHeight;
+    const viewHeight = window.innerHeight;
+    const lowest = Math.max(0, docHeight - viewHeight - 90);
+    const first = Math.min(700, lowest);
+    const top = first + Math.floor(Math.random() * Math.max(1, lowest - first + 1));
+    const left = 24 + Math.floor(Math.random() * Math.max(1, document.documentElement.clientWidth - 110));
+    hole.style.top = `${top}px`;
+    hole.style.left = `${left}px`;
+    add(`замочная скважина появилась на странице, прокрутите вниз`);
+  };
+
+  assistant.addEventListener('assistant:say', e => {
+    add(`реплика [${e.detail.reason}]: ${e.detail.text}`);
+    if (e.detail.reason === 'secret') showKeyhole();
   });
+  assistant.addEventListener('assistant:start', () => add('Ключик запущен'));
   assistant.addEventListener('assistant:unlock', e => {
     add(`пасхалка: дверь открыта, код ${e.detail.reward?.code ?? 'не выдан'}`);
     document.getElementById('reward-code').textContent = e.detail.reward?.code ?? '';
@@ -155,19 +163,17 @@
   ];
   let n = 0;
 
-  document.getElementById('manager-chat').addEventListener('click', () => {
-    chatState.textContent = 'Чат Менеджер Store открыт.';
-  });
   document.getElementById('say').addEventListener('click', () => {
     assistant.say(replies[n++ % replies.length]);
   });
   document.getElementById('wave').addEventListener('click', () => assistant.play('wave'));
   document.getElementById('happy').addEventListener('click', () => assistant.play('happy'));
-  document.getElementById('chat').addEventListener('click', () => assistant.openChat());
   document.getElementById('hint').addEventListener('click', () => window.PixelAssistant.hint());
   document.getElementById('reset').addEventListener('click', () => {
     window.PixelAssistant.reset();
+    document.getElementById('secret-keyhole')?.remove();
     document.getElementById('reward-panel').classList.remove('visible');
+    window.scrollTo(0, 0);
     add('пасхалка сброшена');
   });
   document.getElementById('copy-code').addEventListener('click', async () => {
