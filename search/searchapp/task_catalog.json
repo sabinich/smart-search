@@ -4526,7 +4526,7 @@
   {
     "category_id": "283903",
     "label": "Детекторы подлинности банкнот",
-    "title_pattern": "",
+    "title_pattern": "^(?:детектор|currency detector|banknote detector)",
     "capabilities": [
       "Проверяют наличные купюры по признакам подлинности",
       "Сигнализируют о результате оператору",

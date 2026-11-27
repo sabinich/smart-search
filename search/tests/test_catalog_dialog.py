@@ -98,6 +98,7 @@ def test_visible_four_and_expansion_keep_distinct_models_before_colors(monkeypat
                  url=str(i), title=t, title_norm=t) for i, t in enumerate(titles)]
     monkeypatch.setattr(api, "search_parameters", lambda *a, **kw: {})
     monkeypatch.setattr(api, "_topic_offers", lambda *a, **kw: (rows, {}))
+    monkeypatch.setattr(api, "add_supplements", lambda *a: None)
     turn = api.SearchTurn("лампы", {}, topic=catalog.rank("Термометр")[0].topic)
     settings = SimpleNamespace(query_budget_ms=400)
     first = api.browse_result(None, turn, 4, settings)
