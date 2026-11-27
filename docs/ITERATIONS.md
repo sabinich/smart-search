@@ -141,3 +141,13 @@
 - Демо-БД `search` удалена после дампа `/opt/forge-infra/backups/search-final-20261127T143114Z.dump` (проверен `pg_restore -l`). Старые SQL-файлы на сервере перенесены в `/opt/forge-infra/backups/retired-demo-sql/`, серверный `AGENTS.md` обновлён. В репозитории `AGENTS.md` и `ansible/postgres.yml` помечены как retired.
 - Откат только по отдельной задаче: восстановить дамп и вернуть предыдущую ревизию через roll-скрипт. Дальше все изменения поиска — только `search/searchapp/`, `search/migrations/` и тесты на `softline_preview`.
 
+
+## 2026-11-27, дешёвая поддержка неверной раскладки (выложено 2026-11-27T15:49:22Z)
+
+- Коммит `a6bff3d7ac81e43a596d8441bf43f869358dba2f`, ребейз на текущую ревизию `5ba2578` (PR №22) перед выкаткой. Новых миграций и индексов нет: `softline_preview` остаётся единственной БД, 22 миграции.
+- `search/searchapp/normalize.py`: `layout_variant_terms()` переключает раскладку у слов длиной ≥4 и принимает вариант, только если он есть в `catalog_title_terms` и исходное слово там отсутствует; иначе исходный текст не расширяется.
+- `search/searchapp/search.py`: `_LEXICAL` теперь OR-ит `plainto_tsquery(term) || plainto_tsquery(layout_term)`; `search_parameters()` заполняет `layout_term` одним запросом по PK `catalog_title_terms`, а переопределения термина идут через `_with_layout()`.
+- `купить`, `куплю`, `покупать` убраны из лексического термина: у живого `Intent` нет отдельного слота намерения, и глагол становился обязательным AND-термином. Намерение продолжают работать `catalog_intent.py` и `workload_selection.py`. Отрицания `не/без/нет` сохранены.
+- Проверка: 107 тестов в Podman (`test_query_normalization_improvements.py` + `test_query_recovery.py`); на live API `фыекф дштгч` → `ok`, `fcnhf kbyerc` → `ok`, `fcnhf` → `ok`, `купить фыекф дштгч` → `ok` (было `no_match`), `astra linux` → `ok` без расширения. `/health/ready` готов.
+- Ограничение: смешанный запрос `фыекф сервер` по-прежнему уходит в `catalog_capability` по валидному слову `сервер`; лечится только на уровне маршрутизации, а не раскладки. Двойного алфавитного индекса не добавляли.
+
