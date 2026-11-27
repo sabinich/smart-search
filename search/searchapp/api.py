@@ -82,6 +82,7 @@ class SearchInput(BaseModel):
     limit: Annotated[int, Field(ge=4, le=MAX_RESULTS)] = 8
     mode: Literal["lexical", "hybrid", "adaptive"] | None = None
     previous_search_id: UUID | None = None
+    clarification_selected: bool = False
     assist: bool | None = None
     answer: Annotated[str, Field(max_length=160)] | None = None
     discovery_kind: Literal["software", "hardware"] | None = None
@@ -223,7 +224,7 @@ def question_turn(filters, question, options, conflict=False):
     })
 
 
-def finish_search_turn(result, answer):
+def finish_search_turn(result, answered):
     """Only an unresolved first turn may ask a question."""
     if result.get("primary") or result.get("alternatives"):
         result["guidance"] = None
@@ -235,7 +236,7 @@ def finish_search_turn(result, answer):
         return
     if result["status"] not in {"clarify", "no_match"}:
         return
-    if (answer or "").strip() or result["reason"] in {"conflicting_constraints", "filters_excluded_all"}:
+    if answered or result["reason"] in {"conflicting_constraints", "filters_excluded_all"}:
         result.update(status="no_match", dialog_complete=True, guidance=None, suggestions=[])
         result.pop("discovery", None)
         result["assist"]["available"] = False
@@ -614,7 +615,8 @@ def create_app(settings: Settings):
         except (DatabaseError, PoolTimeout) as error:
             log.warning("Search unavailable db_error=%s", type(error).__name__)
             raise HTTPException(503, "Search temporarily unavailable") from None
-        available = dialog is None and assistant is not None and can_assist(combined, result, answered=combined != payload.query)
+        answered = payload.clarification_selected or bool((payload.answer or "").strip())
+        available = dialog is None and assistant is not None and can_assist(combined, result, answered=answered)
         assist = {"available": available, "status": "not_requested"}
         automatic = auto_assistance_allowed(enabled=settings.assistant_auto, requested=payload.assist,
                                             mode=payload.mode, available=available, result=result)
@@ -681,7 +683,7 @@ def create_app(settings: Settings):
                 except (DatabaseError, PoolTimeout) as error:
                     log.warning("Catalog discovery unavailable db_error=%s", type(error).__name__)
                 result["timings_ms"]["discovery"] = round((perf_counter() - phase) * 1000, 2)
-        finish_search_turn(result, payload.answer)
+        finish_search_turn(result, answered)
         result["search_id"] = str(search_id)
         result["event_tracking"] = False
         if track and payload.mode is None:

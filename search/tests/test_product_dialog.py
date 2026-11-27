@@ -33,8 +33,8 @@ def storefront(monkeypatch):
     app.state.semantic = None
     endpoint = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/api/v1/search")
 
-    def submit(query, answer=None, filters=None, previous=None):
-        payload = {"query": query, "mode": "adaptive", "filters": filters or {}}
+    def submit(query, answer=None, filters=None, previous=None, *, selected=False):
+        payload = {"query": query, "mode": "adaptive", "filters": filters or {}, "clarification_selected": selected}
         if answer:
             payload.update(answer=answer, previous_search_id=previous)
         return endpoint(api.SearchInput(**payload), SimpleNamespace(app=app), Response())
@@ -231,3 +231,13 @@ def test_cyrillic_catalog_vendor_is_preserved_on_both_turns(storefront):
     assert seen[-1][1]["vendor"] == "атол"
     submit("Ищу сканер", "Штрихкоды, кроме Атол", {"vendor": ["Атол", "Zebra"]})
     assert seen[-1][1]["vendor"] == ["zebra"]
+
+
+def test_selected_branch_consumes_the_same_question_as_a_typed_answer(storefront):
+    submit, _ = storefront
+    query = "Нужен сетевой адаптер"
+    assert submit(query)["guidance"]["question"]
+    completed = submit(query, selected=True)
+    assert completed["status"] == "no_match" and completed["dialog_complete"]
+    assert completed["guidance"] is None and not completed["suggestions"]
+    assert submit(query)["guidance"]["question"]
