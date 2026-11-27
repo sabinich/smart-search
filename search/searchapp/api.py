@@ -780,8 +780,7 @@ def create_app(settings: Settings):
                 log.error("Family placements not recorded db_error=%s", type(error).__name__)
         return result
 
-    # Keep this last: Mount("/") is a catch-all, but earlier FastAPI routes win.
-    app.mount("/", mcp_asgi, name="mcp")
+    app.add_route("/mcp", mcp_asgi, methods=["GET", "POST", "DELETE"], name="mcp")
 
     return app
 

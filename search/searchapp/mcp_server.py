@@ -269,8 +269,7 @@ def create_mcp_server(get_state):
 def streamable_asgi(server, host=None):
     """Expose the endpoint at /mcp without session stickiness.
 
-    The app is mounted at the host root after every other route, so the SDK
-    default path /mcp stays public while earlier FastAPI routes win first.
+    The host forwards the exact /mcp path to the SDK router.
     """
     host = host or os.getenv("SOFTLINE_MCP_HOST", "127.0.0.1")
     hosts = [host, f"{host}:*", "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]
