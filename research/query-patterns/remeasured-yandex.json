@@ -1,0 +1,853 @@
+{
+ "summary": {
+  "source": "SearXNG / yandex (yandex.ru), 1 запрос в 12 с",
+  "measured_at": "2026-11-27",
+  "queries": 52,
+  "engine_errors": 0,
+  "hits": 12,
+  "note": "CSE после разбана снова заблокировал IP после 1 запроса; 18 попыток через CSE отброшены как невалидные. Перезамер проведён через yandex, поэтому прямо сравнивать с прежними позициями google cse нельзя."
+ },
+ "results": [
+  {
+   "query": "windows 11 pro купить",
+   "measured_at": "2026-11-27T02:39:54.730594+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    7
+   ],
+   "store_urls": [
+    "https://store.softline.ru/microsoft/fqc-10572-380385/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "1с зарплата и управление персоналом купить",
+   "measured_at": "2026-11-27T02:40:07.670679+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "denver сервер купить",
+   "measured_at": "2026-11-27T02:40:20.277387+00:00",
+   "engine": "yandex",
+   "total_results": 16,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "купить лицензию microsoft",
+   "measured_at": "2026-11-27T02:40:32.880123+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    8
+   ],
+   "store_urls": [
+    "https://store.softline.ru/microsoft/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "1с предприятие 8.3 купить",
+   "measured_at": "2026-11-27T02:40:45.450263+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "счет на оплату ПО",
+   "measured_at": "2026-11-27T02:40:58.028851+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "ЭДО",
+   "measured_at": "2026-11-27T02:41:10.629384+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "доставка лицензии",
+   "measured_at": "2026-11-27T02:41:23.236411+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "возврат лицензии",
+   "measured_at": "2026-11-27T02:41:35.905534+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "активация",
+   "measured_at": "2026-11-27T02:41:48.584801+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "активация 1с",
+   "measured_at": "2026-11-27T02:42:01.105241+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "договор поставки ПО",
+   "measured_at": "2026-11-27T02:42:13.689488+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "счет на оплату софтлайн",
+   "measured_at": "2026-11-27T02:42:26.365215+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "электронный документооборот",
+   "measured_at": "2026-11-27T02:42:38.989744+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "доставка лицензии 1с",
+   "measured_at": "2026-11-27T02:42:51.571327+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "возврат лицензии office",
+   "measured_at": "2026-11-27T02:43:04.226287+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": true,
+   "store_positions": [
+    14
+   ],
+   "store_urls": [
+    "https://store.softline.ru/ofisnie-programmi/ms-office/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "активация windows",
+   "measured_at": "2026-11-27T02:43:16.963319+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "почему не активируется office",
+   "measured_at": "2026-11-27T02:43:29.530873+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "как проверить лицензию 1с",
+   "measured_at": "2026-11-27T02:43:51.942060+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "нужна лицензия на 5 сотрудников",
+   "measured_at": "2026-11-27T02:44:04.592799+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "ошибка активации office 2021",
+   "measured_at": "2026-11-27T02:44:17.225556+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "как проверить лицензию windows",
+   "measured_at": "2026-11-27T02:44:29.829112+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "не работает активация 1с",
+   "measured_at": "2026-11-27T02:44:42.442062+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "лицензия не активируется что делать",
+   "measured_at": "2026-11-27T02:44:55.015502+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "ошибка при установке 1с",
+   "measured_at": "2026-11-27T02:45:07.674283+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "office просит активацию что делать",
+   "measured_at": "2026-11-27T02:45:20.311019+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "как узнать оригинальная ли лицензия",
+   "measured_at": "2026-11-27T02:45:32.885512+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "не приходит ключ активации",
+   "measured_at": "2026-11-27T02:45:45.450910+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "1с не видит лицензию",
+   "measured_at": "2026-11-27T02:45:58.043414+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "софтлайн скидка",
+   "measured_at": "2026-11-27T02:46:10.772054+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "note": "false positive: store.softline.ru в пути URL стороннего сайта"
+  },
+  {
+   "query": "дилер софтлайн",
+   "measured_at": "2026-11-27T02:46:23.258270+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "купить дешевле",
+   "measured_at": "2026-11-27T02:46:35.930789+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "софтлайн акции",
+   "measured_at": "2026-11-27T02:46:48.564988+00:00",
+   "engine": "yandex",
+   "total_results": 12,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "1с цена софтлайн",
+   "measured_at": "2026-11-27T02:47:01.335494+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "купить 1с дешевле",
+   "measured_at": "2026-11-27T02:47:13.948609+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "софтлайн отзывы",
+   "measured_at": "2026-11-27T02:47:26.538313+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "софтлайн контакты",
+   "measured_at": "2026-11-27T02:47:48.537853+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "софтлайн дилер",
+   "measured_at": "2026-11-27T02:48:01.155190+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "официальный дилер 1с",
+   "measured_at": "2026-11-27T02:48:13.847506+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "купить office дешевле",
+   "measured_at": "2026-11-27T02:48:26.419180+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    4
+   ],
+   "store_urls": [
+    "https://store.softline.ru/ofisnie-programmi/ms-office/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "софтлайн доставка",
+   "measured_at": "2026-11-27T02:48:39.164075+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/delivery_info/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "софтлайн оптом",
+   "measured_at": "2026-11-27T02:48:51.714205+00:00",
+   "engine": "yandex",
+   "total_results": 10,
+   "hit_store": true,
+   "store_positions": [
+    2
+   ],
+   "store_urls": [
+    "https://store.softline.ru/suvenirnaia-produkciia/mug-003-539626/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "ребят подскажите нормальный магазин лицензий чтобы не было проблем с налоговой",
+   "measured_at": "2026-11-27T02:49:04.290018+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "где купить лицензию 1с чтобы не подделали",
+   "measured_at": "2026-11-27T02:49:16.905333+00:00",
+   "engine": "yandex",
+   "total_results": 16,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "магазин лицензий не обманул кто покупал",
+   "measured_at": "2026-11-27T02:49:29.607518+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "купить софтлайн безопасно отзывы",
+   "measured_at": "2026-11-27T02:49:42.217175+00:00",
+   "engine": "yandex",
+   "total_results": 16,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/antivirusi-bezopasnost/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "официальный магазин 1с где купить",
+   "measured_at": "2026-11-27T02:49:54.900612+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "как проверить что лицензия 1с настоящая форум",
+   "measured_at": "2026-11-27T02:50:07.587048+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "купить офис дешевле чем в софтлайне",
+   "measured_at": "2026-11-27T02:50:20.164067+00:00",
+   "engine": "yandex",
+   "total_results": 16,
+   "hit_store": true,
+   "store_positions": [
+    0
+   ],
+   "store_urls": [
+    "https://store.softline.ru/ofisnie-programmi/ms-office/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "софтлайн или другой магазин где дешевле",
+   "measured_at": "2026-11-27T02:50:32.780566+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": true,
+   "store_positions": [
+    4
+   ],
+   "store_urls": [
+    "https://store.softline.ru/remote-access/drugie-resheniya-udalennogo-dostupa/"
+   ],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null,
+   "measured_engine": "yandex"
+  },
+  {
+   "query": "нужна лицензия 1с срочно где купить",
+   "measured_at": "2026-11-27T02:50:45.332193+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  },
+  {
+   "query": "продавец лицензий 1с мошенник как узнать",
+   "measured_at": "2026-11-27T02:50:57.930246+00:00",
+   "engine": "yandex",
+   "total_results": 15,
+   "hit_store": false,
+   "store_positions": [],
+   "store_urls": [],
+   "engines": [
+    "yandex"
+   ],
+   "unresponsive_engines": [],
+   "status": "ok",
+   "error": null
+  }
+ ]
+}

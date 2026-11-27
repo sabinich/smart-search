@@ -1,0 +1,1696 @@
+[
+  {
+    "query": "softline",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "софтлайн",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "store softline",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      9,
+      10,
+      14,
+      18
+    ],
+    "store_urls": [
+      "https://store.softline.ru/catalog/",
+      "https://store.softline.ru/softline/",
+      "https://store.softline.ru/apple/",
+      "https://store.softline.ru/pricelists/",
+      "https://store.softline.ru/ii/",
+      "https://store.softline.ru/torgovoe-oborudovanie/",
+      "https://store.softline.ru/autosoft/internet-magazin/",
+      "https://store.softline.ru/parts/",
+      "https://store.softline.ru/microsoft/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "softline store",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      1,
+      2,
+      3,
+      4,
+      7,
+      8,
+      10,
+      12,
+      16,
+      19,
+      20
+    ],
+    "store_urls": [
+      "https://store.softline.ru/catalog/",
+      "https://store.softline.ru/softline/",
+      "https://store.softline.ru/apple/",
+      "https://store.softline.ru/pricelists/",
+      "https://store.softline.ru/google-inc/",
+      "https://store.softline.ru/microsoft/",
+      "https://store.softline.ru/autosoft/internet-magazin/",
+      "https://store.softline.ru/parts/",
+      "https://store.softline.ru/ii/",
+      "https://www.promkod.ru/shop/store.softline.ru",
+      "https://store.softline.ru/slcomputers/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "магазин софтлайн",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      10,
+      13,
+      14,
+      15,
+      16,
+      19,
+      20
+    ],
+    "store_urls": [
+      "https://store.softline.ru/catalog/",
+      "https://store.softline.ru/softline/",
+      "https://store.softline.ru/parts/",
+      "https://store.softline.ru/networking/",
+      "https://store.softline.ru/apple/",
+      "https://store.softline.ru/autosoft/internet-magazin/",
+      "https://store.softline.ru/peripherals/displays/",
+      "https://store.softline.ru/sistemnie-programmi/",
+      "https://store.softline.ru/ii/",
+      "https://store.softline.ru/office/",
+      "https://store.softline.ru/slcomputers/",
+      "https://store.softline.ru/wondershare/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "softline магазин",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      1,
+      2,
+      3,
+      4,
+      9,
+      10,
+      15,
+      18
+    ],
+    "store_urls": [
+      "https://store.softline.ru/catalog/",
+      "https://store.softline.ru/softline/",
+      "https://store.softline.ru/apple/",
+      "https://store.softline.ru/parts/",
+      "https://store.softline.ru/torgovoe-oborudovanie/",
+      "https://store.softline.ru/autosoft/internet-magazin/",
+      "https://store.softline.ru/peripherals/displays/",
+      "https://www.promkod.ru/shop/store.softline.ru"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "софтлайн официальный сайт",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "softline.ru",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "пао софтлайн",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "softline it solutions",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "купить office 2021",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      17
+    ],
+    "store_urls": [
+      "https://store.softline.ru/microsoft/microsoft-office-professional/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "лицензия windows",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      18
+    ],
+    "store_urls": [
+      "https://store.softline.ru/microsoft/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "1с лицензия",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "антивирус для организации",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "астра лицензия",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      13
+    ],
+    "store_urls": [
+      "https://store.softline.ru/astralinux/os2101x8618dig000ws01-so12-488124/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "криптопро",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "денвер",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "купить лицензию 1с",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "windows server лицензия купить",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "microsoft office лицензия для бизнеса",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      6
+    ],
+    "store_urls": [
+      "https://store.softline.ru/microsoft/microsoft-office-365-business-premium-po-podpiske/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "купить 1с предприниматель",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "kaspersky для бизнеса",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      6
+    ],
+    "store_urls": [
+      "https://store.softline.ru/kaspersky/kaspersky-endpoint-security-dlya-biznesa-rasshirennyiy/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "1с бухгалтерия купить",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "лицензия 1с для компании",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "купить antivirus",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      17
+    ],
+    "store_urls": [
+      "https://store.softline.ru/kaspersky/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "1с франчайзинг",
+    "total_results": 20,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "офис 365 купить",
+    "total_results": 20,
+    "hit_store": true,
+    "store_positions": [
+      6
+    ],
+    "store_urls": [
+      "https://store.softline.ru/microsoft/microsoft-365-personal/"
+    ],
+    "engines": [
+      "google cse"
+    ],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ]
+    ],
+    "status": "ok"
+  },
+  {
+    "query": "windows 11 pro купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "1с зарплата и управление персоналом купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "denver сервер купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить лицензию microsoft",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "1с предприятие 8.3 купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "счет на оплату ПО",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "ЭДО",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "доставка лицензии",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "CAPTCHA"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "возврат лицензии",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "активация",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "активация 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "договор поставки ПО",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "счет на оплату софтлайн",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "электронный документооборот",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "доставка лицензии 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "возврат лицензии office",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "активация windows",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "почему не активируется office",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "как проверить лицензию 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "нужна лицензия на 5 сотрудников",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "ошибка активации office 2021",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "как проверить лицензию windows",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "не работает активация 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "лицензия не активируется что делать",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "ошибка при установке 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "office просит активацию что делать",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "как узнать оригинальная ли лицензия",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "не приходит ключ активации",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "1с не видит лицензию",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн скидка",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "дилер софтлайн",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить дешевле",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн акции",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "1с цена софтлайн",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить 1с дешевле",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн отзывы",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн контакты",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн дилер",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "официальный дилер 1с",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить office дешевле",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн доставка",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн оптом",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "ребят подскажите нормальный магазин лицензий чтобы не было проблем с налоговой",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "где купить лицензию 1с чтобы не подделали",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "магазин лицензий не обманул кто покупал",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить софтлайн безопасно отзывы",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "официальный магазин 1с где купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "как проверить что лицензия 1с настоящая форум",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "купить офис дешевле чем в софтлайне",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "софтлайн или другой магазин где дешевле",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "нужна лицензия 1с срочно где купить",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  },
+  {
+    "query": "продавец лицензий 1с мошенник как узнать",
+    "total_results": 0,
+    "hit_store": false,
+    "store_positions": [],
+    "store_urls": [],
+    "engines": [],
+    "error": null,
+    "unresponsive_engines": [
+      [
+        "duckduckgo",
+        "Suspended: access denied"
+      ],
+      [
+        "google cse",
+        "Suspended: too many requests"
+      ]
+    ],
+    "status": "invalidated_cse_ban",
+    "note": "google cse suspended (too many requests / unusual traffic) — 0 results not a real zero"
+  }
+]

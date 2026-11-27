@@ -1,0 +1,1603 @@
+{
+ "summary": {
+  "total_queries": 53,
+  "with_store_hits": 15,
+  "by_tag": {
+   "brand": {
+    "n": 22,
+    "hits": 8,
+    "rate": 0.36
+   },
+   "license": {
+    "n": 37,
+    "hits": 12,
+    "rate": 0.32
+   },
+   "polysemy/noise": {
+    "n": 5,
+    "hits": 1,
+    "rate": 0.2
+   },
+   "problem/question": {
+    "n": 12,
+    "hits": 3,
+    "rate": 0.25
+   },
+   "product": {
+    "n": 26,
+    "hits": 10,
+    "rate": 0.38
+   },
+   "transaction": {
+    "n": 27,
+    "hits": 11,
+    "rate": 0.41
+   }
+  }
+ },
+ "queries": [
+  {
+   "query": "лицензия на добычу полезных ископаемых softline",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "marketpower.pro",
+     1
+    ],
+    [
+     "www.cnews.ru",
+     1
+    ],
+    [
+     "www.forbes.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "проверить лицензию на алкоголь softline",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     3
+    ],
+    [
+     "marketpower.pro",
+     1
+    ],
+    [
+     "kod.ru",
+     1
+    ],
+    [
+     "www.cnews.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить офисное кресло softline",
+   "n": 20,
+   "hits": [
+    7
+   ],
+   "store_urls": [
+    "https://store.softline.ru/catalog/"
+   ],
+   "top_domains": [
+    [
+     "www.cosmorelax.ru",
+     2
+    ],
+    [
+     "romatti.ru",
+     1
+    ],
+    [
+     "softlinetomsk.orgs.biz",
+     1
+    ],
+    [
+     "www.instagram.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "softline furniture диван",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softlinefurniture.com",
+     2
+    ],
+    [
+     "www.cosmorelax.ru",
+     1
+    ],
+    [
+     "market.yandex.ru",
+     1
+    ],
+    [
+     "romatti.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить лицензию майнкрафт за 5 рублей",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "pick-price.ru",
+     1
+    ],
+    [
+     "ggsel.net",
+     1
+    ],
+    [
+     "wmcentre.net",
+     1
+    ],
+    [
+     "rutube.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "почему при запуске 1с пишет нет лицензии что делать",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "buhexpert8.ru",
+     1
+    ],
+    [
+     "www.aviant.ru",
+     1
+    ],
+    [
+     "net-admin.su",
+     1
+    ],
+    [
+     "42clouds.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "нужна лицензия на 5 человек подскажите нормальный магазин чтобы не было проблем с налоговой",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "secrets.tbank.ru",
+     2
+    ],
+    [
+     "e-kontur.ru",
+     1
+    ],
+    [
+     "www.kontur-extern.ru",
+     1
+    ],
+    [
+     "www.moysklad.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "не хочу пиратить но office дорого есть легальный вариант дешевле",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.reddit.com",
+     3
+    ],
+    [
+     "vc.ru",
+     1
+    ],
+    [
+     "habr.com",
+     1
+    ],
+    [
+     "www.consultant.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "софтлайн это кто вообще",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "ru.wikipedia.org",
+     1
+    ],
+    [
+     "softlinegroup.com",
+     1
+    ],
+    [
+     "edu.softline.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "софтлайн директ где находятся сервера",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "cloud.softline.ru",
+     3
+    ],
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "www.tadviser.ru",
+     1
+    ],
+    [
+     "startpack.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить office 2021 лицензию на 5 пк со счетом и эдо",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "productsoft.ru",
+     1
+    ],
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "365solutions.ru",
+     1
+    ],
+    [
+     "www.garant.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "антивирус касперского на 1 пк купить софтлайн",
+   "n": 20,
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    6,
+    7,
+    9,
+    10,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "store_urls": [
+    "https://store.softline.ru/kaspersky/",
+    "https://store.softline.ru/kaspersky/kl1041rbefs-416864/",
+    "https://store.softline.ru/kaspersky/kl1041rocfs-416861/"
+   ],
+   "top_domains": [
+    [
+     "store.softline.ru",
+     7
+    ],
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "www.kaspersky.ru",
+     1
+    ],
+    [
+     "soft03.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "где выгоднее всего купить лицензию майнкрафт",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "pikabu.ru",
+     2
+    ],
+    [
+     "ggsel.net",
+     1
+    ],
+    [
+     "www.reddit.com",
+     1
+    ],
+    [
+     "kupikod.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "астра лицензия для компании до 500 сотрудников",
+   "n": 20,
+   "hits": [
+    2
+   ],
+   "store_urls": [
+    "https://store.softline.ru/operating-systems/"
+   ],
+   "top_domains": [
+    [
+     "www.cnews.ru",
+     1
+    ],
+    [
+     "legasoft.ru",
+     1
+    ],
+    [
+     "store.softline.ru",
+     1
+    ],
+    [
+     "migsoft.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "как проверить лицензию windows при запуске произошла ошибка",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.reddit.com",
+     2
+    ],
+    [
+     "support.microsoft.com",
+     1
+    ],
+    [
+     "support.kaspersky.ru",
+     1
+    ],
+    [
+     "is1c.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "лицензия на Директ softline",
+   "n": 20,
+   "hits": [
+    16
+   ],
+   "store_urls": [
+    "https://store.softline.ru/remote-access/"
+   ],
+   "top_domains": [
+    [
+     "softline.ru",
+     4
+    ],
+    [
+     "edu.iqdata.by",
+     1
+    ],
+    [
+     "www.rusprofile.ru",
+     1
+    ],
+    [
+     "www.cnews.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить 1с бухгалтерию лицензия на 3 рабочих места счет фактура",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "v8.1c.ru",
+     2
+    ],
+    [
+     "www.1ab.ru",
+     1
+    ],
+    [
+     "itsvsem.ru",
+     1
+    ],
+    [
+     "voronezh.1cbit.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "вместо.microsoft office imported option астра лицензия скидка",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "aimayak.com",
+     1
+    ],
+    [
+     "help.apiyi.com",
+     1
+    ],
+    [
+     "tksu.ru",
+     1
+    ],
+    [
+     "4pda.to",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "почему дорого ПО для бизнеса в россии",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "ecm-journal.ru",
+     1
+    ],
+    [
+     "smart-lab.ru",
+     1
+    ],
+    [
+     "theins.ru",
+     1
+    ],
+    [
+     "t-j.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "как не купить пиратку office легально дешевле",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "dtf.ru",
+     2
+    ],
+    [
+     "vc.ru",
+     2
+    ],
+    [
+     "www.reddit.com",
+     1
+    ],
+    [
+     "pikabu.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": " OFFICE 2024 купить лицензию дешевле отзывы",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.reddit.com",
+     3
+    ],
+    [
+     "www.ozon.ru",
+     1
+    ],
+    [
+     "dtf.ru",
+     1
+    ],
+    [
+     "vc.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить программу для бухгалтерии лицензия отsoftline",
+   "n": 20,
+   "hits": [
+    0,
+    1,
+    2,
+    5,
+    8,
+    9,
+    16
+   ],
+   "store_urls": [
+    "https://store.softline.ru/sistemnie-programmi/",
+    "https://store.softline.ru/softline/",
+    "https://store.softline.ru/1c/"
+   ],
+   "top_domains": [
+    [
+     "store.softline.ru",
+     6
+    ],
+    [
+     "softline.ru",
+     3
+    ],
+    [
+     "allsoft.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "резервное копирование под ключ softline отзывы",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     1
+    ],
+    [
+     "www.livebusiness.ru",
+     1
+    ],
+    [
+     "hr-ratings.com",
+     1
+    ],
+    [
+     "companies.rbc.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "vk workspace купить лицензии для команды",
+   "n": 20,
+   "hits": [
+    1
+   ],
+   "store_urls": [
+    "https://store.softline.ru/vkworkspace/"
+   ],
+   "top_domains": [
+    [
+     "workspace.vk.ru",
+     4
+    ],
+    [
+     "store.softline.ru",
+     1
+    ],
+    [
+     "migsoft.ru",
+     1
+    ],
+    [
+     "obit.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "удаленный рабочий стол с GPT купить",
+   "n": 20,
+   "hits": [
+    9
+   ],
+   "store_urls": [
+    "https://store.softline.ru/blog/ai/ai-office-chatgpt-plus-claude-ai-gemini-i-drugie-nejroseti-bez-vpn/"
+   ],
+   "top_domains": [
+    [
+     "allsoft.ru",
+     2
+    ],
+    [
+     "serverspace.ru",
+     2
+    ],
+    [
+     "openai.com",
+     1
+    ],
+    [
+     "www.syssoft.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "ideco лицензия купить софтлайн",
+   "n": 20,
+   "hits": [
+    8
+   ],
+   "store_urls": [
+    "https://store.softline.ru/antivirusi-bezopasnost/"
+   ],
+   "top_domains": [
+    [
+     "edu.softline.com",
+     2
+    ],
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "техключи.рф",
+     1
+    ],
+    [
+     "legasoft.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "криптопро лицензия на 1 год купить",
+   "n": 20,
+   "hits": [
+    9
+   ],
+   "store_urls": [
+    "https://store.softline.ru/kripto-pro/-411620/"
+   ],
+   "top_domains": [
+    [
+     "cryptopro.ru",
+     1
+    ],
+    [
+     "cryptoarm.ru",
+     1
+    ],
+    [
+     "www.ozon.ru",
+     1
+    ],
+    [
+     "astral.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "нужна лицензия на сервер 1с сcias",
+   "n": 2,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.academia.edu",
+     1
+    ],
+    [
+     "zamenhofo.tiddlyspot.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "лицензия на программное обеспечение для малого бизнеса со счетом",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.garant.ru",
+     2
+    ],
+    [
+     "www.moedelo.org",
+     1
+    ],
+    [
+     "www.1cbit.ru",
+     1
+    ],
+    [
+     "pravovest-audit.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "почему не приходит лицензия на почту после оплаты softline",
+   "n": 20,
+   "hits": [
+    0,
+    9
+   ],
+   "store_urls": [
+    "https://store.softline.ru/blog/antivirusy/chastye-voprosy-pro-kriptopro-csp-prostymi-slovami/",
+    "https://store.softline.ru/blog/antivirusy/podpiska-dr-web-prodlit-onlajn-za-paru-klikov/"
+   ],
+   "top_domains": [
+    [
+     "softline.ru",
+     3
+    ],
+    [
+     "store.softline.ru",
+     2
+    ],
+    [
+     "yandex.ru",
+     1
+    ],
+    [
+     "allsoft.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "вернуть лицензию office если не подошла softline",
+   "n": 20,
+   "hits": [
+    4,
+    9
+   ],
+   "store_urls": [
+    "https://store.softline.ru/microsoft/microsoft-365-personal/",
+    "https://store.softline.ru/blog/microsoft/microsoft-zakanchivaet-podderzhku-s-14-oktyabrya-2025/"
+   ],
+   "top_domains": [
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "store.softline.ru",
+     2
+    ],
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "softlinegroup.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "счет на оплату ПО без ожиданий softline",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     4
+    ],
+    [
+     "smart-lab.ru",
+     1
+    ],
+    [
+     "www.tbank.ru",
+     1
+    ],
+    [
+     "www.directum.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "как получить закрывающие документы при покупке лицензии",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "helpdesk.bitrix24.ru",
+     1
+    ],
+    [
+     "www.1c-bitrix.ru",
+     1
+    ],
+    [
+     "club.klerk.ru",
+     1
+    ],
+    [
+     "esphere.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "аналог office импортозамещение купить лицензию астра",
+   "n": 20,
+   "hits": [
+    5
+   ],
+   "store_urls": [
+    "https://store.softline.ru/sistemnie-programmi/rossiyskaya-virtualizatsiya-importozameshchenie/"
+   ],
+   "top_domains": [
+    [
+     "legasoft.ru",
+     1
+    ],
+    [
+     "www.sostav.ru",
+     1
+    ],
+    [
+     "innovatissoft.ru",
+     1
+    ],
+    [
+     "r7-office.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "софтлайн магазин лицензий отзывы обман",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "yandex.ru",
+     2
+    ],
+    [
+     "www.cnews.ru",
+     1
+    ],
+    [
+     "www.banki.ru",
+     1
+    ],
+    [
+     "www.comnews.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "где купить лицензию office чтобы потом не было проблем",
+   "n": 20,
+   "hits": [
+    10
+   ],
+   "store_urls": [
+    "https://store.softline.ru/microsoft/microsoft-365-personal/"
+   ],
+   "top_domains": [
+    [
+     "www.microsoft.com",
+     2
+    ],
+    [
+     "dtf.ru",
+     2
+    ],
+    [
+     "www.reddit.com",
+     2
+    ],
+    [
+     "vc.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "дилер softline скидка 40 процентов migraciya pro32",
+   "n": 2,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "atrex.ru",
+     1
+    ],
+    [
+     "www.tadviser.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "какой антивирус лучше касперский или денвер купить",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "proglib.io",
+     1
+    ],
+    [
+     "fortran-new.ru",
+     1
+    ],
+    [
+     "blogomaniy.ru",
+     1
+    ],
+    [
+     "masterservis24.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "лицензия 1с для учебных целей купить",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "v8.1c.ru",
+     2
+    ],
+    [
+     "uc1.1c.ru",
+     1
+    ],
+    [
+     "www.globals.ru",
+     1
+    ],
+    [
+     "www.1cbit.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "лицензия 1с для тестирования бесплатно",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "v8.1c.ru",
+     2
+    ],
+    [
+     "uc1.1c.ru",
+     1
+    ],
+    [
+     "www.koderline.ru",
+     1
+    ],
+    [
+     "integrus.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "office 365 через powershell активация ошибка нет лицензии",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "digi-keys.ru",
+     2
+    ],
+    [
+     "pc-soft.ru",
+     1
+    ],
+    [
+     "adminotes.ru",
+     1
+    ],
+    [
+     "pikabu.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "программы для работы с пк купить лицензии softline",
+   "n": 20,
+   "hits": [
+    0,
+    1,
+    2,
+    3,
+    5,
+    8,
+    16
+   ],
+   "store_urls": [
+    "https://store.softline.ru/sistemnie-programmi/",
+    "https://store.softline.ru/programmirovanie/razrabotka-po/",
+    "https://store.softline.ru/microsoft/"
+   ],
+   "top_domains": [
+    [
+     "store.softline.ru",
+     6
+    ],
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "softline.market",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "как купить лицензию на 1 пк officeлегально",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "vc.ru",
+     2
+    ],
+    [
+     "dtf.ru",
+     1
+    ],
+    [
+     "www.reddit.com",
+     1
+    ],
+    [
+     "www.robotx.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "софтлайн и софтлайн трейд это одно и то же",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "www.cnews.ru",
+     2
+    ],
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "raexpert.ru",
+     1
+    ],
+    [
+     "smart-lab.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": " Imported ПО купить софтлайн астра linux до 500 сотрудников",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "softline.ru",
+     2
+    ],
+    [
+     "www.muctr.ru",
+     1
+    ],
+    [
+     "vostokgosplan.ru",
+     1
+    ],
+    [
+     "eltexcm.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "где купить 1с Enterprise лицензию на сервер со скидкой",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "itsvsem.ru",
+     1
+    ],
+    [
+     "nfp2b.ru",
+     1
+    ],
+    [
+     "www.1c-victory.ru",
+     1
+    ],
+    [
+     "1solution.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "нужна лицензия на 5 сотрудников астра linux сколько стоит",
+   "n": 20,
+   "hits": [
+    3,
+    18
+   ],
+   "store_urls": [
+    "https://store.softline.ru/astralinux/",
+    "https://store.softline.ru/astralinux/os2101x8618dig000ws01-so12-488124/"
+   ],
+   "top_domains": [
+    [
+     "burg.1cbit.ru",
+     1
+    ],
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "lab50.net",
+     1
+    ],
+    [
+     "store.softline.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "softline store отзывы покупателей доставка лицензии",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "yandex.ru",
+     2
+    ],
+    [
+     "www.tbank.ru",
+     1
+    ],
+    [
+     "www.cnews.ru",
+     1
+    ],
+    [
+     "companies.rbc.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "почему софтлайн дороже чем на авито лицензии",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "rmmedia.ru",
+     1
+    ],
+    [
+     "habr.com",
+     1
+    ],
+    [
+     "vk.ru",
+     1
+    ],
+    [
+     "sberbusiness.live",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "купить лицензию windows 10 дешевле официальный партнер",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "ggsel.net",
+     1
+    ],
+    [
+     "productsoft.ru",
+     1
+    ],
+    [
+     "wmcentre.net",
+     1
+    ],
+    [
+     "qna.habr.com",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "покупка ПО для компании ЭДО возврат НДС softline",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "allsoft.ru",
+     1
+    ],
+    [
+     "www.tadviser.ru",
+     1
+    ],
+    [
+     "ict-online.ru",
+     1
+    ],
+    [
+     "gpbi-1c-prod-bitrix-uploads.storage.yandexcloud.net",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "а что если купить лицензию а потом не активируется",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "learn.microsoft.com",
+     2
+    ],
+    [
+     "www.atlex.ru",
+     1
+    ],
+    [
+     "forum.pro32.com",
+     1
+    ],
+    [
+     "hi-tech.mail.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  },
+  {
+   "query": "лицензия на office для的一款 ноутбука и телефона",
+   "n": 20,
+   "hits": [],
+   "store_urls": [],
+   "top_domains": [
+    [
+     "support.microsoft.com",
+     1
+    ],
+    [
+     "apps.apple.com",
+     1
+    ],
+    [
+     "kokoc.com",
+     1
+    ],
+    [
+     "www.mvideo.ru",
+     1
+    ]
+   ],
+   "unresponsive": [
+    "duckduckgo"
+   ],
+   "error": null
+  }
+ ]
+}
