@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 
 from .normalize import text_key
+from .topics import topics_for
 
 
 _NAMES = {"линукс": "linux", "linux": "linux", "виндовс": "windows", "виндоус": "windows",
@@ -28,10 +29,10 @@ class PlatformChoice:
 def desktop_platform(query, answer, filters):
     source = text_key(query)
     detail = text_key(answer or "")
-    if not _APP.search(source) or _EQUIPMENT.search(source) or filters.get("kind") == "hardware":
+    if _EQUIPMENT.search(source) or filters.get("kind") == "hardware":
         return None
     excluded = {_NAMES[v] for v in _NEGATED.findall(source + " " + detail)}
-    if not excluded:
+    if not excluded or (not _APP.search(source) and not topics_for(source)[0]):
         return None
     base, detail = (_NEGATED.sub(" ", value) for value in (source, detail))
     host = filters.get("platform")

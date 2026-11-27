@@ -155,7 +155,7 @@ def test_mcp_only_owns_its_public_endpoint(monkeypatch):
 
     monkeypatch.setenv("SOFTLINE_DSN", "postgresql://demo:demo@127.0.0.1:1/demo")
     app = create_app(Settings.from_env())
-    assert any(route.name == "mcp" and route.path == "/mcp" for route in app.routes)
+    assert any(getattr(route, "name", None) == "mcp" and route.path == "/mcp" for route in app.routes)
     assert not any(isinstance(route, Mount) and route.path in ("", "/") for route in app.routes)
 
 
