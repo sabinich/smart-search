@@ -55,3 +55,16 @@ def test_leading_software_goal_does_not_leave_part_of_gpu_requirement_unparsed()
     selection = NotebookWorkload.match("Для Cycles нужен ноутбук с рендером на видеокарте")
     assert selection is not None and selection.gpu_render
     assert not selection.unverified_terms(None)
+
+
+def test_cad_and_photo_profiles_check_workload_tier_and_installed_os():
+    medium = offer("NVIDIA GeForce RTX 5060", "16 ГБ", "8", os="Windows 11 Pro")
+    large = offer("NVIDIA GeForce RTX 5070 Ti", "32 ГБ", "12")
+    linux = offer("NVIDIA GeForce RTX 5070 Ti", "32 ГБ", "12", os="Linux")
+    cad = NotebookWorkload.match("ноутбук под AutoCAD для 3д моделирования")
+    assert cad.profile.label == "AutoCAD"
+    assert not cad.unverified_terms(None)
+    assert [item[2] for item in cad.rank([medium, large, linux])[0]] == [large]
+    photo = NotebookWorkload.match("ноутбук для фотошопа")
+    assert not photo.unverified_terms(None)
+    assert [item[2] for item in photo.rank([medium, linux])[0]] == [medium]

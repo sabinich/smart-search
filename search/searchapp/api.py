@@ -814,6 +814,12 @@ def create_app(settings: Settings):
                 prompt = turn.prompt
                 result = (browse_result(conn, turn, payload.limit, settings, state, host_filters=filters) if turn.topic
                           else prompt or lookup(conn, turn.query, turn.scope))
+                if (isinstance(turn.topic, Overview) and not result["primary"]
+                        and (corrected := turn.topic.correction(turn.query))):
+                    recovered = lookup(conn, corrected, turn.scope)
+                    if recovered["primary"]:
+                        result = recovered
+                        result["correction"] = {"query": corrected, "label": corrected}
                 if prompt and not payload.answer and prompt["reason"] == "ambiguous_query":
                     label = re.sub(r"^(?:купить|ищу|ищем|нужен|нужна|нужны|покажите)\s+", "", text_key(requested)).strip(" !?.")
                     overview = getattr(getattr(state, "browse_catalog", None), "overview", None)
@@ -1068,7 +1074,12 @@ def create_app(settings: Settings):
                 elif topic:
                     params.update(topic_title=topic.title_pattern, kind=topic.kind, title_anchors=list(anchors))
                 names = getattr(getattr(state, "offer_index", None), "family_names", None)
-                if names and not intent.explicit_code and resolved.get("kind") != "hardware" and (family := names.match(query)):
+                family = None
+                if names and not intent.explicit_code and resolved.get("kind") != "hardware":
+                    family = names.match(query)
+                    if family is None and (repair := names.recover(query)):
+                        _, family = repair
+                if family:
                     if f"family:{family_id}" not in family.docs:
                         return empty
                     params = named_family_parameters(conn, intent, resolved, payload.inventory, family,

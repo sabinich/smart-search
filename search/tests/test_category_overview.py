@@ -57,6 +57,25 @@ def test_transliterated_edit_and_wrong_layout_keep_the_original_budget():
         assert index.match(raw) is None
 
 
+def test_compound_class_recovers_edits_without_consuming_the_specification():
+    index = CategoryOverview([
+        dict(category_id="a", name="Флешки USB", kind="hardware"),
+        dict(category_id="b", name="Моноблоки", kind="hardware"),
+        dict(category_id="c", name="Складские весы", kind="hardware"),
+    ], {})
+    for raw, category, corrected in (
+        ("aktirb USB", "a", "флешки USB"),
+        ("vjyj,kjrb", "b", "моноблоки"),
+        ("складские всесы", "c", "складские весы"),
+        ("флешкиusb", "a", "флешки usb"),
+    ):
+        topic = index.match(raw)
+        assert topic.category_ids == (category,)
+        assert topic.correction(f"{raw} до 15000 рублей").casefold() == f"{corrected} до 15000 рублей".casefold()
+    for query in ("Флешки USB 32", "моноблоки Dell", "не складские весы", "флешки или моноблоки"):
+        assert index.match(query) is None
+
+
 def test_task_selection_intersects_host_category_and_preserves_draft(monkeypatch):
     roots = {"rooms": ["rooms", "70824", "subtype"], "70824": ["70824", "subtype"], "subtype": ["subtype"]}
     monkeypatch.setattr("searchapp.api.category_scope", lambda conn, ids: [

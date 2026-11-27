@@ -10,7 +10,7 @@ from .implicit_properties import ScopedProperties, _terms
 from .property_graph_units import measurement
 from .hardware_vocabulary import reviewed_vocabulary
 from .inventory_selection import stem
-from .normalize import text_key
+from .normalize import one_edit, text_key
 from .offers import ELIGIBLE, OFFER_COLUMNS
 
 
@@ -54,6 +54,16 @@ def _occurrences(words, phrase):
     if not phrase or len(phrase) > len(words):
         return []
     return [i for i in range(len(words) - len(phrase) + 1) if words[i : i + len(phrase)] == phrase]
+
+
+def _single_word_typo(words, phrase):
+    if len(words) != len(phrase):
+        return False
+    changes = [(actual, expected) for actual, expected in zip(words, phrase) if actual != expected]
+    return len(changes) == 1 and all(
+        actual.isalpha() and expected.isalpha() and len(expected) >= 4 and one_edit(actual, expected)
+        for actual, expected in changes
+    )
 
 
 def _quantity(tokens):
@@ -203,6 +213,20 @@ class PropertyGraph:
                     ids = self.heads.get((brand, alias), ())
                     if len(ids) == 1:
                         categories.append((i, alias, next(iter(ids))))
+        if not categories and (brand or "условия" in tokens or "характеристики" in tokens):
+            # Only the opening purchase phrase can recover a category. Values later
+            # in the query must never substitute for the product being purchased.
+            recovered = [
+                (i, label, cid)
+                for cid, name in self.category_names.items()
+                if self.members(brand, cid)
+                for label in (_tokens(name),)
+                if 1 <= len(label) <= 4
+                for i in range(min(4, len(words)))
+                if _single_word_typo(tokens[i:i+len(label)], label)
+            ]
+            if len({cid for _, _, cid in recovered}) == 1:
+                categories = recovered
         if not categories:
             return None
         # A category mentioned inside a field name or its value is not a second purchase.
@@ -226,8 +250,9 @@ class PropertyGraph:
             used.update(range(i, i + len(phrase)))
         fields = self.fields(brand, cid)
         anchors = []
-        for key in fields:
-            phrase = _words(_tokens(key))
+        field_terms = {key: _tokens(key) for key in fields}
+        for key, terms in field_terms.items():
+            phrase = _words(terms)
             for i in _occurrences(words, phrase):
                 if not used.intersection(range(i, i + len(phrase))):
                     anchors.append((i, len(phrase), key))
@@ -236,6 +261,26 @@ class PropertyGraph:
             if not used.intersection(range(i, i + length)):
                 chosen.append((i, length, key))
                 used.update(range(i, i + length))
+        if chosen:
+            # A field typo is considered only next to a known separator or after
+            # the product/brand phrase. An exact field always wins at that position.
+            fuzzy = defaultdict(list)
+            for i in range(len(words)):
+                if i in used or (i and i-1 not in used and tokens[i-1] not in _FILLER):
+                    continue
+                for key, phrase in field_terms.items():
+                    span = range(i, i + len(phrase))
+                    if (not used.intersection(span) and
+                            _single_word_typo(tokens[i:i+len(phrase)], phrase)):
+                        fuzzy[i].append((i, len(phrase), key))
+            for options in fuzzy.values():
+                if len(options) == 1:
+                    at, width, key = options[0]
+                    span = range(at, at + width)
+                    if not used.intersection(span) and key not in {item[2] for item in chosen}:
+                        chosen.append((at, width, key))
+                        used.update(span)
+            chosen.sort()
         if len(chosen) < 2:
             if not brand or not allow_implicit:
                 return None
@@ -307,7 +352,26 @@ class PropertyGraph:
         found = [
             (len(terms), i, terms, ids) for terms, ids in values.items() for i in _occurrences(segment, terms)
         ]
-        if not found or ("не" in bare or "без" in bare):
+        if "не" in bare or "без" in bare:
+            return None
+        if not found:
+            value_tokens = tuple(word for word in segment if word not in _FILLER and word != "-")
+            if not value_tokens:
+                return None
+            at = next(iter(_occurrences(segment, value_tokens)), None)
+            if at is None:
+                return None
+            positions = range(at, at + len(value_tokens))
+            quantity = _quantity(value_tokens)
+            if quantity:
+                comparable = [(known, ids) for terms, ids in values.items()
+                              if (known := _quantity(terms)) and known[0] == quantity[0]]
+                if comparable:
+                    return set().union(*(ids for known, ids in comparable if known == quantity)), positions
+            elif all(word.isalpha() for word in value_tokens):
+                recovered = [ids for terms, ids in values.items() if _single_word_typo(value_tokens, terms)]
+                if len(recovered) == 1:
+                    return recovered[0], positions
             return None
         longest = max(n for n, _, _, _ in found)
         best = [(i, ts, ids) for n, i, ts, ids in found if n == longest]

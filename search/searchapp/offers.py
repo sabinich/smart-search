@@ -17,8 +17,14 @@ OFFER_FILTERS = f"""
     AND (%(kind)s::text IS NULL OR o.kind = %(kind)s)
     AND (%(offer_family)s::text IS NULL OR o.family_id = %(offer_family)s)
     AND (%(vendor)s::text[] IS NULL OR lower(o.vendor) = ANY(%(vendor)s))
-    AND (%(license_type)s::text[] IS NULL OR string_to_array(o.license_type,'|') && %(license_type)s)
-    AND (%(duration)s::text[] IS NULL OR string_to_array(o.duration,'|') && %(duration)s)
+    AND (%(license_type)s::text[] IS NULL OR string_to_array(o.license_type,'|') && %(license_type)s
+         OR (o.kind='software' AND o.license_type IS NULL AND 'подписка' = ANY(%(license_type)s)
+             AND o.title_norm ~ '(?:[(,;] *подписка\\M|^подписка\\M)'
+             AND o.title_norm !~ '\\m(?:продлен[[:alpha:]]*|обновлен[[:alpha:]]*|переход[[:alpha:]]*)\\M'))
+    AND (%(duration)s::text[] IS NULL OR string_to_array(o.duration,'|') && %(duration)s
+         OR (o.kind='software' AND o.duration IS NULL AND 'бессрочная' = ANY(%(duration)s)
+             AND o.title_norm ~ '(?:^бессрочная лицензия\\M|[,;] *бессрочн(?:ая|о)[ .]*$)'
+             AND o.title_norm !~ '\\m(?:подписк[[:alpha:]]*|переход[[:alpha:]]*)\\M'))
     AND (%(platform)s::text[] IS NULL OR string_to_array(o.platform,'|') && %(platform)s)
     AND (%(edition)s::text[] IS NULL OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(o.attributes->'Версия') e(value)
         WHERE replace(lower(e.value),'ё','е') = ANY(%(edition)s)))

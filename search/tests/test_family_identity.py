@@ -50,3 +50,51 @@ def test_null_platform_does_not_satisfy_an_explicit_mac_requirement():
             "Лицензия для Мас",
             "Профессиональная",
         }
+
+
+def test_catalog_bound_recovery_keeps_purchase_conditions_and_requires_a_unique_name():
+    names = FamilyNames([
+        dict(title="Kappa Matrix Studio (лицензия)", vendor="Kappa", doc_key="family:matrix"),
+        dict(title="Acme Marel Studio (лицензия)", vendor="Acme", doc_key="family:marel"),
+        dict(title="Acme Marol Studio (лицензия)", vendor="Acme", doc_key="family:marol"),
+    ])
+    found = names.recover("Ищу MAtRix Stdio на год")
+    assert found is not None
+    query, match = found
+    assert query.lower() == "ищу matrix studio на год"
+    assert match.docs == ("family:matrix",) and match.duration == "12 мес."
+    assert names.recover("Maril Studio") is None
+    assert names.recover("артикул Maril Studio 12") is None
+    assert names.recover("аналог Matrix Stdio") is None
+
+
+def test_family_can_be_found_without_a_release_and_keeps_an_explicit_version():
+    names = FamilyNames([
+        dict(title="Acme Crystal Planner 2024 (поставка)", vendor="Acme", doc_key="family:2024"),
+        dict(title="Acme Crystal Planner 2025 (поставка)", vendor="Acme", doc_key="family:2025"),
+    ])
+    assert names.match("Crystal Planner").docs == ("family:2024", "family:2025")
+    assert names.match("Crystal Planner 2024").docs == ("family:2024",)
+    assert names.match("Crystal Planner 2023") is None
+
+
+def test_missing_duration_is_proved_by_an_explicit_perpetual_offer_title():
+    import os
+    import psycopg
+    import pytest
+    from searchapp.offers import OFFER_FILTERS
+
+    dsn = os.getenv("GRAPH_TEST_DSN")
+    if not dsn:
+        pytest.skip("requires local PostgreSQL")
+    sql = """SELECT o.title_norm FROM (VALUES
+        ('planner 2024, бессрочная', NULL::text, 'software'),
+        ('planner 2024, бессрочная', '12 мес.', 'software'),
+        ('подписка на planner, бессрочная', NULL, 'software'),
+        ('переход на planner, бессрочная', NULL, 'software'),
+        ('planner 2024', NULL, 'software')
+        ) AS o(title_norm, duration, kind) WHERE true """ + OFFER_FILTERS[
+            OFFER_FILTERS.index("AND (%(duration)"):OFFER_FILTERS.index("AND (%(platform)")
+        ]
+    with psycopg.connect(dsn) as conn:
+        assert conn.execute(sql, {"duration": ["бессрочная"]}).fetchall() == [("planner 2024, бессрочная",)]

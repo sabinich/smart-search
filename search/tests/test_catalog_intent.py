@@ -107,3 +107,12 @@ def test_suggestion_prefixes_are_bounded_and_do_not_accept_query_syntax():
     assert literal_prefix(r"10%_go\shop") == r"10\%\_go\\shop%"
     assert token_prefix("лазерный прин") == "лазерный <-> прин:*"
     assert token_prefix("x:y & |!") is None
+def test_explicit_requested_software_excludes_reference_to_existing_software():
+    from searchapp.catalog_intent import requests_software
+
+    assert requests_software("Отдел сохраняет отчёты вручную. Нужна отдельная программа для снимков.")
+    assert requests_software("Ищем настольное программное средство для анкет.")
+    assert requests_software("Хочется, чтобы программа сама восстанавливала файлы.")
+    assert requests_software("Какое ПО поставить для виртуализации?")
+    assert not requests_software("Нужен сканер, который передавал бы коды в программу на кассе.")
+    assert not requests_software("Нам не нужна программа, подберите устройство.")

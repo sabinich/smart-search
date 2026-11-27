@@ -6,9 +6,20 @@ from .topics import Topic
 
 
 _CLAUSE = re.compile(r'[;!?\n]+|\.(?=\s)|,(?=\s+(?:а\s+|но\s+)?(?:нуж|ищ|хот|подбир|закуп|заказ|треб))')
-_REQUEST = re.compile(r'(?<!\w)(?P<negative>(?:не|без)\s+)?(?:ищ\w*|нуж\w*|хот\w*|подбер\w*|подбир\w*|подыск\w*|'
+_REQUEST = re.compile(r'(?<!\w)(?P<negative>(?:не|без)\s+)?(?:ищ\w*|нуж\w*|хот\w*|хоч\w*|подбер\w*|подбир\w*|подыск\w*|'
                       r'докупить|дозаказать|закуп\w*|заказ\w*|посовет\w*|покажи\w*|требу\w*|надо|подскаж\w*)\b')
 _BACKGROUND = re.compile(r'\b(?:уже\s+(?:есть|постав\w*|куп\w*|запуст\w*|работ\w*|стоят)|не\s+нуж\w*|отказал\w*\s+от)\b')
+_SOFTWARE_HEAD = re.compile(
+    r'^(?:чтобы\s+)?(?:(?:отдельн\w*|настольн\w*|корпоративн\w*|облачн\w*|локальн\w*|готов\w*|отечественн\w*)\s+){0,3}'
+    r'(?:программ(?:а|у|ы|ное\s+(?:средство|обеспечение))|софт|по\s+для|утилит[ауы]|приложени[ея])\b',
+    re.IGNORECASE,
+)
+_SOFTWARE_OPERATION = re.compile(
+    r"\b(?:(?:какое|какой)\s+(?:по\s+(?:постав\w*|установ\w*|для)|софт)|"
+    r"(?:из|через|с помощью)\s+(?:администраторск\w+|программн\w+|настольн\w+)\s+приложени\w*|"
+    r"(?:файл\w*\b.{0,40}\bархив\w*\b.{0,45}\bраспак\w*|"
+    r"распак\w*\b.{0,38}\b(?:архив\w*|формат\w*)))\b"
+)
 _SPEC_REQUIREMENT = re.compile(r'\b(?:только|строго|допустим\w*|допуска\w*|разреш\w*|обязател\w*|'
                                r'поддерж\w*|требу\w*|минимум|максимум|не\s+(?:менее|более|меньше|больше))\b')
 _STOP = ('программа программный программное обеспечение товар оборудование инструмент устройство решение комплект система '
@@ -79,6 +90,20 @@ def requested_spec_text(value):
                       if clause.strip() not in subject and _SPEC_REQUIREMENT.search(clause)
                       and not _BACKGROUND.search(clause) and not _REQUEST.search(clause)]
     return '; '.join((subject, *qualifications))
+
+
+def requests_software(value):
+    for clause in _CLAUSE.split(text_key(value)):
+        if _BACKGROUND.search(clause):
+            continue
+        if _SOFTWARE_OPERATION.search(clause) and not re.search(
+                r'\b(?:не|без)\s+(?:нуж\w*|хоч\w*|надо|распак\w*|устанав\w*)', clause):
+            return True
+        cues = list(_REQUEST.finditer(clause))
+        if cues and any(not cue["negative"] and _SOFTWARE_HEAD.match(clause[cue.end():].lstrip(" ,:-"))
+                        for cue in cues):
+            return True
+    return False
 
 
 def focused_terms(value):

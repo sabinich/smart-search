@@ -31,6 +31,18 @@ class Workload:
     basic_graphics: bool = False
     program: re.Pattern | None = None
     requires_windows: bool = False
+    demanding_vram: int | None = None
+    demanding_terms: re.Pattern | None = None
+
+    def is_demanding(self, text):
+        return bool(_HEAVY.search(text) or (self.demanding_terms and self.demanding_terms.search(text)))
+
+
+_CAD_PROGRAM = re.compile(r"\b(?:auto[ -]?cad|автокад[аеу]?)\b")
+_CAD_DEMANDING = re.compile(
+    r"\b(?:(?:3[дd]|трехмерн\w+)\s*[- ]?\s*модел\w*|облак\w+\s+точек)\b"
+)
+_PHOTO_PROGRAM = re.compile(r"\b(?:adobe\s+photoshop|photoshop|фотошоп[аеу]?)\b")
 
 
 _PROFILES = (
@@ -63,6 +75,25 @@ _PROFILES = (
         requires_windows=True,
         program=re.compile(r"\b(?:revit|ревит[аеу]?)\b"),
     ),
+    Workload(
+        "AutoCAD",
+        _CAD_PROGRAM,
+        8,
+        "https://www.autodesk.com/support/technical/article/caas/sfdcarticles/sfdcarticles/System-requirements-for-AutoCAD-2026-including-Specialized-Toolsets.html",
+        program=_CAD_PROGRAM,
+        requires_windows=True,
+        demanding_vram=12,
+        demanding_terms=_CAD_DEMANDING,
+    ),
+    Workload(
+        "Photoshop",
+        _PHOTO_PROGRAM,
+        2,
+        "https://helpx.adobe.com/photoshop/desktop/get-started/technical-requirements-installation/adobe-photoshop-on-desktop-technical-requirements.html",
+        program=_PHOTO_PROGRAM,
+        requires_windows=True,
+        demanding_vram=4,
+    ),
 )
 
 
@@ -72,7 +103,7 @@ def workload_constraints(query):
     profiles = tuple(p.label for p in _PROFILES if p.mentions.search(text))
     if not profiles:
         return ()
-    return profiles, bool(_HEAVY.search(text)), bool(_GPU_RENDER.search(text))
+    return profiles, any(profile.is_demanding(text) for profile in _PROFILES if profile.label in profiles), bool(_GPU_RENDER.search(text))
 
 
 def _value(row, field):
@@ -121,7 +152,7 @@ class NotebookWorkload:
         if not link or re.search(r"\b(?:не|без)\s*$", purpose[: link.start()]):
             return None
         goal = purpose[link.end() :]
-        explicit = [profile for profile in _PROFILES if profile.program.search(goal)]
+        explicit = [profile for profile in _PROFILES if profile.program and profile.program.search(goal)]
         profiles = explicit or [profile for profile in _PROFILES if profile.mentions.search(goal)]
         if len(profiles) != 1:
             return None
@@ -130,7 +161,9 @@ class NotebookWorkload:
         rendering = gpu_render or bool(re.search(r"\bрендер\w*\b", goal))
         purpose = re.sub(r"\bрендер\w*\b", " ", _GPU_RENDER.sub(" ", purpose))
         remainder = profile.mentions.sub(" ", _HEAVY.sub(" ", purpose))
-        return cls(profile, bool(_HEAVY.search(goal)), gpu_render, rendering, remainder)
+        if profile.demanding_terms:
+            remainder = profile.demanding_terms.sub(" ", remainder)
+        return cls(profile, profile.is_demanding(goal), gpu_render, rendering, remainder)
 
     def unverified_terms(self, vendor):
         remainder = parse_requested_specs(self.remainder, category_id="70824").lexical
@@ -154,6 +187,7 @@ class NotebookWorkload:
 
     def rank(self, rows):
         selected, basic = [], []
+        required_vram = (self.profile.demanding_vram or self.profile.vram) if self.demanding else self.profile.vram
         for row in rows:
             ram = _memory(row, "Объем установленной ОЗУ")
             vram = _memory(row, "Ёмкость дискретной видеопамяти")
@@ -164,7 +198,7 @@ class NotebookWorkload:
             if ram < (32 if self.demanding else 16) or not gpu:
                 continue
             reason = f"{gpu} · {ram:f} ГБ ОЗУ"
-            if vram >= self.profile.vram and (not self.gpu_render or _RTX.search(text_key(gpu))):
+            if vram >= required_vram and (not self.gpu_render or _RTX.search(text_key(gpu))):
                 selected.append((int(ram >= 32), vram, row, reason + f" · {vram:f} ГБ видеопамяти"))
             elif (
                 not self.demanding
@@ -178,7 +212,7 @@ class NotebookWorkload:
     @property
     def note(self):
         detail = (
-            " Для Revit потребуется поддерживаемая Windows."
+            " Для этой конфигурации потребуется поддерживаемая Windows."
             if self.profile.requires_windows
             else " Для GPU-рендера в Cycles потребуется совместимая ОС и драйвер."
             if self.gpu_render
