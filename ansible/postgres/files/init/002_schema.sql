@@ -33,6 +33,9 @@ CREATE TABLE IF NOT EXISTS search.synonyms (
   dst text,
   weight real DEFAULT 0.6
 );
+-- expand_query() matches tokens with lower(src) = token. Without this index
+-- every token scans all 1240 synonym rows.
+CREATE INDEX IF NOT EXISTS synonyms_src_lower_idx ON search.synonyms (lower(src));
 
 CREATE TABLE IF NOT EXISTS events.outbox (
   id bigserial PRIMARY KEY,

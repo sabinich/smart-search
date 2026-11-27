@@ -80,6 +80,7 @@
         - test_synonyms.sql
         - mock_catalog.sql
         - normalization.sql
+        - test_query_improvements.sql
         - verify_catalog.sql
       tags: postgres
 
@@ -112,6 +113,22 @@
         - synonyms_high.sql
         - synonyms_medium.sql
         - mock_catalog.sql
+      changed_when: false
+      tags: postgres
+
+    - name: Ensure the lower(src) synonym index exists on already-initialized databases
+      ansible.builtin.command: >-
+        docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres
+        psql -U search -d search -v ON_ERROR_STOP=1
+        -c "CREATE INDEX IF NOT EXISTS synonyms_src_lower_idx ON search.synonyms (lower(src))"
+      changed_when: false
+      tags: postgres
+
+    - name: Run query improvement regression checks
+      ansible.builtin.command: >-
+        docker compose -f {{ forge_root }}/docker-compose.yml exec -T postgres
+        psql -U search -d search -v ON_ERROR_STOP=1 -f /sql/test_query_improvements.sql
+      register: query_checks
       changed_when: false
       tags: postgres
 
