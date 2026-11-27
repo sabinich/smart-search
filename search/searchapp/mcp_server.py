@@ -55,6 +55,12 @@ class OfferCard(BaseModel):
     evidence_url: str | None = None
 
 
+class RecommendedOffer(OfferCard):
+    source_offer_id: str
+    relation: str | None = None
+    programmatically_verified: bool = False
+
+
 class Guidance(BaseModel):
     question: str | None = None
     options: list[str] = Field(default_factory=list)
@@ -70,6 +76,8 @@ class SearchAnswer(BaseModel):
     related_only: bool = False
     cards: list[OfferCard] = Field(default_factory=list)
     alternatives: list[OfferCard] = Field(default_factory=list)
+    complements: list[RecommendedOffer] = Field(default_factory=list)
+    bought_together: list[RecommendedOffer] = Field(default_factory=list)
     guidance: Guidance | None = None
     search_id: str | None = None
 
@@ -125,6 +133,14 @@ def _card(row: dict[str, Any]) -> OfferCard:
     )
 
 
+def _recommendations(rows):
+    return [
+        RecommendedOffer(**_card(row).model_dump(), source_offer_id=str(row["source_offer_id"]),
+                         relation=row.get("relation"), programmatically_verified=bool(row.get("programmatically_verified")))
+        for row in rows or [] if row.get("source_offer_id")
+    ]
+
+
 def _guidance(value: dict[str, Any] | None) -> Guidance | None:
     if not value:
         return None
@@ -156,6 +172,8 @@ async def search_catalog_impl(
         route=result.get("route"),
         cards=[_card(dict(row)) for row in result.get("primary") or []],
         alternatives=[_card(dict(row)) for row in result.get("alternatives") or []],
+        complements=_recommendations(result.get("complements")),
+        bought_together=_recommendations(result.get("bought_together")),
         guidance=_guidance(result.get("guidance")),
         related_only=bool(result.get("related_only")), dialog_complete=bool(result.get("dialog_complete")),
         search_id=result.get("search_id"),

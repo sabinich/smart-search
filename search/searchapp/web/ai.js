@@ -29,17 +29,19 @@ async function copyText(text, target) {
 
 document.querySelectorAll('[data-copy-target]').forEach((button) => {
   button.addEventListener('click', () => {
-    const target = document.querySelector(button.dataset.copyTarget);
+    const target = document.getElementById(button.dataset.copyTarget);
     if (target) copyText(target.textContent.trim(), target);
   });
 });
 
 const ask = document.querySelector('#ask-keychik');
 ask?.addEventListener('click', async () => {
-  const text = 'https://forge.sabini.ch/mcp';
-  await copyText(text, document.querySelector('#cfg-url'));
+  const target = document.getElementById('cfg-url');
+  if (!target) return;
+  const copied = await copyText(target.textContent.trim(), target);
   await customElements.whenDefined('pixel-assistant');
-  const keychik = document.querySelector('#keychik');
-  keychik?.say?.('Адрес MCP скопирован. Отдай его агенту, и он найдёт каталог без значка.',
-                 { reason: 'manual', duration: 6500 });
+  const message = copied
+    ? 'Адрес MCP скопирован. Передай его агенту для подключения к каталогу.'
+    : 'Адрес MCP выделен. Нажми Ctrl+C или Cmd+C, чтобы скопировать его.';
+  document.querySelector('#keychik')?.say?.(message, { reason: 'manual', duration: 6500 });
 });
