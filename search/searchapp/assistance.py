@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import json
+import os
 import re
 from threading import BoundedSemaphore
 from time import monotonic
@@ -176,7 +177,10 @@ class Assistant:
 def external_endpoint(url):
     try:
         parts = urlsplit(url)
-        if (parts.scheme == "https" and parts.hostname and not parts.username and not parts.password
+        allow_http = os.getenv("SOFTLINE_EXTERNAL_ASSIST_ALLOW_HTTP", "").lower() in {"1", "true", "yes"}
+        https_ok = parts.scheme == "https"
+        http_ok = allow_http and parts.scheme == "http"
+        if ((https_ok or http_ok) and parts.hostname and not parts.username and not parts.password
                 and not parts.query and not parts.fragment and "\\" not in url
                 and not any(char.isspace() or ord(char) < 32 for char in url)
                 and parts.path.endswith("/chat/completions") and parts.port != 0):

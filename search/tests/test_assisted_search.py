@@ -105,6 +105,15 @@ def test_external_endpoint_requires_https_completion_url(url):
         ExternalAssistant(url, model="demo", token="demo-token", timeout=1)
 
 
+def test_external_endpoint_allows_http_only_with_explicit_opt_in(monkeypatch):
+    url = "http://89.125.213.25:5551/api/v1/chat/completions"
+    monkeypatch.delenv("SOFTLINE_EXTERNAL_ASSIST_ALLOW_HTTP", raising=False)
+    with pytest.raises(ValueError, match="HTTPS"):
+        ExternalAssistant(url, model="demo", token="demo-token", timeout=1)
+    monkeypatch.setenv("SOFTLINE_EXTERNAL_ASSIST_ALLOW_HTTP", "1")
+    assert ExternalAssistant(url, model="demo", token="demo-token", timeout=1).endpoint == url
+
+
 def test_external_provider_uses_portable_chat_protocol(monkeypatch):
     import json
 
