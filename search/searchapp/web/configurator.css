@@ -57,6 +57,18 @@
 .cfg-panel :is(input, textarea, select):user-invalid { border-color: var(--cfg-conflict); }
 .cfg-panel textarea, .cfg-transfer textarea { resize: vertical; }
 .cfg-panel textarea { background: #fcfafc; }
+.cfg-brief-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .85rem; margin: -.35rem 0 .55rem; }
+.cfg-voice-button {
+  display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.25rem;
+  padding: .3rem .65rem; border: 1px solid #bcacc3; border-radius: .4rem;
+  background: var(--paper); color: var(--cfg-dark); font: inherit; font-size: .88rem; font-weight: 650;
+  cursor: pointer;
+}
+.cfg-voice-button:hover { background: var(--cfg-subtle); }
+.cfg-voice-button[data-phase="recording"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+.cfg-voice-button[data-phase="transcribing"] { opacity: .65; cursor: progress; }
+.cfg-voice-status { color: var(--muted); font-size: .86rem; }
+.cfg-voice-status:empty { display: none; }
 .cfg-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .cfg-primary, .cfg-secondary, .cfg-link-button {
   display: inline-flex;
