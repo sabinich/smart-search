@@ -680,9 +680,10 @@ def browse_workload(conn, turn, params, state, limit, started):
 def create_app(settings: Settings):
     assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
                  if settings.assistant_url else None)
-    external_assistant = (ExternalAssistant(settings.external_assistant_url, model=settings.external_assistant_model,
+    external_url = getattr(settings, "external_assistant_url", None)
+    external_assistant = (ExternalAssistant(external_url, model=settings.external_assistant_model,
                                             token=settings.external_assistant_token, timeout=settings.external_assistant_timeout)
-                          if settings.external_assistant_url else None)
+                          if external_url else None)
     planner = (PropertyPlanner(settings.property_planner_url, model=settings.property_planner_model,
                                timeout=settings.property_planner_timeout)
                if getattr(settings, "property_planner_url", None) else None)
