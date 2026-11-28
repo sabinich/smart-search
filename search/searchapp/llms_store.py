@@ -13,7 +13,7 @@ STORE_LLMS_DIR = Path(os.getenv("SOFTLINE_LLMS_DIR", "/opt/forge-infra/llms"))
 PROMOS = (
     ("Astra Linux для компаний до 500 сотрудников",
      "https://store.softline.ru/specials/detail/astra-linux-dlya-kompanij-do-500-sotrudnikov/",
-     "25 авг - 28 дек", ("Astra",)),
+     "25 авг - 28 дек", ("Группа Астра", "Astra", "Астра")),
     ("Миграция на PRO32 со скидкой 40%",
      "https://store.softline.ru/specials/detail/migraciya-na-pro32-so-skidkoj-40/",
      "11 авг - 27 дек", ("PRO32",)),
@@ -25,10 +25,10 @@ PROMOS = (
      "26 июн - 28 дек", ("Content AI",)),
     ("Новая персональная лицензия nanoCAD",
      "https://store.softline.ru/specials/detail/novaia-personalnaia-licenziia-nanocad-rabotaite-otkuda-ugodno/",
-     "19 фев - 27 дек", ("nanoCAD",)),
+     "19 фев - 27 дек", ("Нанософт Разработка", "nanoCAD")),
     ("-50% на бессрочные лицензии PDFelement",
      "https://store.softline.ru/specials/detail/50-na-bessrochnye-licenzii-pdfelement/",
-     "15 мая - 27 дек", ("PDFelement",)),
+     "15 мая - 27 дек", ("Wondershare", "PDFelement")),
     ("50% скидка на UserGate NGFW С100",
      "https://store.softline.ru/specials/detail/50-skidka-na-usergate-ngfw-s100/",
      "1 апр - 31 дек", ("UserGate",)),
@@ -37,7 +37,7 @@ PROMOS = (
      "10 мар - 31 дек", ("Dr.Web",)),
     ("Скидки 30% для медицинских учреждений",
      "https://store.softline.ru/specials/detail/laboratoriya-kasperskogo-skidki-30-dlya-medicinskih-uchrezhdenij/",
-     "до 31 дек 2026", ("Kaspersky",)),
+     "до 31 дек 2026", ("Лаборатория Касперского", "Касперск", "Kaspersky")),
 )
 
 _PROMO_SQL = """
