@@ -35,6 +35,10 @@ class Settings:
     property_planner_url: str | None = None
     property_planner_model: str = ""
     property_planner_timeout: float = 5.0
+    external_assistant_url: str | None = None
+    external_assistant_model: str | None = None
+    external_assistant_token: str | None = None
+    external_assistant_timeout: float = 4.0
 
     @classmethod
     def from_env(cls):
@@ -57,6 +61,11 @@ class Settings:
         orders_token = secret("SOFTLINE_ORDERS_TOKEN")
         if analytics_token and analytics_token == orders_token:
             raise ValueError("Analytics and order tokens must be different")
+        external_url = os.getenv("SOFTLINE_EXTERNAL_ASSIST_URL") or None
+        external_model = os.getenv("SOFTLINE_EXTERNAL_ASSIST_MODEL") or None
+        external_token = secret("SOFTLINE_EXTERNAL_ASSIST_TOKEN") or None
+        if any((external_url, external_model, external_token)) and not all((external_url, external_model, external_token)):
+            raise ValueError("External search assistance requires a URL, model and token")
         return cls(
             dsn=dsn, model_path=Path(model) if model else None,
             analytics_token=analytics_token,
@@ -76,4 +85,8 @@ class Settings:
             assistant_timeout=max(0.25, min(15.0, float(os.getenv("SOFTLINE_ASSIST_TIMEOUT", "8")))),
             assistant_key=secret("SOFTLINE_ASSIST_KEY"),
             assistant_auto=truth("SOFTLINE_ASSIST_AUTO"),
+            external_assistant_url=external_url,
+            external_assistant_model=external_model,
+            external_assistant_token=external_token,
+            external_assistant_timeout=max(0.25, min(8.0, float(os.getenv("SOFTLINE_EXTERNAL_ASSIST_TIMEOUT", "4")))),
         )

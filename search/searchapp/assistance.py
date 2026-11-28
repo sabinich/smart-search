@@ -1,14 +1,17 @@
-"""Optional, bounded query planning through a local llama.cpp service."""
+"""Optional query planning through local or hosted chat-completions services."""
 
+import asyncio
 import ipaddress
 import json
 import re
 from threading import BoundedSemaphore
+from time import monotonic
 from typing import Annotated, Literal
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .catalog_intent import requested_spec_text
@@ -166,6 +169,90 @@ class Assistant:
                 or text_key(evidence) not in request.goal):
             return None, "unchanged"
         return candidates[picked], "planned"
+
+
+def external_endpoint(url):
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme == "https" and parts.hostname and not parts.username and not parts.password
+                and not parts.query and not parts.fragment and "\\" not in url
+                and not any(char.isspace() or ord(char) < 32 for char in url)
+                and parts.path.endswith("/chat/completions") and parts.port != 0):
+            return parts.geturl()
+    except ValueError:
+        pass
+    raise ValueError("External assistance needs a full HTTPS chat-completions endpoint")
+
+
+class ExternalAssistant(Assistant):
+    def __init__(self, endpoint, *, model, token, timeout):
+        self.endpoint = external_endpoint(endpoint)
+        self.model = model
+        self.timeout = timeout
+        self.slot = BoundedSemaphore()
+        self.headers = {"Authorization": f"Bearer {token}"}
+        self._failures = 0
+        self._retry_at = 0.0
+
+    async def _exchange(self, body):
+        async with asyncio.timeout(self.timeout), httpx.AsyncClient(
+            timeout=self.timeout, trust_env=False, follow_redirects=False,
+        ) as client:
+            async with client.stream("POST", self.endpoint, headers=self.headers, json=body) as response:
+                response.raise_for_status()
+                result = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=8192):
+                    result.extend(chunk)
+                    if len(result) > 96 * 1024:
+                        raise ValueError("Assistant response too large")
+        return json.loads(result)
+
+    def _complete(self, system, data, schema, *, max_tokens):
+        if not self.slot.acquire(blocking=False):
+            return None, "busy"
+        try:
+            if monotonic() < self._retry_at:
+                return None, "unavailable"
+            body = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system + "\nВерни ровно один объект JSON по схеме: "
+                     + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))},
+                    {"role": "user", "content": data},
+                ],
+                "temperature": 0, "max_tokens": max_tokens, "stream": False,
+                "response_format": {"type": "json_object"},
+            }
+            try:
+                choice = asyncio.run(self._exchange(body))["choices"][0]
+                if choice.get("finish_reason") != "stop":
+                    raise ValueError("Incomplete assistant response")
+                plan = json.loads(choice["message"]["content"])
+                if not isinstance(plan, dict):
+                    raise ValueError("Expected a JSON object")
+            except (httpx.HTTPError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+                self._failures += 1
+                if self._failures >= 3:
+                    self._retry_at = monotonic() + 30
+                    self._failures = 0
+                return None, "unavailable"
+            self._failures = 0
+            return plan, "planned"
+        finally:
+            self.slot.release()
+
+
+_PRIVATE_INPUT = re.compile(
+    r"(?:\b(?:https?://|www\.)\S+|\b[\w.+-]+@[\w.-]+\.[a-zа-я]{2,}\b|"
+    r"(?<!\w)\+?[\d(][\d(). -]{8,}\d(?!\w)|\b(?:парол\w*|password|api[ -]?key|токен)\s*[:=])", re.I,
+)
+
+
+def external_assistance_allowed(query, result, *, requested, mode, automatic, answered=False):
+    return (mode is None and (requested is True or (requested is None and automatic))
+            and result["status"] in {"clarify", "no_match"}
+            and not (result.get("primary") or result.get("top_four") or _PRIVATE_INPUT.search(query))
+            and len(tokens(query)) >= 5 and can_assist(query, result, answered=answered))
 
 
 def can_assist(query, result, *, answered=False):

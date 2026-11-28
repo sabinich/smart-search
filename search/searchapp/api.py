@@ -22,7 +22,8 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import analytics, configurator
-from .assistance import Assistant, auto_assistance_allowed, can_assist, clarified_query, preserves_requirements, standalone_answer
+from .assistance import (Assistant, ExternalAssistant, auto_assistance_allowed, can_assist, clarified_query,
+                         external_assistance_allowed, preserves_requirements, standalone_answer)
 from .catalog_names import declared_software_identity
 from .category_overview import Overview
 from .cable_selection import CableSelection
@@ -679,6 +680,9 @@ def browse_workload(conn, turn, params, state, limit, started):
 def create_app(settings: Settings):
     assistant = (Assistant(settings.assistant_url, timeout=settings.assistant_timeout, token=settings.assistant_key)
                  if settings.assistant_url else None)
+    external_assistant = (ExternalAssistant(settings.external_assistant_url, model=settings.external_assistant_model,
+                                            token=settings.external_assistant_token, timeout=settings.external_assistant_timeout)
+                          if settings.external_assistant_url else None)
     planner = (PropertyPlanner(settings.property_planner_url, model=settings.property_planner_model,
                                timeout=settings.property_planner_timeout)
                if getattr(settings, "property_planner_url", None) else None)
@@ -966,9 +970,58 @@ def create_app(settings: Settings):
         can_refine_dialog = prompt and not (prompt.get("guidance") or {}).get("options")
         available = (assistant is not None and (dialog is None or can_refine_dialog)
                      and can_assist(combined, result, answered=answered))
-        assist = {"available": available, "status": "not_requested"}
+        external_available = bool(external_assistant and (dialog is None or can_refine_dialog)
+                                  and external_assistance_allowed(combined, result, requested=True, mode=payload.mode,
+                                                                  automatic=False, answered=answered))
+        assist = {"available": available or external_available, "status": "not_requested"}
         automatic = auto_assistance_allowed(enabled=settings.assistant_auto, requested=payload.assist,
                                             mode=payload.mode, available=available, result=result)
+
+        def run_plan(service, *, external=False):
+            nonlocal result
+            plan, status = service.plan(combined)
+            assist["status"] = status
+            if not plan:
+                return
+            if plan.action == "outside":
+                assist["status"] = "no_match" if not result["primary"] else "unchanged"
+                return
+            if plan.action == "clarify":
+                if external and not all(text_key(quote) and text_key(quote) in text_key(combined)
+                                        for quote in plan.evidence):
+                    assist["status"] = "unchanged"
+                    return
+                assist["status"] = "unchanged" if result["primary"] else "clarify"
+                if not result["primary"]:
+                    result["status"] = "clarify"
+                    # Use a catalog question if one has already been selected
+                    # locally. Hosted text may only narrow otherwise empty guidance.
+                    current = result.get("guidance") if external else None
+                    if not current:
+                        question = ("Какой результат нужен и какие условия обязательны?" if external else plan.question)
+                        result["guidance"] = {"question": question, "options": [{"label": "Уточнить запрос", "action": "edit"}]}
+                return
+            assist["status"] = "unchanged" if result["primary"] else "no_match"
+            if not preserves_requirements(combined, plan):
+                return
+            try:
+                with state.pool.connection() as conn:
+                    conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    planned = product_dialog(conn, plan.query, None, filters, state)
+                    if planned and planned.topic:
+                        candidate = browse_result(conn, planned, payload.limit, settings, state, host_filters=filters)
+                    elif planned:
+                        candidate = planned.prompt or lookup(conn, planned.query, planned.scope)
+                    else:
+                        candidate = lookup(conn, plan.query, filters)
+            except (DatabaseError, PoolTimeout):
+                assist["status"] = "unavailable"
+                return
+            if (candidate["status"] == "ok" and candidate["primary"] and candidate["route"] != "semantic"
+                    and (candidate["minimum_distinct_met"] or not result["primary"])):
+                result = {**candidate, "query": payload.query}
+                assist.update(status="refined", query=plan.query)
+
         model_candidates = model_purposes(purpose_candidates) if purpose and not purpose_resolved else []
         model_requested = payload.assist is True or (
             settings.assistant_auto and payload.assist is None and payload.mode is None)
@@ -996,40 +1049,18 @@ def create_app(settings: Settings):
                 assist["automatic"] = True
             phase = perf_counter()
             if available:
-                plan, status = assistant.plan(combined)
-                assist["status"] = status
-                if plan and plan.action == "outside":
-                    assist["status"] = "no_match" if not result["primary"] else "unchanged"
-                elif plan and plan.action == "clarify":
-                    assist["status"] = "unchanged" if result["primary"] else "clarify"
-                    if plan.question and not result["primary"]:
-                        result["status"] = "clarify"
-                        result["guidance"] = {"question": plan.question, "options": [{"label": "Уточнить запрос", "action": "edit"}]}
-                elif plan and preserves_requirements(combined, plan):
-                    assist["status"] = "no_match" if not result["primary"] else "unchanged"
-                    try:
-                        with state.pool.connection() as conn:
-                            conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                            planned = product_dialog(conn, plan.query, None, filters, state)
-                            if planned and planned.topic:
-                                candidate = browse_result(conn, planned, payload.limit, settings, state, host_filters=filters)
-                            elif planned:
-                                candidate = planned.prompt or lookup(conn, planned.query, planned.scope)
-                            else:
-                                candidate = lookup(conn, plan.query, filters)
-                    except (DatabaseError, PoolTimeout):
-                        assist["status"] = "unavailable"
-                    else:
-                        if candidate["status"] == "ok" and candidate["primary"] and candidate["route"] != "semantic" and (
-                            candidate["minimum_distinct_met"] or not result["primary"]
-                        ):
-                            result = {**candidate, "query": payload.query}
-                            assist.update(status="refined", query=plan.query)
-                elif plan:
-                    assist["status"] = "unchanged" if result["primary"] else "no_match"
+                run_plan(assistant)
             else:
                 assist["status"] = "unavailable" if assistant is None else "unchanged"
             result["timings_ms"]["assist"] = round((perf_counter() - phase) * 1000, 2)
+        if (external_available and assist["status"] not in {"refined", "clarify"}
+                and external_assistance_allowed(combined, result, requested=payload.assist, mode=payload.mode,
+                                                automatic=settings.assistant_auto, answered=answered)):
+            phase = perf_counter()
+            prior_time = result["timings_ms"].get("assist", 0)
+            run_plan(external_assistant, external=True)
+            assist.update(provider="external", automatic=payload.assist is None)
+            result["timings_ms"]["assist"] = round(prior_time + (perf_counter() - phase) * 1000, 2)
         result["assist"] = assist
         result["query"] = payload.query
         if payload.answer and payload.answer.strip():
