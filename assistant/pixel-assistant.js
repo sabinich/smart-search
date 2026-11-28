@@ -31,6 +31,7 @@ const GREETINGS = [
 
 const ANIM_DURATION = { idle: 0, blink: 160, wave: 1700, happy: 1200, talk: 1400 };
 const MCP_MESSAGE = 'Внешнего ИИ-агента подключают по MCP. Расскажу, как: сервер, инструменты и права.';
+const MCP_LINK = { href: '/assistant/mcp.html', text: 'Открыть инструкцию по MCP' };
 const GRID = 16;
 
 const STYLE = `
@@ -111,6 +112,15 @@ const STYLE = `
   animation: pm-blink .7s steps(1) infinite;
 }
 .bubble .caret.hidden { display: none; }
+.bubble .bubble-link {
+  display: block;
+  margin-top: 6px;
+  color: #1b5e20;
+  font-weight: 700;
+  text-decoration: underline;
+  word-break: break-word;
+}
+.bubble .bubble-link[hidden] { display: none; }
 @keyframes pm-blink { 50% { opacity: 0; } }
 
 .close {
@@ -168,6 +178,7 @@ class PixelAssistant extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="wrap">
       <div class="bubble" part="bubble" role="status" aria-live="polite">
         <span class="text"></span><span class="caret hidden"></span>
+        <a class="bubble-link" href="#" target="_blank" rel="noopener" hidden></a>
         <button class="close" type="button" aria-label="Закрыть реплику">×</button>
       </div>
       <button class="assistant" type="button" aria-label="Ключик, ассистент Store Softline. Нажмите для меню.">
@@ -181,6 +192,7 @@ class PixelAssistant extends HTMLElement {
     this.bubble = this.shadowRoot.querySelector('.bubble');
     this.bubbleText = this.shadowRoot.querySelector('.bubble .text');
     this.caret = this.shadowRoot.querySelector('.bubble .caret');
+    this.bubbleLink = this.shadowRoot.querySelector('.bubble .bubble-link');
     this.button = this.shadowRoot.querySelector('.assistant');
     this.shadowEl = this.shadowRoot.querySelector('.shadow');
 
@@ -242,15 +254,15 @@ class PixelAssistant extends HTMLElement {
       storageKey: this.getAttribute('storage-key') ?? 'pixel-assistant-visits',
       greetingMessages: [greeting],
       secretMessages: [this.getAttribute('secret-message') || 'Нужна дверь. Прямо сейчас!'],
-      secretChance: 0.18,
-      minSecretClicks: 0,
+      secretChance: 0,
+      minSecretClicks: 2,
       minSecretDelayMs: 12000,
       secretCooldownMs: 60000,
       onSay: (text, meta) => this.say(text, meta),
       onReact: (name) => { if (name !== 'talk') this.play(name); }
     });
     this.brain.start();
-    this.dispatchEvent(new CustomEvent('assistant:start'));
+    this.dispatchEvent(new CustomEvent('assistant:start', { bubbles: true }));
   }
 
   stop() {
@@ -263,14 +275,14 @@ class PixelAssistant extends HTMLElement {
   say(text, meta = {}) {
     if (!text) return;
     this.speaking = true;
-    this._showBubble(String(text), meta.duration ?? 4200);
+    this._showBubble(String(text), meta.duration ?? 4200, meta.link);
     if (meta.reason === 'secret') {
       this.button.classList.add('hinting');
       clearTimeout(this.hintTimer);
       this.hintTimer = setTimeout(() => this.button.classList.remove('hinting'), 8000);
     }
-    this.dispatchEvent(new CustomEvent('assistant:say', {
-      detail: { text: String(text), reason: meta.reason ?? 'manual' }
+    this.dispatchEvent(new CustomEvent('assistant:say', { bubbles: true,
+      detail: { text: String(text), reason: meta.reason ?? 'manual', link: meta.link ?? null }
     }));
   }
 
@@ -289,6 +301,7 @@ class PixelAssistant extends HTMLElement {
     clearTimeout(this.hideTimer);
     this.speaking = false;
     this.caret.classList.add('hidden');
+    this.bubbleLink.hidden = true;
     this.bubble.classList.remove('visible');
     if (this.anim === 'talk') this.play('idle');
   }
@@ -301,7 +314,7 @@ class PixelAssistant extends HTMLElement {
       try { target = document.querySelector(selector); } catch { target = null; }
     }
     if (typeof target?.click === 'function') target.click();
-    this.dispatchEvent(new CustomEvent('assistant:chat', {
+    this.dispatchEvent(new CustomEvent('assistant:chat', { bubbles: true,
       detail: { selector: selector || null, opened: Boolean(target) }
     }));
     return Boolean(target);
@@ -356,8 +369,8 @@ class PixelAssistant extends HTMLElement {
       if (this.clickCount === 1) {
         this.play('happy', 1100);
       } else if (this.clickCount === 2) {
-        this.say(MCP_MESSAGE, { reason: 'mcp', duration: 9000 });
-        this.dispatchEvent(new CustomEvent('assistant:mcp', { detail: { message: MCP_MESSAGE } }));
+        this.say(MCP_MESSAGE, { reason: 'mcp', duration: 12000, link: MCP_LINK });
+        this.dispatchEvent(new CustomEvent('assistant:mcp', { bubbles: true, detail: { message: MCP_MESSAGE, href: MCP_LINK.href } }));
       } else if (this.clickCount >= 3) {
         const secret = this.getAttribute('secret-message') || 'Нужна дверь. Прямо сейчас!';
         this.play('wave', 1400);
@@ -366,8 +379,6 @@ class PixelAssistant extends HTMLElement {
         clearTimeout(this.clickResetTimer);
       }
     });
-    this.button.addEventListener('mouseenter', () => this.brain?.poke('hover'));
-
     this.button.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       this.drag = {
@@ -464,25 +475,34 @@ class PixelAssistant extends HTMLElement {
       this.reward = createRewardStore({
         storageKey: 'assistant-secret-reward',
         codePrefix: 'KEY',
-        onReward: (record) => this.dispatchEvent(new CustomEvent('assistant:reward', { detail: record }))
+        onReward: (record) => this.dispatchEvent(new CustomEvent('assistant:reward', { bubbles: true, detail: record }))
       });
     }
     const record = this.reward.issue();
-    this.dispatchEvent(new CustomEvent('assistant:unlock', {
+    this.dispatchEvent(new CustomEvent('assistant:unlock', { bubbles: true,
       detail: { reward: record, keyhole: keyhole?.id || null }
     }));
   }
 
-  _showBubble(text, duration) {
+  _showBubble(text, duration, link = null) {
     clearInterval(this.typeTimer);
     clearTimeout(this.hideTimer);
     this.bubbleText.textContent = '';
+    this.bubbleLink.hidden = true;
     this.bubble.classList.add('visible');
     const chars = Array.from(text);
+    const finish = () => {
+      this.caret.classList.add('hidden');
+      if (link?.href) {
+        this.bubbleLink.textContent = link.text || 'Открыть страницу';
+        this.bubbleLink.href = link.href;
+        this.bubbleLink.hidden = false;
+      }
+    };
 
     if (this.reduceMotion) {
       this.bubbleText.textContent = text;
-      this.caret.classList.add('hidden');
+      finish();
       this._hideAfter(duration);
       return;
     }
@@ -495,7 +515,7 @@ class PixelAssistant extends HTMLElement {
       this.bubbleText.textContent = chars.slice(0, i).join('');
       if (i >= chars.length) {
         clearInterval(this.typeTimer);
-        this.caret.classList.add('hidden');
+        finish();
         this._hideAfter(Math.max(1200, duration - chars.length * speed));
       }
     }, speed);

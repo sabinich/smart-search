@@ -14,6 +14,8 @@
       - verify.mjs
       - build_art.py
       - secret-reward.js
+      - inject.js
+      - mcp.html
   handlers:
     - name: restart nginx
       ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
@@ -47,17 +49,6 @@
         src: "{{ playbook_dir }}/../assistant/demo.html"
         dest: "{{ forge_root }}/assistant/index.html"
         mode: '0644'
-      tags: assistant
-
-    - name: Update main page with assistant
-      ansible.builtin.copy:
-        src: "{{ playbook_dir }}/../ansible/placeholder/files/index.html"
-        dest: "{{ forge_root }}/placeholder/index.html"
-        mode: '0644'
-      tags: assistant
-
-    - name: Restart placeholder to pick up new index
-      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart placeholder"
       tags: assistant
 
     - name: Write shared docker-compose with the assistant service
@@ -190,6 +181,22 @@
           - Как: страница слушает реплику с причиной `secret`, создает элемент с селектором `keyhole-selector` и ставит его абсолютно в случайное место документа ниже первого экрана. Для попадания нужно прокрутить страницу. Кнопка сброса удаляет скважину и возвращает наверх.
           - Проверка: в браузере до подсказки нет кнопки чата и скважины, после подсказки элемент имеет `position: absolute` и координату за пределами первого экрана. После прокрутки перетаскивание открывает дверь и выдает код.
           - Дальше: подключить серверный выпуск скидки и страницу приложения поиска.
+      tags:
+        - assistant
+        - docs
+
+    - name: Record search page overlay iteration in the server journal
+      ansible.builtin.blockinfile:
+        path: "{{ forge_root }}/ITERATIONS.md"
+        marker: "<!-- {mark} SEARCH OVERLAY -->"
+        insertafter: EOF
+        block: |
+          ## 2026-11-28T10:00:00Z, итерация 14: Ключик поверх страницы поиска
+
+          - Что принесено: главная страница снова показывает витрину поиска. Ключик встраивается в нее поверх через nginx-подстановку скрипта `/assistant/inject.js` перед `</body>`, без правки исходников приложения поиска.
+          - Как: корень `/` снова проксируется на `softline-preview:8955`, витрина поиска осталась главной. Скрипт создает элемент, обрабатывает появление скважины и панель промокода. Случайные подсказки отключены (`secretChance=0`), пасхалку активирует третий клик. Два клика дают реплику про MCP со ссылкой на `/assistant/mcp.html`.
+          - Поведение: при речи спрайт заморожен, двигается пузырь. Печать текста замедлена, интервалы разговоров удвоены. События компонента теперь всплывают, поэтому страница слышит их через document.
+          - Проверка: главная страница отдает витрину поиска и содержит подстановку, два клика показывают ссылку на MCP, три клика создают скважину ниже первого экрана. `node verify.mjs` проходит.
       tags:
         - assistant
         - docs
