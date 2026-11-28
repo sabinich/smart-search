@@ -1,0 +1,310 @@
+' =============================================================================
+' forge.sabini.ch / smart-search — C4-модель (PlantUML + C4-PlantUML stdlib)
+' Источник фактов: репозиторий sabinich/smart-search (origin/main 1ca0d31, 28.11.2026),
+'   AGENTS.md, docs/ITERATIONS.md, search/migrations/001..022,
+'   search/searchapp/, search/scripts/, ansible/, docs/storefront-configurator-release.md.
+' Источник данных поиска: https://store.softline.ru/https-sitemap.xml
+'   (vendors, families, hardwareProducts, softwareProducts-1..8, offers,
+'    categories, blog, frontPages; lastmod 2026-11-21).
+'
+' Рендер: любой PlantUML >= 1.2022 с stdlib (C4) или
+'   https://kroki.io/plantuml/svg/<deflate+base64url>
+' В репозитории НЕТ готового парсера sitemap: контур сбора показан как
+'   требуемый/внешний источник; текущая поставка — YML XML / CSV / JSONL.
+' =============================================================================
+
+@startuml Forge_C4_L1_Context
+!include <C4/C4_Context>
+
+title Уровень 1. Контекст системы: forge.sabini.ch / smart-search
+
+Person(buyer, "Покупатель", "Поиск, карточки, конструктор ТЗ, голосовой ввод")
+Person(operator, "Оператор каталога / PM", "Поставка фида, конфиг источника, проверка и откат")
+Person(analyst, "Аналитик", "Сводки /analytics, детали /analytics/private")
+Person(agent, "Агент / MCP-клиент", "Hermes, Claude Code, ChatGPT, Cursor")
+
+System_Ext(sitemap, "store.softline.ru — Sitemap", "https://store.softline.ru/https-sitemap.xml\n15 дочерних sitemap: vendors, families,\nhardwareProducts, softwareProducts-1..8,\noffers, categories, blog, frontPages\n(lastmod 2026-11-21)")
+System_Ext(pim, "PM / Mindbox export", "Согласованный снимок каталога: YML XML / CSV / JSONL + SHA-256")
+System_Ext(hf, "Hugging Face", "intfloat/multilingual-e5-small\n(загрузка только при сборке образа)")
+System_Ext(llm, "OpenRouter / внешняя LLM", "Необязательный разбор запроса в JSON mode")
+System_Ext(shop, "store.softline.ru — витрина", "Карточки и оформление заказа вне Forge")
+
+System(forge, "forge.sabini.ch", "Умный поиск Softline: витрина, поиск, конструктор, аналитика, MCP, ассистент")
+
+Rel(sitemap, forge, "Источник данных для поиска: индекс → дочерние sitemap → фид", "HTTPS, по расписанию")
+Rel(pim, forge, "Полный снимок или партия", "файл / HTTPS + SHA-256")
+Rel(hf, forge, "Веса E5", "HTTPS, build-time")
+Rel(llm, forge, "Разбор запроса (опционально)", "HTTPS")
+Rel(buyer, forge, "Поиск, ТЗ, голос, карточки", "HTTPS")
+Rel(agent, forge, "MCP tools и каталог для агентов", "/mcp, /llms-full.txt")
+Rel(analyst, forge, "Отчёты по событиям", "/analytics, токен")
+Rel(forge, shop, "Ссылки на карточки и заказ", "внешний URL")
+
+note right of sitemap
+  Требуемый контур сбора: из https-sitemap.xml
+  берутся адреса выборок Softline. Готового
+  парсера в образе softline-preview нет;
+  с 27.11.2026 импорт идёт из YML/CSV/JSONL.
+end note
+SHOW_LEGEND()
+@enduml
+
+@startuml Forge_C4_L2_Container
+!include <C4/C4_Container>
+
+title Уровень 2. Контейнеры forge.sabini.ch (Debian 13, 2 vCPU / 4 GB, Docker Compose)
+
+Person(buyer, "Покупатель / агент")
+System_Ext(sitemap, "store.softline.ru", "https-sitemap.xml и дочерние карты сайта")
+System_Ext(pim, "PM / Mindbox", "Фид или выгрузка + SHA-256")
+System_Ext(llm, "OpenRouter", "Внешняя LLM (опционально)")
+
+System_Boundary(forge, "forge.sabini.ch — один хост, сети edge и app (app: internal)") {
+
+  Container(edge, "forge-nginx", "nginx:1.27-alpine", "Единственный публичный контейнер: 80→301, 443/TLS, ACME webroot, /assistant/, /api/v1/transcribe, / → softline-preview:8955")
+  Container(certbot, "forge-certbot", "certbot/certbot", "Выпуск сертификата; продление /opt/forge-infra/renew-certs.sh, cron 03:30/15:30")
+  Container(api, "softline-preview", "FastAPI + Uvicorn, Python 3.12, :8955", "Витрина, /api/v1/*, /mcp, /ai, /llms-full.txt, /analytics, /configure, /health/*; UID 65532, read_only")
+  ContainerDb(pg, "forge-postgres", "pgvector/pgvector:pg17", "Единственная рабочая БД softline_preview; расширения vector + pg_trgm; volume pgdata")
+  Container(assistant, "forge-assistant", "nginx:1.27-alpine", "Статика Ключика: /assistant/, pixel-assistant.js; только сеть app")
+  Container(asr, "forge-transcriber", "FastAPI + onnx-asr, :9877", "GigaAM v3 CTC ONNX INT8 на CPU; POST /transcribe; ≤6 MB, ≤25 с; модель запечена в образ")
+  Container(refresh, "catalog-refresh (host)", "systemd timer/service + Python 3", "03:35 UTC ±20 мин; refresh_catalog_feed.py, catalog_load.py, catalog_formats.py; /opt/forge-infra/catalog-refresh; состояния /var/lib/softline-catalog-refresh/sources")
+  Container(collect, "Sitemap collector (контур сбора)", "HTTPS-клиент + XML-парсер", "Читает https-sitemap.xml, обходит 15 дочерних sitemap, классифицирует URL и собирает нормализованный фид")
+  Container(worker, "softline-preview --refresh", "Одноразовый контейнер", "импорт партии в БД, пересчёт векторов E5, публикация или откат")
+  Container(model, "E5 model mount", "/models/e5:ro", "multilingual-e5-small, 384 Dimension; model_id e5-small:<git-rev>:mean128-v1")
+  Container(secret, "Secrets mount", "/run/preview:ro", "db, analytics, orders, external-assist token")
+}
+
+Rel(buyer, edge, "HTTPS", "443")
+Rel(edge, api, "location /", "Docker network app, HTTP :8955")
+Rel(edge, assistant, "location /assistant/", "HTTP :80")
+Rel(edge, asr, "location = /api/v1/transcribe", "HTTP :9877, 8 MB")
+Rel(certbot, edge, "ACME webroot", "certbot-www")
+Rel(api, pg, "SQL", "TCP :5432, SOFTLINE_DSN")
+Rel(api, model, "Загрузка весов", "read-only mount")
+Rel(api, secret, "Чтение секретов", "read-only mount")
+Rel(api, llm, "Внешний разбор запроса", "HTTPS, network edge, опционально")
+Rel(collect, sitemap, "GET индекса и 15 дочерних sitemap", "HTTPS")
+Rel(collect, refresh, "Нормализованный фид (offer/category/family)", "файл в incoming")
+Rel(pim, refresh, "YML XML / CSV / JSONL + SHA-256", "файл или HTTPS")
+Rel(refresh, worker, "Запуск импорта и пересчёта", "docker compose run --rm")
+Rel(worker, pg, "upsert / snapshot, vectors", "SQL, транзакция")
+Rel(refresh, edge, "Публикация ревизии / откат", "roll-storefront.sh --refresh")
+
+note right of collect
+  Требуемый источник данных для поиска.
+  Фактический импорт 27.11.2026:
+  Mindbox YML (136 040 офферов),
+  HTTPS или локальный файл, SHA-256.
+end note
+SHOW_LEGEND()
+@enduml
+
+@startuml Forge_C4_L3_SearchComponents
+!include <C4/C4_Component>
+
+title Уровень 3. Компоненты softline-preview (модули searchapp/ — все файлы сгруппированы по слоям)
+
+Container_Boundary(app, "softline-preview :8955 — FastAPI, один процесс") {
+
+  Boundary(g_api, "HTTP и публичные интерфейсы") {
+    Component(api, "api.py", "FastAPI", "app_factory; /api/v1/search, /suggestions, /showcase, /recommendations, /offers/{id}/facts, /families/{id}/offers, /health/*, /ai, /llms-full.txt")
+    Component(cfg, "configurator.py", "APIRouter /configure", "разбор ТЗ, проверка комплекта, ссылка на состав")
+    Component(an, "analytics.py", "APIRouter /api/v1 + /analytics/public", "события, воронка, сводки, /analytics/private")
+    Component(mcp, "mcp_server.py", "MCP SDK 2.x, /mcp", "search_catalog, get_offer, suggest_catalog; catalog://llms-full; rate limit")
+    Component(llms, "llms_full.py", "Отдаёт /llms-full.txt", "50 карточек из БД, кэш 1 час")
+    Component(web, "web/", "HTML/CSS/JS", "index.html, storefront.js, widget.js, widget.css, analytics.js, public-analytics.js")
+  }
+
+  Boundary(g_query, "Понимание запроса и категорий") {
+    Component(norm, "normalize.py", "Python", "compact_query, layout_variant_terms, composed_variant_terms, keyboard_layout_typo")
+    Component(intent, "catalog_intent.py + function_intent.py", "Python", "намерение и functionally-driven выбор раздела")
+    Component(task, "task_catalog.py + task_match.py", "Python/JSON", "описание задачи → тип товара и требуемые свойства")
+    Component(prop, "property_planner.py + property_graph.py + property_graph_units.py + implicit_properties.py", "Python", "план свойств, граф характеристик, единицы измерения")
+    Component(hw, "hardware_vocabulary.py/.json, hardware_purposes.py/.json, hardware_specs.py, hardware_topics.py", "Python/JSON", "аппаратный словарь, назначение, спецификации, темы")
+    Component(names, "catalog_names.py + catalog_attributes.py", "Python", "нормализация названий и атрибутов каталога")
+  }
+
+  Boundary(g_rank, "Поиск, карточки и ранжирование") {
+    Component(search, "search.py", "Python + SQL", "run_search: лексический (plainto_tsquery), вектор, фильтры, RRF-подобное слияние")
+    Component(enc, "encoder.py", "PyTorch / Transformers", "E5 mean-128, 384d, query:/passage:, refresh_vectors")
+    Component(offer, "offer_retrieval.py + offers.py + product_lookup.py", "Python", "выборка офферов, SKU, model_identity")
+    Component(qual, "catalog_quality.py + model_diversity.py", "Python", "проверка качества и diversify моделей в выдаче")
+    Component(facts, "offer_facts.py + fact_provenance.py + offer_metadata.py + evidence_text.py + description_text.py", "Python", "публикация фактов и происхождение данных оффера")
+    Component(recs, "analogs.py + basket.py + graph.py + related_catalog.py", "Python/SQL", "аналоги, совместные покупки, граф связей")
+    Component(disc, "discovery.py + showcase.py + suggestions.py + topics.py + glossary.py + narrative_facets.py + structured_facets.py", "Python", "подборки главной, автокомплит, темы, фасеты")
+    Component(promo, "promotions.py + guidance.py + assistance.py", "Python", "акции, подсказки, внешняя assist-логика")
+    Component(attr, "offer_attributes.py + offer_evidence_index.py", "Python", "характеристики оффера и индекс доказательств")
+  }
+
+  Boundary(g_config, "Конфигуратор и подбор комплекта") {
+    Component(req, "configurator_requirements.py + configurator_validation.py + configurator_catalog.py", "Python", "ConfiguratorInput, валидация требований")
+    Component(sel, "inventory_selection.py + platform_choice.py + software_choices.py", "Python", "выбор оборудования, ОС и ПО")
+    Component(addon, "software_addons.py + workplace_addons.py + catalog_addons.py + cable_selection.py", "Python", "дополнения, рабочие места, кабели")
+    Component(plan, "procurement.py + report/workload_selection.py + purpose_recovery.py", "Python", "закупочные сценарии и восстановление назначения")
+  }
+
+  Boundary(g_data, "Доступ к данным и импорт") {
+    Component(db, "database.py + config.py", "psycopg pool / Settings", "DSN, пул соединений, переменные окружения")
+    Component(feed, "feed.py + catalog_source.py + refresh_catalog.py", "Python", "чтение YML/CSV/JSONL, источники и публикация партии")
+    Component(grimport, "graph_import.py + relationship_import.py", "Python/SQL", "импорт проверённых связей и ревизий")
+  }
+}
+
+Container_Ext(asr, "forge-transcriber / app.py", "FastAPI + GigaAM v3 CTC", "POST /transcribe → JSON с полем text; аудио из браузера")
+Container_Ext(pg, "forge-postgres", "PostgreSQL 17 + pgvector/pg_trgm", "23 таблицы, 3 view, 1 materialized view")
+Container_Ext(llm, "OpenRouter", "Внешняя LLM", "необязательный разбор запроса")
+
+Rel(api, norm, "нормализация")
+Rel(api, search, "run_search")
+Rel(api, disc, "главная и подсказки")
+Rel(api, cfg, "/configure")
+Rel(api, an, "события")
+Rel(mcp, search, "те же правила поиска")
+Rel(search, enc, "вектор запроса")
+Rel(search, pg, "SQL: tsvector, pg_trgm, vector")
+Rel(search, recs, "дополнения и аналоги")
+Rel(cfg, sel, "проверка комплекта")
+Rel(feed, pg, "импорт и пересчёт")
+Rel(grimport, pg, "связи и ревизии")
+Rel(asr, api, "распознанный текст запроса", "JSON")
+Rel(api, llm, "assist (опционально)", "HTTPS")
+
+note right of g_api
+  DTO (Pydantic): SearchInput, SearchFilters,
+  SuggestInput, RecommendationsInput,
+  VariantRefinements, FamilyOfferInput,
+  OfferCard, Guidance, SearchAnswer,
+  OfferDetail, Suggestion, Plan,
+  _Selection, _CommerceEvent, _SearchExit,
+  _PublicRevenue, _PublicSales, _PublicRating,
+  _PublicCommerceItem.
+end note
+SHOW_LEGEND()
+@enduml
+
+@startuml Forge_C4_L3_IngestComponents
+!include <C4/C4_Component>
+
+title Уровень 3. Контур поставки данных: sitemap → каталог → поисковый индекс
+
+System_Ext(sitemap, "https://store.softline.ru/https-sitemap.xml", "индекс, lastmod 2026-11-21")
+Container_Ext(pim, "PM / Mindbox", "YML XML / CSV / JSONL + SHA-256 (действующий путь)")
+
+Boundary(ingest, "Хост Forge — /opt/forge-infra/catalog-refresh + systemd") {
+
+  Component(idx, "SitemapIndexReader (контур сбора)", "HTTPS GET + XML", "читает https-sitemap.xml и список из 15 дочерних sitemap")
+  Component(child, "ChildSitemapFetcher (контур сбора)", "HTTPS GET", "vendors, families, hardwareProducts, softwareProducts-1..8, offers, categories, blog, frontPages")
+  Component(classify, "UrlClassifier (контур сбора)", "Python", "разделяет URL на товары, офферы, семейства, вендоров, категории, blog и служебные страницы")
+  Component(harvest, "PageHarvester / FeedBuilder (контур сбора)", "HTTP + парсер", "собирает карточки в нормализованную партию offer/category/family")
+  Component(stage, "refresh_catalog_feed.py", "Python 3, systemd oneshot", "приём файла или HTTPS, лимиты 512 MB, таймаут, gzip, обязательный SHA-256, дата источника")
+  Component(fmt, "catalog_formats.py", "Python", "конвертация CSV/JSONL → YML; --example csv/jsonl")
+  Component(validate, "Валидация партии", "Python + SQL", "YML-корень, наличие offers, max_removal 0.15, min_snapshot_offers, сравнение с последней квитанцией")
+  Component(load, "catalog_load.py", "Python + psycopg", "source_key=softline, режим snapshot|upsert, --check с откатом транзакции")
+  Component(proj, "refresh_catalog.py", "Python", "проекция полей: index_description, purchase_terms, raw_attributes, attribute_units, quality_status")
+  Component(vectors, "encoder.py + E5", "PyTorch CPU", "вектора 384d, повторное использование при неизменном text_hash")
+  Component(publish, "publish / rollback", "roll-storefront.sh --refresh", "общий lock, квитанции в /var/lib/softline-catalog-refresh/sources, смена ревизии")
+}
+
+Container_Ext(db, "forge-postgres / softline_preview", "PostgreSQL 17", "каталог, поисковый индекс, источники и аналитика")
+
+Rel(idx, child, "список URL")
+Rel(child, classify, "15 карт сайта")
+Rel(classify, harvest, "URL карточек/категорий")
+Rel(harvest, stage, "нормализованный фид")
+Rel(pim, stage, "готовый снимок (реальный путь)")
+Rel(stage, fmt, "формат csv/jsonl")
+Rel(stage, validate, "проверки и лимиты")
+Rel(validate, load, "проверенная партия")
+Rel(load, db, "catalog_sources, catalog_source_imports, catalog_source_ids, catalog_offers, catalog_categories")
+Rel(db, proj, "новые/изменённые офферы")
+Rel(proj, vectors, "текст проекции")
+Rel(vectors, db, "search_documents, search_vectors")
+Rel(load, publish, "успешная транзакция")
+Rel(publish, db, "активная ревизия поиска")
+
+note right of idx
+  Новый/ожидаемый контур: в образе
+  softline-preview прямого парсера
+  sitemap нет — проверено по git-дереву.
+end note
+SHOW_LEGEND()
+@enduml
+
+@startuml Forge_C4_L4_DataModels
+!include <C4/C4_Component>
+
+title Уровень 4. Модель данных и модели forge.sabini.ch (БД softline_preview, 22 миграции)
+
+Container_Boundary(db, "forge-postgres — БД softline_preview (pgvector 384d, pg_trgm)") {
+
+  Boundary(cat, "Каталог и источники") {
+    Component(categories, "catalog_categories", "table", "category_id, parent_id, name, root_id, path; индексы root/parent/name_norm")
+    Component(offers, "catalog_offers", "table", "offer_id, doc_key, family_id, vendor, category_id, kind, available, price, currency, url, attributes, source_key, origin_import_id, index_description, purchase_terms, quality_status")
+    Component(sources, "catalog_sources", "table", "source_key (softline), current_import_id, vector_fields")
+    Component(imports, "catalog_source_imports", "table", "import_id, sha256, mode snapshot|upsert, source_date, offer_count, category_count")
+    Component(ids, "catalog_source_ids", "table", "source_key, entity_kind offer|category|family, local_id → public_id")
+    Component(snaps, "catalog_snapshots", "table", "sha256, source_date, imported_at, offer_count, category_count (legacy) ")
+  }
+
+  Boundary(searchidx, "Поисковый индекс") {
+    Component(docs, "search_documents", "table", "doc_key, title_norm, category_text, document_text, text_hash, fts_ru, fts_simple; GIN + trgm + prefix")
+    Component(vecs, "search_vectors", "table", "doc_key + model_id, text_hash, embedding vector(384)")
+    Component(terms, "catalog_title_terms", "table", "term, typo_keys GIN; словарь названий для раскладки и опечаток")
+    Component(qcat, "catalog_query_categories", "materialized view", "label, label_norm, lexemes, kind, has_available/has_unavailable")
+  }
+
+  Boundary(recs, "Рекомендации и связи") {
+    Component(vedges, "recommendation_verified_edges", "table", "проверенные compatible_with / complements / topical, reason, source_url, version")
+    Component(rev, "recommendation_relationship_revisions", "table", "ревизии связей")
+    Component(baskets, "recommendation_basket_snapshot", "table", "снимок корзины для доказательств")
+    Component(pairs, "recommendation_basket_pairs", "table", "пары offer_a / offer_b")
+    Component(vstruct, "recommendation_structural_edges", "view", "автоматические ребра по категории, family, vendor и атрибутам")
+    Component(vcurrent, "recommendation_relationship_current", "view", "текущие ревизии связей")
+    Component(vpublished, "recommendation_published_edges", "view", "опубликованные связи")
+  }
+
+  Boundary(an, "Аналитика") {
+    Component(asearches, "analytics_searches", "table", "запросы, маршрут, previous_search_id, сессия, текст")
+    Component(served, "analytics_served_results", "table", "показанные результаты")
+    Component(events, "analytics_events", "table", "переходы и действия")
+    Component(olinks, "analytics_order_links", "table", "связь результата и заказа")
+    Component(ostatus, "analytics_order_statuses", "table", "статусы заказа")
+    Component(exits, "analytics_search_exits", "table", "нулевые результаты и отказы")
+    Component(sales, "analytics_sales_lines", "table", "оплаченные строки заказов")
+    Component(saleevents, "analytics_sales_line_events", "table", "события по строкам заказов")
+    Component(reviewsubj, "analytics_review_subjects", "table", "предметы отзывов")
+    Component(reviews, "analytics_review_events", "table", "события отзывов")
+  }
+}
+
+Boundary(models, "Модели") {
+  Component(e5, "multilingual-e5-small", "ML, CPU", "intfloat, закреплённая ревизия; mean pooling 128 токенов; 384d; model_id e5-small:<rev>:mean128-v1")
+  Component(giga, "gigaam-v3-ctc", "ML, ONNX INT8 CPU", "распознавание речи в forge-transcriber, ≤25 с аудио")
+  Component(extllm, "OpenRouter LLM", "внешняя модель", "JSON mode, необязательный разбор запроса")
+  Component(dto_in, "SearchInput / SearchFilters / SuggestInput / RecommendationsInput / VariantRefinements / FamilyOfferInput", "Pydantic DTO", "HTTP-контракт API")
+  Component(dto_out, "OfferCard / Guidance / SearchAnswer / OfferDetail / Suggestion", "Pydantic DTO", "контракт MCP и карточек")
+  Component(dto_other, "ConfiguratorInput / Plan / _Selection / _CommerceEvent / _SearchExit / _PublicRevenue / _PublicSales / _PublicRating / _PublicCommerceItem", "Pydantic DTO", "конфигуратор и аналитика")
+}
+
+Rel(ids, offers, "публичные ID SKU")
+Rel(sources, imports, "current_import_id")
+Rel(imports, offers, "origin_import_id")
+Rel(categories, offers, "category_id")
+Rel(offers, docs, "doc_key")
+Rel(docs, vecs, "doc_key + text_hash")
+Rel(terms, docs, "словарь для recovery")
+Rel(qcat, categories, "materialized из категорий и офферов")
+Rel(vedges, vpublished, "ревизии → публикация")
+Rel(events, olinks, "selected_result")
+Rel(sales, saleevents, "строка заказа")
+Rel(e5, vecs, "embedding")
+Rel(giga, dto_in, "текст запроса в SearchInput")
+Rel(extllm, dto_out, "разбор → карточки")
+
+note bottom of db
+  Итого: 23 таблицы, 3 view,
+  1 materialized view (22 миграции).
+  Демо-БД search удалена 27.11.2026.
+end note
+SHOW_LEGEND()
+@enduml
