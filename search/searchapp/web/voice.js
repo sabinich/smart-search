@@ -29,9 +29,47 @@
       this.resolve = null;
       this.reject = null;
       this.cancelled = false;
+      this.audioCtx = null;
+      this.meterFrame = null;
+      this.meterActive = false;
     }
 
-    start({ maxMs = 15000 } = {}) {
+    startMeter(stream, onLevel) {
+      const AudioContext = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!onLevel || typeof AudioContext !== "function") return;
+      try {
+        const ctx = new AudioContext();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.8;
+        source.connect(analyser);
+        const samples = new Uint8Array(analyser.fftSize);
+        const slow = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        let last = 0;
+        this.audioCtx = ctx;
+        this.meterActive = true;
+        const tick = (now) => {
+          if (!this.meterActive) return;
+          if (now - last >= (slow ? 250 : 33)) {
+            last = now;
+            analyser.getByteTimeDomainData(samples);
+            let sum = 0;
+            for (const sample of samples) {
+              const value = (sample - 128) / 128;
+              sum += value * value;
+            }
+            onLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4));
+          }
+          this.meterFrame = requestAnimationFrame(tick);
+        };
+        this.meterFrame = requestAnimationFrame(tick);
+      } catch {
+        // A level meter is optional; recording must still work.
+      }
+    }
+
+    start({ maxMs = 15000, onLevel } = {}) {
       if (!supported()) return Promise.reject(tagged("unsupported", "unsupported"));
       this.cancel();
       this.cancelled = false;
@@ -48,6 +86,7 @@
           const mimeType = pickMimeType();
           const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
           this.stream = stream;
+          this.startMeter(stream, onLevel);
           this.recorder = recorder;
           this.chunks = [];
           this.resolve = resolve;
@@ -95,6 +134,11 @@
     cleanup() {
       clearTimeout(this.timer);
       this.timer = null;
+      this.meterActive = false;
+      if (this.meterFrame) cancelAnimationFrame(this.meterFrame);
+      this.meterFrame = null;
+      this.audioCtx?.close().catch(() => {});
+      this.audioCtx = null;
       this.stream?.getTracks().forEach((track) => track.stop());
       this.stream = null;
       this.recorder = null;
