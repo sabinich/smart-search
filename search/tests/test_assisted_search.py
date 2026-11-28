@@ -2,7 +2,7 @@
 import pytest
 
 from searchapp.assistance import (Assistant, ExternalAssistant, Plan, can_assist, external_assistance_allowed,
-                                  preserves_requirements)
+                                  preserves_requirements, stream_of_thought)
 
 
 @pytest.mark.parametrize("url", ["https://127.0.0.1:8080", "http://10.42.0.1:8080",
@@ -328,3 +328,40 @@ def test_rewrite_keeps_workload_qualification():
     assert not preserves_requirements(source, plan)
     assert preserves_requirements(source, plan.model_copy(
         update={"query": "ноутбук для сложных сцен в Blender"}))
+
+
+@pytest.mark.parametrize("query", [
+    "Обновление лицензии Касперский не возможно, почему автоматом подписка не продлевается, что делать",
+    "Здравствуйте подскажите у нас 1с не работает курсор песочные часы подскажите в чем проблема мы обновились",
+    "так у нас ноутбук не работает мы обновились и теперь все тормозит подскажите что делать короче",
+    "Нужна лицензия на пять сотрудников астра лиinux или астра лицензия сколько стоит подскажите",
+])
+def test_stream_of_thought_detects_rambling_and_voice_like_queries(query):
+    assert stream_of_thought(query)
+
+
+@pytest.mark.parametrize("query", [
+    "ноутбук для работы с таблицами",
+    "Нужен ноутбук без Windows до 50000 рублей",
+    "ИБП для маршрутизатора",
+    "Артикул JX-4270-X",
+])
+def test_stream_of_thought_ignores_plain_product_queries(query):
+    assert not stream_of_thought(query)
+
+
+def test_external_assist_accepts_stream_of_thought_even_with_search_results():
+    params = {"requested": True, "mode": None, "automatic": False}
+    result = {"status": "ok", "route": "lexical", "reason": "catalog_match",
+              "primary": [{"offer_id": "1"}], "top_four": [{"offer_id": "1"}]}
+    query = "Здравствуйте подскажите у нас 1с не работает обновились почему подписка не продлевается что делать"
+    assert stream_of_thought(query)
+    assert external_assistance_allowed(query, result, **params)
+
+
+def test_search_input_accepts_500_character_query():
+    from searchapp.api import SearchInput
+
+    assert SearchInput(query="x" * 500).query == "x" * 500
+    with pytest.raises(ValueError):
+        SearchInput(query="x" * 501)

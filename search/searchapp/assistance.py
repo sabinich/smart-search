@@ -57,6 +57,8 @@ _SYSTEM = (
     "outside: случайный текст, запрос вне допустимых групп магазина или обращение не о поиске. "
     "Если покупатель дал уточнение, используй его для выбора. Сохрани остальные обязательные условия. "
     "Не добавляй новые модели, разъёмы, технологии и характеристики. Для find и outside поле question пустое.\n"
+    "Текст может быть голосовой расшифровкой или потоком мыслей: отбрось слова-паразиты и риторические "
+    "вопросы, но сохрани все ограничения и дословные цитаты для evidence.\n"
     "Пример: «В филиале свет пропадает, сетевое оборудование должно прожить пару минут» -> "
     "find; product=источник бесперебойного питания; query=ИБП; evidence=[«свет пропадает»]."
 )
@@ -246,13 +248,52 @@ _PRIVATE_INPUT = re.compile(
     r"(?:\b(?:https?://|www\.)\S+|\b[\w.+-]+@[\w.-]+\.[a-zа-я]{2,}\b|"
     r"(?<!\w)\+?[\d(][\d(). -]{8,}\d(?!\w)|\b(?:парол\w*|password|api[ -]?key|токен)\s*[:=])", re.I,
 )
+_STREAM_MARKERS = re.compile(
+    r"\b(?:здравствуйте|добрый\s+день|подскажите|скажите|пожалуйста|короче|в\s+итоге|и\s+вот|ну\s+вот|"
+    r"типа|то\s+есть|вообще|у\s+нас|у\s+меня|уже|опять|почему|что\s+делать|как\s+быть|на\s+деле|"
+    r"просто|при\s+этом|однако|к\s+сожалению|честно)\b", re.I,
+)
+_PROBLEM_MARKERS = re.compile(
+    r"\b(?:не\s+работа\w*|не\s+продлева\w*|не\s+мож\w*|ошибк\w*|сбой|пропа\w*|отключ\w*|"
+    r"тормоз\w*|медлен\w*|висн\w*|зависа\w*|пишет|ругает\w*|невозможно)\b", re.I,
+)
+_STREAM_INTENTS = (
+    re.compile(r"\b(?:купить|нуж\w*|подобр\w*|заказ\w*|приобрест\w*)\b", re.I),
+    re.compile(r"\b(?:сч[её]т|документ\w*|эдо|возврат|доставк\w*|продл\w*|активац\w*)\b", re.I),
+    re.compile(r"\b(?:или|либо|лучше|аналог\w*|вместо|сравн\w*)\b", re.I),
+)
+
+
+def stream_of_thought(query):
+    """Detect a rambling customer text, including a raw voice transcript."""
+    words = tokens(text_key(query))
+    count = len(words)
+    if count < 8:
+        return False
+    markers = len(_STREAM_MARKERS.findall(query))
+    problems = len(_PROBLEM_MARKERS.findall(query))
+    intents = sum(bool(pattern.search(query)) for pattern in _STREAM_INTENTS)
+    punctuation = len(re.findall(r"[.!?;:,]", query))
+    if markers >= 3 or (markers >= 2 and problems >= 1 and count >= 10):
+        return True
+    if intents >= 2 and (markers >= 1 or problems >= 1) and count >= 10:
+        return True
+    if count >= 14 and problems >= 2:
+        return True
+    return count >= 16 and punctuation <= 2 and (markers >= 1 or intents >= 2)
 
 
 def external_assistance_allowed(query, result, *, requested, mode, automatic, answered=False):
-    return (mode is None and (requested is True or (requested is None and automatic))
-            and result["status"] in {"clarify", "no_match"}
-            and not (result.get("primary") or result.get("top_four") or _PRIVATE_INPUT.search(query))
-            and len(tokens(query)) >= 5 and can_assist(query, result, answered=answered))
+    if mode is not None or not (requested is True or (requested is None and automatic)):
+        return False
+    if _PRIVATE_INPUT.search(query) or not can_assist(query, result, answered=answered):
+        return False
+    if len(tokens(query)) < 5:
+        return False
+    if stream_of_thought(query):
+        return True
+    return (result["status"] in {"clarify", "no_match"}
+            and not (result.get("primary") or result.get("top_four")))
 
 
 def can_assist(query, result, *, answered=False):

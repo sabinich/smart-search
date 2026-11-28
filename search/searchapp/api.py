@@ -131,7 +131,7 @@ def task_scope(conn, task, query, filters):
 
 class SearchInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    query: Annotated[str, Field(max_length=240)]
+    query: Annotated[str, Field(max_length=500)]
     filters: SearchFilters = Field(default_factory=SearchFilters)
     limit: Annotated[int, Field(ge=4, le=MAX_RESULTS)] = 8
     mode: Literal["lexical", "hybrid", "adaptive"] | None = None
@@ -188,7 +188,7 @@ class VariantRefinements(BaseModel):
 
 class FamilyOfferInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    query: Annotated[str, Field(max_length=240)]
+    query: Annotated[str, Field(max_length=500)]
     filters: SearchFilters = Field(default_factory=SearchFilters)
     refinements: VariantRefinements = Field(default_factory=VariantRefinements)
     offset: Annotated[int, Field(ge=0, le=1_000_000)] = 0
