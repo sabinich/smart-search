@@ -10,6 +10,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    networks: [app, "${SOFTLINE_EXTERNAL_ASSIST_NETWORK:-app}"]
     environment:
       USER: softline
       HF_HOME: /tmp/huggingface

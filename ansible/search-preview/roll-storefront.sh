@@ -79,6 +79,9 @@ if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "1"\n')
 if 'SOFTLINE_MCP_HOST:' not in source:
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_MCP_HOST: forge.sabini.ch\n')
+if not re.search(r'(?m)^    networks:', source):
+    source=source.replace('    environment:\n',
+                          '    networks: [app, "${SOFTLINE_EXTERNAL_ASSIST_NETWORK:-app}"]\n    environment:\n')
 assist_env = {
     'SOFTLINE_ASSIST_AUTO': 'false',
     'SOFTLINE_EXTERNAL_ASSIST_URL': '',
