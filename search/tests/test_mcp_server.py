@@ -8,7 +8,7 @@ from starlette.applications import Starlette
 from starlette.routing import Mount
 from starlette.testclient import TestClient
 
-from searchapp import mcp_server
+from searchapp import agent_analytics, mcp_server
 
 
 class FakeConn:
@@ -105,6 +105,16 @@ def test_suggest_catalog(monkeypatch):
     assert rows[0].query == "Astra Linux"
 
 
+def test_offer_resource_impl():
+    row = {"offer_id": "demo-1", "title": "Пример", "vendor": "Пример", "vendor_code": "K45",
+           "kind": "hardware", "price": 2400, "currency": "RUB", "available": True,
+           "license_type": None, "duration": None, "platform": None,
+           "url": "https://store.softline.ru/", "attributes": {}, "category": "Клавиатуры"}
+    result = asyncio.run(mcp_server.offer_resource_impl(state(row), "demo-1"))
+    assert result["offer_id"] == "demo-1"
+    assert result["title"] == "Пример"
+
+
 def test_server_mount_contract():
     server = mcp_server.create_mcp_server(lambda: None)
     asgi = mcp_server.streamable_asgi(server, host="testserver")
@@ -136,7 +146,8 @@ def test_streamable_http_exposes_tools():
         assert listing.status_code == 200
         payload = json.loads(re.search(r"data: (\{.*\})", listing.text).group(1))
         names = {tool["name"] for tool in payload["result"]["tools"]}
-        assert {"search_catalog", "get_offer", "suggest_catalog"} <= names
+        assert {"search_catalog", "get_offer", "suggest_catalog",
+                "zero_result_queries", "query_analytics"} <= names
 
         resources = client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 3, "method": "resources/list", "params": {},
@@ -144,6 +155,13 @@ def test_streamable_http_exposes_tools():
         resource_payload = json.loads(re.search(r"data: (\{.*\})", resources.text).group(1))
         assert any(item["uri"] == "catalog://llms-full"
                    for item in resource_payload["result"]["resources"])
+
+        templates = client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 5, "method": "resources/templates/list", "params": {},
+        })
+        template_payload = json.loads(re.search(r"data: (\{.*\})", templates.text).group(1))
+        assert any(item.get("uriTemplate") == "catalog://offer/{offer_id}"
+                   for item in template_payload["result"]["resourceTemplates"])
 
         reading = client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 4, "method": "resources/read",
@@ -168,3 +186,53 @@ def test_mcp_only_owns_its_public_endpoint(monkeypatch):
 def test_llms_full_has_fifty_cards():
     text = mcp_server.LLMS_FULL.read_text(encoding="utf-8")
     assert len(re.findall(r"(?m)^## \d+\. ", text)) == 50
+
+
+class AnalyticsCursor:
+    def __init__(self, script):
+        self.script = list(script)
+        self.rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.rows = self.script.pop(0)
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class AnalyticsConn:
+    def __init__(self, script):
+        self.script = script
+
+    def cursor(self):
+        return AnalyticsCursor(self.script)
+
+
+def test_zero_result_queries_implementation():
+    from datetime import datetime, timezone
+
+    conn = AnalyticsConn([[{"query_text": "антивирус", "n": 7,
+                            "last_seen": datetime(2026, 11, 27, tzinfo=timezone.utc)}]])
+    rows = agent_analytics.zero_result_queries_impl(conn, days=30, limit=50)
+    assert rows[0].query == "антивирус"
+    assert rows[0].count == 7
+    assert rows[0].last_seen.startswith("2026-11-27")
+
+
+def test_query_analytics_implementation():
+    totals = [{"total_searches": 12, "zero_match": 3, "clarify": 2,
+               "avg_elapsed_ms": 145.5, "sessions": 9}]
+    offers = [{"offer_id": "111"}, {"offer_id": "222"}]
+    result = agent_analytics.query_analytics_impl(AnalyticsConn([totals, offers]), "антивирус", 30)
+    assert result.total_searches == 12
+    assert result.zero_match == 3
+    assert result.top_offers == ["111", "222"]
