@@ -9,8 +9,10 @@
 | `search_catalog` | Ранжированный поиск с фильтрами `vendor`, `category_id`, `license_type`, `kind`, `available`. Принимает ответ покупателя в поле `answer`. Возвращает карточки, альтернативы, совместимые дополнения, совместные покупки и исход подбора по тем же правилам, что и виджет. Запрос агента не учитывается в покупательской воронке. |
 | `get_offer` | Возвращает опубликованные факты по одному `offer_id`. |
 | `suggest_catalog` | Автокомплит по короткому запросу, те же правила, что у виджета. |
+| `zero_result_queries` | Топ запросов без выдачи за период: `query`, `count`, `last_seen` из `analytics_searches` со статусом `no_match`. |
+| `query_analytics` | Спрос по одному точному запросу: всего поисков, `no_match`, `clarify`, среднее время, топ offer_id, число сессий. |
 
-В `complements` и `bought_together` поле `source_offer_id` указывает основной товар. Основание подбора передаётся в `reason`, источник — в `evidence_url`. Ресурс `catalog://llms-full` формируется из текущей базы и доступен для чтения также по адресу `/llms-full.txt`.
+В `complements` и `bought_together` поле `source_offer_id` указывает основной товар. Основание подбора передаётся в `reason`, источник — в `evidence_url`. Ресурс `catalog://llms-full` формируется из текущей базы и доступен для чтения также по адресу `/llms-full.txt`. Добавлен resource template `catalog://offer/{offer_id}`: он перечисляется в `resources/templates/list` и возвращает JSON-карточку по конкретному `offer_id`.
 
 ## Конфигурация клиента
 

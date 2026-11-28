@@ -178,3 +178,11 @@
 - Выложено на Forge: ревизия `ef42bb88f59288bb7792005534c3df398612b118`, образ с таймером `softline-llms-refresh.timer` на 04:10 UTC. Публичные `/llms.txt` и `/llms-full.txt` вернули 200; полный файл содержит 483 карточки, около 340 КБ, девять акционных разделов и все корневые категории. Endpoint отдаёт `X-Source: daily-file`, MCP-ресурс возвращает тот же текст.
 - Таймер активен и включён; ручная генерация через `python -m searchapp.mcp_cli llms-store /opt/forge-infra/llms` записала файлы в смонтированный каталог. Базовый образ, база, модель и секреты не менялись.
 
+## 2026-11-28, P0-улучшения MCP-сервера
+
+- Добавлен resource template `catalog://offer/{offer_id}` с параметром `offer_id: str`. Он перечисляется в `resources/templates/list` и возвращает JSON-карточку из `catalog_offers`.
+- Добавлены инструменты `zero_result_queries` и `query_analytics` с типизированным structured output. Источник - `analytics_searches`, `analytics_served_results`, `analytics_events` и `analytics_search_exits`; в базе уже есть индексы по `query_text`, `submitted_at` и `(route, submitted_at)`.
+- API-факты подтверждены через mcp context7 для SDK 2.x: resource templates, list[BaseModel] output schema, отсутствие experimental Tasks и resolver-паттерн для elicitation.
+- Подготовлено без выкладки: 1126 тестов проходят, 108 пропущены; HTTP-проба подтверждает `tools/list` с пятью инструментами и `resources/templates/list` с шаблоном карточки.
+
+

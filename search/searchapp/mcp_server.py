@@ -14,6 +14,7 @@ from typing import Annotated, Any, Protocol
 import anyio
 from pydantic import BaseModel, Field
 
+from .agent_analytics import QueryAnalytics, ZeroResultQuery, query_analytics_impl, zero_result_queries_impl
 from .llms_store import STORE_LLMS_DIR, render_store_llms_full
 from .normalize import interpret, text_key
 from .search import effective_filters, search_parameters
@@ -222,6 +223,11 @@ async def get_offer_impl(state: RuntimeState, offer_id: str) -> OfferDetail:
     )
 
 
+async def offer_resource_impl(state: RuntimeState, offer_id: str) -> dict[str, Any]:
+    detail = await get_offer_impl(state, offer_id)
+    return detail.model_dump()
+
+
 async def suggest_catalog_impl(state: RuntimeState, query: str, *, limit: int = 8) -> list[Suggestion]:
     def run():
         with state.pool.connection() as conn:
@@ -262,7 +268,8 @@ def create_mcp_server(get_state):
         name="softline-catalog",
         instructions="Search the Softline catalog with the local ranked index. "
                      "Use search_catalog first; use suggest_catalog for short drafts "
-                     "and get_offer for one SKU by identifier.",
+                     "and get_offer for one SKU by identifier. "
+                     "Use zero_result_queries and query_analytics for demand data.",
     )
 
     @server.tool(name="search_catalog", description="Ranked catalog search with vendor, category, license and availability filters.")
@@ -290,6 +297,36 @@ def create_mcp_server(get_state):
         limit: Annotated[int, Field(ge=1, le=6)] = 6,
     ) -> list[Suggestion]:
         return await suggest_catalog_impl(get_state(), query, limit=limit)
+
+    @server.tool(name="zero_result_queries", description="Top queries with no matching offers over a time window.")
+    async def zero_result_queries(
+        days: Annotated[int, Field(ge=1, le=365)] = 30,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+    ) -> list[ZeroResultQuery]:
+        def run():
+            with get_state().pool.connection() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                return zero_result_queries_impl(conn, days, limit)
+
+        return await anyio.to_thread.run_sync(run)
+
+    @server.tool(name="query_analytics", description="Search demand and CTR data for one exact query text.")
+    async def query_analytics(
+        query: Annotated[str, Field(min_length=1, max_length=240)],
+        days: Annotated[int, Field(ge=1, le=365)] = 30,
+    ) -> QueryAnalytics:
+        def run():
+            with get_state().pool.connection() as conn:
+                conn.execute("SET TRANSACTION READ ONLY")
+                return query_analytics_impl(conn, query, days)
+
+        return await anyio.to_thread.run_sync(run)
+
+    @server.resource("catalog://offer/{offer_id}", name="offer", title="Catalog offer",
+                     description="Published facts for one offer by offer_id.",
+                     mime_type="application/json")
+    async def offer(offer_id: str) -> dict[str, Any]:
+        return await offer_resource_impl(get_state(), offer_id)
 
     @server.resource("catalog://llms-full", name="llms-full", title="Markdown product cards",
                      description="Machine-readable catalog cards for agents.",
