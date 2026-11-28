@@ -8,6 +8,7 @@
   <link rel="icon" href="static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="static/storefront.css">
   <link rel="preload" href="static/widget.css" as="style">
+  <script defer src="static/voice.js"></script>
   <script defer src="static/widget.js" data-target="#search" data-api="api/v1" data-storefront="true"></script>
   <script defer src="static/storefront.js"></script>
 </head>
@@ -33,41 +34,6 @@
         <h1>Каталог для бизнеса</h1>
         <p>Оборудование и ПО. Ищите по названию, артикулу или задаче.</p>
       </header>
-      <aside class="storefront-companion" slot="companion" aria-labelledby="voice-title">
-        <h2 class="storefront-visually-hidden" id="voice-title">Ключик</h2>
-        <button type="button" class="storefront-voice-trigger" id="voice-toggle" aria-labelledby="voice-title voice-action-label"
-                aria-expanded="false" aria-controls="voice-panel" hidden>
-          <span class="storefront-mascot" aria-hidden="true">
-            <pixel-assistant position="inline" scale="3" autostart="false" inert aria-hidden="true">
-              <img src="static/keychik.png" width="48" height="48" alt="">
-            </pixel-assistant>
-          </span>
-          <span class="storefront-companion-copy">
-            <span class="storefront-companion-name" aria-hidden="true">Ключик</span>
-            <span id="voice-action-label">Говорить</span>
-          </span>
-          <span class="storefront-voice-glyph" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <rect x="9" y="2.5" width="6" height="12" rx="3"/>
-              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/>
-            </svg>
-          </span>
-        </button>
-        <a class="storefront-text-action" href="/assistant/">Об ассистенте</a>
-        <p id="voice-status" class="storefront-voice-status" role="status" aria-atomic="true"></p>
-        <div id="voice-panel" class="storefront-voice-panel" hidden>
-          <form id="voice-review" class="storefront-voice-review" hidden>
-            <label for="voice-transcript">Распознанный запрос</label>
-            <textarea id="voice-transcript" rows="2" maxlength="240" required></textarea>
-            <button type="submit" class="storefront-button storefront-primary">Найти по этому запросу</button>
-          </form>
-          <div class="storefront-voice-actions">
-            <button type="button" id="voice-stop" class="storefront-text-action" hidden>Остановить</button>
-            <button type="button" id="voice-retry" class="storefront-text-action" hidden>Повторить</button>
-            <button type="button" id="voice-manual" class="storefront-text-action">Ввести вручную</button>
-          </div>
-        </div>
-      </aside>
       <noscript><p>Для поиска по каталогу включите JavaScript или <a href="https://store.softline.ru/">откройте магазин Softline</a>.</p></noscript>
     </div>
     <section class="storefront-shelf" aria-labelledby="showcase-title" hidden>

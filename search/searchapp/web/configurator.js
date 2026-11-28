@@ -504,3 +504,59 @@ if (shareToken) {
     announce("Комплект заново проверен по текущему каталогу.");
   });
 }
+
+const voiceApi = globalThis.SoftlineVoice;
+const briefVoice = byId("brief-voice");
+if (voiceApi?.supported() && briefVoice) {
+  const recorder = new voiceApi.Recorder();
+  const voiceLabel = byId("brief-voice-label");
+  const voiceStatus = byId("brief-voice-status");
+  const errors = {
+    "not-allowed": "Доступ к микрофону запрещён. Разрешите его или введите ТЗ вручную.",
+    "audio-capture": "Микрофон недоступен. Проверьте подключение или введите ТЗ вручную.",
+    "no-speech": "Не удалось разобрать речь. Повторите попытку.",
+    aborted: "Запись остановлена без распознавания.",
+    service: "Сервис распознавания недоступен. Введите ТЗ вручную.",
+    "too-large": "Запись слишком большая. Повторите короче.",
+    unsupported: "Голосовой ввод недоступен в этом браузере.",
+    recording: "Не удалось записать речь. Повторите попытку.",
+  };
+  let phase = "idle";
+  let generation = 0;
+  briefVoice.hidden = false;
+  function setPhase(next, message) {
+    phase = next;
+    briefVoice.dataset.phase = next;
+    voiceLabel.textContent = next === "recording" ? "Остановить запись"
+      : next === "transcribing" ? "Распознаём…" : "Голосовой ввод ТЗ";
+    if (message) voiceStatus.textContent = message;
+  }
+  briefVoice.addEventListener("click", async () => {
+    if (phase === "recording") {
+      recorder.stop();
+      return;
+    }
+    if (phase !== "idle") return;
+    const mine = ++generation;
+    setPhase("recording", "Слушаю. Назовите требования и нажмите кнопку ещё раз.");
+    try {
+      const blob = await recorder.start({ maxMs: 20000 });
+      if (mine !== generation) return;
+      setPhase("transcribing", "Распознаём речь…");
+      const text = await voiceApi.transcribe(blob);
+      if (mine !== generation) return;
+      const start = Number.isInteger(brief.selectionStart) ? brief.selectionStart : brief.value.length;
+      const end = Number.isInteger(brief.selectionEnd) ? brief.selectionEnd : start;
+      const room = brief.maxLength - (brief.value.length - Math.max(0, end - start));
+      const insert = text.slice(0, Math.max(0, room));
+      if (typeof brief.setRangeText === "function") brief.setRangeText(insert, start, end, "end");
+      else brief.value = (brief.value.slice(0, start) + insert + brief.value.slice(end)).slice(0, brief.maxLength);
+      brief.dispatchEvent(new Event("input", { bubbles: true }));
+      setPhase("idle", "Текст добавлен в ТЗ. Проверьте его перед разбором.");
+      brief.focus();
+    } catch (error) {
+      if (mine !== generation) return;
+      setPhase("idle", errors[error?.code] || errors.recording);
+    }
+  });
+}

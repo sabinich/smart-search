@@ -310,6 +310,39 @@
   suggestionStatus.setAttribute("role", "status");
   suggestionStatus.setAttribute("aria-atomic", "true");
   queryField.append(query, suggestionList, suggestionStatus);
+
+  const voiceApi = globalThis.SoftlineVoice;
+  let voiceButton;
+  let voicePanel;
+  let voiceTranscript;
+  let voiceStatus;
+  let voiceSubmit;
+  let voiceClose = () => {};
+  if (voiceApi?.supported()) {
+    voiceButton = node("button", "slw-voice-button");
+    voiceButton.type = "button";
+    voiceButton.setAttribute("aria-label", "Голосовой ввод");
+    voiceButton.title = "Голосовой ввод";
+    voiceButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/></svg>';
+    queryField.append(voiceButton);
+    voicePanel = node("div", "slw-voice-panel");
+    voicePanel.hidden = true;
+    const voiceLabel = node("label", "slw-label", "Распознанный запрос");
+    voiceTranscript = node("textarea", "slw-control slw-voice-transcript");
+    voiceTranscript.rows = 2;
+    voiceTranscript.maxLength = query.maxLength;
+    voiceLabel.htmlFor = voiceTranscript.id = "slw-voice-transcript";
+    voiceStatus = node("p", "slw-voice-status");
+    voiceStatus.setAttribute("role", "status");
+    voiceStatus.setAttribute("aria-atomic", "true");
+    const voiceActions = node("div", "slw-summary-actions");
+    voiceSubmit = button("Найти по этому запросу", "slw-button slw-submit slw-voice-submit");
+    const voiceCancel = button("Отмена", "slw-button slw-outline");
+    voiceActions.append(voiceSubmit, voiceCancel);
+    voicePanel.append(voiceLabel, voiceTranscript, voiceStatus, voiceActions);
+    voiceCancel.addEventListener("click", () => voiceClose());
+  }
+
   const searchLine = node("div", "slw-search-line");
   searchLine.append(queryField, button("Найти", "slw-button slw-submit", "submit"));
   const draftFeedback = node("p", "slw-feedback");
@@ -324,7 +357,9 @@
   helperList.setAttribute("role", "list");
   helper.append(helperSummary, helperList);
   helper.open = !storefront || !window.matchMedia("(max-width: 37rem)").matches;
-  form.append(queryLabel, searchLine, draftFeedback, filterChips, helper);
+  form.append(queryLabel, searchLine);
+  if (voicePanel) form.append(voicePanel);
+  form.append(draftFeedback, filterChips, helper);
   const status = node("p", "slw-status");
   status.setAttribute("role", "status");
   status.setAttribute("aria-atomic", "true");
@@ -332,13 +367,18 @@
   if (storefront && root !== host) {
     const searchArea = node("div", "slw-storefront-search");
     const intro = node("slot");
-    const companion = node("slot");
     intro.name = "intro";
-    companion.name = "companion";
-    for (const content of mount.querySelectorAll(':scope > [slot="intro"], :scope > [slot="companion"]')) {
-      host.append(content);
+    const introNodes = mount.querySelectorAll(':scope > [slot="intro"]');
+    const companionNodes = mount.querySelectorAll(':scope > [slot="companion"]');
+    searchArea.classList.toggle("slw-storefront-search--companion", companionNodes.length > 0);
+    for (const content of [...introNodes, ...companionNodes]) host.append(content);
+    if (companionNodes.length) {
+      const companion = node("slot");
+      companion.name = "companion";
+      searchArea.append(intro, form, companion);
+    } else {
+      searchArea.append(intro, form);
     }
-    searchArea.append(intro, form, companion);
     widget.append(searchArea);
   } else {
     widget.append(form);
@@ -1494,6 +1534,93 @@
     }
   }
 
+  function bindVoice() {
+    if (!voiceApi?.supported() || !voiceButton) return;
+    const recorder = new voiceApi.Recorder();
+    const errors = {
+      "not-allowed": "Доступ к микрофону запрещён. Разрешите его в браузере или введите запрос вручную.",
+      "audio-capture": "Микрофон недоступен. Проверьте подключение или введите запрос вручную.",
+      "no-speech": "Не удалось разобрать речь. Повторите попытку или введите запрос вручную.",
+      aborted: "Запись остановлена. Повторите попытку или введите запрос вручную.",
+      service: "Сервис распознавания недоступен. Введите запрос вручную.",
+      "too-large": "Запись слишком большая. Повторите короче.",
+      unsupported: "Голосовой ввод недоступен в этом браузере.",
+      recording: "Не удалось записать речь. Повторите попытку.",
+    };
+    let phase = "idle";
+    let generation = 0;
+
+    function setPhase(next, message) {
+      phase = next;
+      voiceButton.dataset.phase = next;
+      voiceButton.disabled = next === "transcribing";
+      const accessible = next === "recording" ? "Остановить запись" : "Голосовой ввод";
+      voiceButton.setAttribute("aria-label", accessible);
+      voiceButton.title = accessible;
+      if (message) voiceStatus.textContent = message;
+    }
+
+    voiceClose = () => {
+      generation += 1;
+      recorder.cancel();
+      voicePanel.hidden = true;
+      voiceTranscript.value = "";
+      voiceTranscript.setCustomValidity("");
+      voiceStatus.textContent = "";
+      setPhase("idle");
+    };
+
+    async function recognize(blob, mine) {
+      setPhase("transcribing", "Распознаём речь…");
+      try {
+        const text = await voiceApi.transcribe(blob, { endpoint: endpoint("transcribe").href });
+        if (mine !== generation) return;
+        voiceTranscript.value = text.slice(0, voiceTranscript.maxLength);
+        voiceTranscript.setCustomValidity("");
+        voicePanel.hidden = false;
+        setPhase("idle", "Проверьте запрос перед поиском.");
+        if (document.activeElement === voiceButton || document.activeElement === query) voiceTranscript.focus();
+      } catch (error) {
+        if (mine !== generation) return;
+        setPhase("idle", errors[error?.code] || errors.recording);
+      }
+    }
+
+    async function begin() {
+      const mine = ++generation;
+      voicePanel.hidden = true;
+      voiceTranscript.value = "";
+      voiceStatus.textContent = "";
+      setPhase("recording", "Слушаю. Назовите товар или опишите задачу.");
+      try {
+        const blob = await recorder.start({ maxMs: 15000 });
+        if (mine === generation) await recognize(blob, mine);
+      } catch (error) {
+        if (mine !== generation) return;
+        setPhase("idle", errors[error?.code] || errors.recording);
+      }
+    }
+
+    voiceButton.addEventListener("click", () => {
+      if (phase === "recording") recorder.stop();
+      else if (phase === "idle") void begin();
+    });
+    voiceTranscript.addEventListener("input", () => voiceTranscript.setCustomValidity(""));
+    voiceSubmit.addEventListener("click", () => {
+      const value = voiceTranscript.value.trim();
+      if (!value) {
+        voiceTranscript.setCustomValidity("Введите запрос для поиска.");
+        voiceTranscript.reportValidity();
+        return;
+      }
+      voiceClose();
+      setInputs({ query: value.slice(0, query.maxLength) });
+      form.requestSubmit();
+    });
+    window.addEventListener("pagehide", () => voiceClose());
+  }
+  bindVoice();
+
   renderFilterChips();
   renderTaskChoices();
   helper.addEventListener("toggle", () => {
@@ -1582,6 +1709,7 @@
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    voiceClose();
     if (composing) return;
     const value = query.value.trim();
     const { task, taskLabel } = currentSearch ?? {};
