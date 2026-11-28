@@ -5,6 +5,6 @@ ConditionPathExists=/opt/forge-infra/llms
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'cd /opt/forge-infra && docker compose exec -T softline-preview python -m searchapp.llms_store --out /opt/forge-infra/llms'
+ExecStart=/bin/sh -c 'cd /opt/forge-infra && docker compose exec -T softline-preview python -m searchapp.mcp_cli llms-store /opt/forge-infra/llms'
 TimeoutStartSec=15m
 UMask=0022
