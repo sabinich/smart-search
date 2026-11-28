@@ -26,10 +26,10 @@ const RETURN_MESSAGES = [
 
 const MIN_GAP = 1200;
 const MAX_QUEUE = 3;
-const HOVER_COOLDOWN = 20000;
+const HOVER_COOLDOWN = 40000;
 const RECENT_LIMIT = 3;
-const IDLE_MIN = 25000;
-const IDLE_SPREAD = 15000;
+const IDLE_MIN = 50000;
+const IDLE_SPREAD = 30000;
 
 function pickRandom(list) {
   return list[Math.floor(Math.random() * list.length)];

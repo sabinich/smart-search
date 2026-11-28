@@ -30,6 +30,7 @@ const GREETINGS = [
 ];
 
 const ANIM_DURATION = { idle: 0, blink: 160, wave: 1700, happy: 1200, talk: 1400 };
+const MCP_MESSAGE = 'Внешнего ИИ-агента подключают по MCP. Расскажу, как: сервер, инструменты и права.';
 const GRID = 16;
 
 const STYLE = `
@@ -81,7 +82,11 @@ const STYLE = `
   pointer-events: none;
 }
 :host([position$="-left"]) .bubble { transform-origin: bottom right; }
-.bubble.visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+.bubble.visible { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; animation: pm-float 2.4s ease-in-out infinite alternate; }
+@keyframes pm-float {
+  from { transform: translateY(0) scale(1); }
+  to { transform: translateY(-7px) scale(1.02); }
+}
 .bubble::after {
   content: "";
   position: absolute;
@@ -149,6 +154,7 @@ canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edge
 }
 @media (prefers-reduced-motion: reduce) {
   .bubble { transition: none; }
+  .bubble.visible { animation: none; }
   .bubble .caret { animation: none; }
 }
 `;
@@ -193,6 +199,9 @@ class PixelAssistant extends HTMLElement {
     this.offsetY = 0;
     this.suppressClick = false;
     this.reward = null;
+    this.speaking = false;
+    this.clickCount = 0;
+    this.clickResetTimer = null;
     this.reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   }
 
@@ -210,6 +219,7 @@ class PixelAssistant extends HTMLElement {
     clearInterval(this.typeTimer);
     clearTimeout(this.hideTimer);
     clearTimeout(this.hintTimer);
+    clearTimeout(this.clickResetTimer);
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
@@ -233,11 +243,11 @@ class PixelAssistant extends HTMLElement {
       greetingMessages: [greeting],
       secretMessages: [this.getAttribute('secret-message') || 'Нужна дверь. Прямо сейчас!'],
       secretChance: 0.18,
-      minSecretClicks: 2,
+      minSecretClicks: 0,
       minSecretDelayMs: 12000,
       secretCooldownMs: 60000,
       onSay: (text, meta) => this.say(text, meta),
-      onReact: (name) => this.play(name)
+      onReact: (name) => { if (name !== 'talk') this.play(name); }
     });
     this.brain.start();
     this.dispatchEvent(new CustomEvent('assistant:start'));
@@ -252,8 +262,8 @@ class PixelAssistant extends HTMLElement {
   /** Показать реплику. duration — сколько держать после печати. */
   say(text, meta = {}) {
     if (!text) return;
+    this.speaking = true;
     this._showBubble(String(text), meta.duration ?? 4200);
-    this.play('talk', Math.min(2200, 600 + String(text).length * 28));
     if (meta.reason === 'secret') {
       this.button.classList.add('hinting');
       clearTimeout(this.hintTimer);
@@ -267,6 +277,7 @@ class PixelAssistant extends HTMLElement {
   /** Проиграть анимацию: idle | blink | wave | happy | talk */
   play(name = 'idle', duration) {
     if (!Object.hasOwn(ANIM_DURATION, name)) return;
+    if (name !== 'talk') this.speaking = false;
     this.anim = name;
     this.animStart = performance.now();
     this.animUntil = this.animStart + (duration ?? ANIM_DURATION[name]);
@@ -276,6 +287,7 @@ class PixelAssistant extends HTMLElement {
   dismiss() {
     clearInterval(this.typeTimer);
     clearTimeout(this.hideTimer);
+    this.speaking = false;
     this.caret.classList.add('hidden');
     this.bubble.classList.remove('visible');
     if (this.anim === 'talk') this.play('idle');
@@ -337,8 +349,22 @@ class PixelAssistant extends HTMLElement {
   _bind() {
     this.button.addEventListener('click', () => {
       if (this.suppressClick) { this.suppressClick = false; return; }
-      this.brain?.poke('click');
-      if (!this.started) { this.play('happy'); this.say('Нажмите еще раз, и я запущусь.'); }
+      this.clickCount += 1;
+      clearTimeout(this.clickResetTimer);
+      this.clickResetTimer = setTimeout(() => { this.clickCount = 0; }, 1800);
+
+      if (this.clickCount === 1) {
+        this.play('happy', 1100);
+      } else if (this.clickCount === 2) {
+        this.say(MCP_MESSAGE, { reason: 'mcp', duration: 9000 });
+        this.dispatchEvent(new CustomEvent('assistant:mcp', { detail: { message: MCP_MESSAGE } }));
+      } else if (this.clickCount >= 3) {
+        const secret = this.getAttribute('secret-message') || 'Нужна дверь. Прямо сейчас!';
+        this.play('wave', 1400);
+        this.say(secret, { reason: 'secret', duration: 7000 });
+        this.clickCount = 0;
+        clearTimeout(this.clickResetTimer);
+      }
     });
     this.button.addEventListener('mouseenter', () => this.brain?.poke('hover'));
 
@@ -462,7 +488,7 @@ class PixelAssistant extends HTMLElement {
     }
 
     this.caret.classList.remove('hidden');
-    const speed = Math.max(12, Math.min(34, Math.round(900 / Math.max(chars.length, 1))));
+    const speed = Math.max(26, Math.min(55, Math.round(1500 / Math.max(chars.length, 1))));
     let i = 0;
     this.typeTimer = setInterval(() => {
       i += 1;
@@ -470,7 +496,7 @@ class PixelAssistant extends HTMLElement {
       if (i >= chars.length) {
         clearInterval(this.typeTimer);
         this.caret.classList.add('hidden');
-        this._hideAfter(Math.max(900, duration - chars.length * speed));
+        this._hideAfter(Math.max(1200, duration - chars.length * speed));
       }
     }, speed);
   }
@@ -488,16 +514,20 @@ class PixelAssistant extends HTMLElement {
       this.animStart = now;
       this.nextBlink = now + 2200 + Math.random() * 3200;
     }
-    if (this.anim === 'idle' && !this.reduceMotion && now >= this.nextBlink) {
+    if (this.anim === 'idle' && !this.reduceMotion && !this.speaking && now >= this.nextBlink) {
       this.play('blink');
       this.nextBlink = now + 3000 + Math.random() * 4000;
     }
 
     const frames = FRAMES[this.anim] ?? FRAMES.idle;
-    this.step = Math.floor((now - this.animStart) / 130) % frames.length;
+    if (this.speaking) {
+      this.step = 0;
+    } else {
+      this.step = Math.floor((now - this.animStart) / 130) % frames.length;
+    }
 
     let dy = 0;
-    if (!this.reduceMotion) {
+    if (!this.reduceMotion && !this.speaking) {
       if (this.anim === 'idle') dy = Math.round(Math.sin(now / 420) * 2);
       if (this.anim === 'happy') dy = -Math.abs(Math.round(Math.sin((now - this.animStart) / 110) * 7));
       if (this.anim === 'wave') dy = -2;

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>forge.sabini.ch — инфраструктура</title>
+<style>
+  :root { --ink:#1b1b2f; --paper:#fffdf6; --blue:#4f8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--paper); color:var(--ink);
+    font: 16px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background-image: linear-gradient(rgba(79,140,255,.07) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(79,140,255,.07) 1px, transparent 1px);
+    background-size: 24px 24px; }
+  h1 { text-align:center; margin:48px 0 12px; font-size:clamp(28px,5vw,46px); }
+  .notice { max-width:60ch; margin:0 auto 48px; padding:16px; background:#fff; border:3px solid var(--ink);
+    border-radius:12px; box-shadow:4px 4px 0 var(--ink); text-align:center; }
+  footer { text-align:center; margin-top:60px; font-size:12px; opacity:.6; }
+</style>
+<script type="module" src="/assistant/pixel-assistant.js"></script>
+</head>
+<body>
+<h1>forge.sabini.ch</h1>
+<div class="notice">Инфраструктура работает. <pixel-assistant position="bottom-left" scale="6" keyhole-selector="#secret-keyhole"></pixel-assistant> — иногда просит дверь.</div>
+<footer>forge.sabini.ch · smart-search · <a href="/assistant/">ассистент</a></footer>
+
+<div id="reward-panel" role="status" aria-live="polite" style="
+  display:none; position:fixed; right:24px; bottom:96px; z-index:9600;
+  max-width:280px; padding:14px; background:#fffdf6; border:3px solid var(--ink);
+  border-radius:12px; box-shadow:5px 5px 0 var(--ink); font-size:13px;">
+  <div>Тайная дверь открыта. Ваш код:</div>
+  <div id="reward-code" style="font-size:20px; font-weight:700; letter-spacing:2px; color:#1b5e20; margin:6px 0 10px;"></div>
+  <button type="button" id="copy-code" style="font:inherit; font-size:13px; cursor:pointer; padding:9px 14px;
+    background:#fff; color:var(--ink); border:3px solid var(--ink); border-radius:9px;
+    box-shadow:3px 3px 0 var(--ink);">Скопировать</button>
+</div>
+
+<script type="module">
+  const showKeyhole = () => {
+    if (document.getElementById('secret-keyhole')) return;
+    const hole = document.createElement('div');
+    hole.id = 'secret-keyhole';
+    hole.dataset.keyhole = '';
+    hole.setAttribute('role', 'img');
+    hole.setAttribute('aria-label', 'Замочная скважина');
+    hole.style.cssText = `position:absolute; z-index:9400; width:62px; height:62px; border:3px solid var(--ink);
+      border-radius:50%; background:radial-gradient(circle at 50% 42%, #12142b 0 9px, #d9d5c5 10px 13px, #7a7d93 14px 100%);
+      box-shadow:4px 4px 0 var(--ink); cursor:pointer; transition:transform .15s steps(2), box-shadow .15s;`;
+    hole.innerHTML = `<style>@media (prefers-reduced-motion:reduce){#secret-keyhole{transition:none}} #secret-keyhole::before{content:""; position:absolute; left:50%; top:18px; width:12px; height:22px; transform:translateX(-50%); background:#12142b; clip-path:polygon(50% 100%, 0 0, 100% 0);}</style>`;
+    document.body.appendChild(hole);
+
+    const docH = document.documentElement.scrollHeight;
+    const viewH = window.innerHeight;
+    const lowest = Math.max(0, docH - viewH - 90);
+    const first = Math.min(700, lowest);
+    const top = first + Math.floor(Math.random() * Math.max(1, lowest - first + 1));
+    const left = 24 + Math.floor(Math.random() * Math.max(1, document.documentElement.clientWidth - 110));
+    hole.style.top = `${top}px`;
+    hole.style.left = `${left}px`;
+    console.log('[keyhole] placed at', top, left);
+  };
+
+  document.addEventListener('assistant:say', e => {
+    if (e.detail.reason === 'secret') showKeyhole();
+  });
+  document.addEventListener('assistant:unlock', e => {
+    const code = e.detail.reward?.code ?? '';
+    document.getElementById('reward-code').textContent = code;
+    document.getElementById('reward-panel').style.display = 'block';
+  });
+  document.getElementById('copy-code').addEventListener('click', async () => {
+    const code = document.getElementById('reward-code').textContent;
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); alert('Код скопирован'); }
+    catch { alert('Копирование недоступно'); }
+  });
+</script>
+</body>
+</html>

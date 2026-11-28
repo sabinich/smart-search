@@ -49,6 +49,17 @@
         mode: '0644'
       tags: assistant
 
+    - name: Update main page with assistant
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../ansible/placeholder/files/index.html"
+        dest: "{{ forge_root }}/placeholder/index.html"
+        mode: '0644'
+      tags: assistant
+
+    - name: Restart placeholder to pick up new index
+      ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart placeholder"
+      tags: assistant
+
     - name: Write shared docker-compose with the assistant service
       ansible.builtin.template:
         src: postgres/templates/docker-compose.yml.j2
