@@ -1,7 +1,8 @@
 
 import pytest
 
-from searchapp.assistance import Assistant, Plan, can_assist, preserves_requirements
+from searchapp.assistance import (Assistant, ExternalAssistant, Plan, can_assist, external_assistance_allowed,
+                                  preserves_requirements)
 
 
 @pytest.mark.parametrize("url", ["https://127.0.0.1:8080", "http://10.42.0.1:8080",
@@ -91,6 +92,145 @@ def test_automatic_model_fallback_is_limited_to_an_empty_customer_result():
     assert not auto_assistance_allowed(**{**params, "mode": "adaptive"})
     assert not auto_assistance_allowed(**{**params, "available": False})
     assert not auto_assistance_allowed(**{**params, "result": {"status": "no_match", "top_four": [{"offer_id": "1"}]}})
+
+
+@pytest.mark.parametrize("url", [
+    "http://api.example.test/v1/chat/completions",
+    "https://name:secret@api.example.test/v1/chat/completions",
+    "https://api.example.test/v1/chat/completions?token=sensitive",
+    "https://api.example.test/v1",
+])
+def test_external_endpoint_requires_https_completion_url(url):
+    with pytest.raises(ValueError, match="HTTPS"):
+        ExternalAssistant(url, model="demo", token="demo-token", timeout=1)
+
+
+def test_external_provider_uses_portable_chat_protocol(monkeypatch):
+    import json
+
+    import httpx
+
+    assistant = ExternalAssistant("https://api.example.test/v1/chat/completions", model="test-model",
+                                  token="test-token", timeout=1)
+    create_client = httpx.AsyncClient
+    source = "Пока в офисе пропадает питание нужно успеть сохранить работу"
+
+    def fake_provider(request):
+        assert request.url == httpx.URL(assistant.endpoint)
+        assert request.headers["Authorization"] == "Bearer test-token"
+        body = json.loads(request.content)
+        assert body["model"] == "test-model" and not body["stream"]
+        assert body["response_format"] == {"type": "json_object"}
+        assert "chat_template_kwargs" not in body
+        assert body["messages"][1] == {"role": "user", "content": source}
+        plan = Plan(action="find", product="ИБП", query="ИБП", evidence=["пропадает питание"])
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                                                     "message": {"content": plan.model_dump_json()}}]})
+
+    def client(**kwargs):
+        assert not kwargs["trust_env"] and not kwargs["follow_redirects"]
+        return create_client(transport=httpx.MockTransport(fake_provider), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    plan, status = assistant.plan(source)
+    assert status == "planned" and preserves_requirements(source, plan)
+
+
+def test_external_upstream_timeout_and_cooldown(monkeypatch):
+    assistant = ExternalAssistant("https://api.example.test/v1/chat/completions", model="m",
+                                  token="secret", timeout=0.01)
+    calls = []
+
+    async def outage(body):
+        calls.append(1)
+        raise TimeoutError
+
+    monkeypatch.setattr(assistant, "_exchange", outage)
+    for _ in range(4):
+        assert assistant.plan("Нужно выбрать то что решает задачу") == (None, "unavailable")
+    assert len(calls) == 3
+
+
+def test_external_fallback_only_sends_eligible_unresolved_customer_queries():
+    params = {"requested": None, "mode": None, "automatic": True}
+    empty = {"status": "clarify", "route": "clarify", "primary": [], "top_four": []}
+    source = "Хотим чтобы при отключении света осталось время сохранить работу"
+    assert external_assistance_allowed(source, empty, **params)
+    assert not external_assistance_allowed(source, empty, **{**params, "requested": False})
+    assert not external_assistance_allowed(source, empty, **{**params, "mode": "adaptive"})
+    assert not external_assistance_allowed(source, {**empty, "top_four": [{"offer_id": "1"}]}, **params)
+    assert not external_assistance_allowed("Спросите у person@example.test какое ПО здесь нужно", empty, **params)
+    assert not external_assistance_allowed("Нужно позвонить +7 (999) 123-45-67 для точного подбора", empty, **params)
+
+
+def test_external_configuration_is_opt_in_and_requires_all_credentials(monkeypatch):
+    from searchapp.config import Settings
+
+    monkeypatch.setenv("SOFTLINE_DSN", "dbname=unused")
+    monkeypatch.delenv("SOFTLINE_EXTERNAL_ASSIST_TOKEN_FILE", raising=False)
+    monkeypatch.delenv("SOFTLINE_EXTERNAL_ASSIST_TOKEN", raising=False)
+    monkeypatch.setenv("SOFTLINE_EXTERNAL_ASSIST_URL", "https://api.example.test/v1/chat/completions")
+    monkeypatch.setenv("SOFTLINE_EXTERNAL_ASSIST_MODEL", "model")
+    with pytest.raises(ValueError, match="requires"):
+        Settings.from_env()
+    monkeypatch.setenv("SOFTLINE_EXTERNAL_ASSIST_TOKEN", "token")
+    assert Settings.from_env().external_assistant_model == "model"
+
+
+def test_search_api_tries_external_plan_after_miss_and_rechecks_it_with_host_filters(monkeypatch):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from searchapp import api
+    from searchapp.config import Settings
+
+    source = "Коллегам нужно продолжить работу после отключения света"
+    rewritten = "Источник бесперебойного питания"
+    searches, planning = [], []
+    local_reply = Plan(action="find", product="ИБП", query=rewritten, evidence=["отключения света"])
+    result = {"status": "no_match", "route": "lexical", "reason": "no_candidates", "timings_ms": {},
+              "primary": [], "top_four": [], "inventory": "priced"}
+
+    def search(conn, query, filters, *args, **kwargs):
+        searches.append((query, filters))
+        if query == rewritten:
+            return {**result, "timings_ms": {}, "status": "ok", "route": "catalog_capability",
+                    "primary": [{"offer_id": "offer-1"}], "top_four": [{"offer_id": "offer-1"}],
+                    "minimum_distinct_met": False}
+        return {**result, "timings_ms": {}}
+
+    def plan(self, query):
+        planning.append(query)
+        return local_reply, "planned"
+
+    monkeypatch.setattr(api, "search", search)
+    monkeypatch.setattr(api, "product_dialog", lambda *args: None)
+    monkeypatch.setattr(api.analytics, "record_search", lambda *args: None)
+    monkeypatch.setattr(api, "discover", lambda *args: [])
+    monkeypatch.setattr(ExternalAssistant, "plan", plan)
+    settings = Settings("dbname=unused", None, None, None, True, 1, 450, 0.78, 2, (), assistant_auto=True,
+                        external_assistant_url="https://api.example.test/v1/chat/completions",
+                        external_assistant_model="test-model", external_assistant_token="test-token")
+    app = api.create_app(settings)
+    app.state.pool = SimpleNamespace(connection=lambda: nullcontext(SimpleNamespace(
+        execute=lambda *args: None, transaction=nullcontext)))
+    app.state.semantic = None
+    app.state.variant_secret = b"x" * 32
+    client = TestClient(app)
+    params = {"query": source, "filters": {"vendor": "Ippon"}}
+    same = client.post("/api/v1/search", json={**params, "assist": False})
+    assert same.status_code == 200 and same.json()["status"] == "no_match" and not planning
+    good = client.post("/api/v1/search", json=params)
+    assert good.status_code == 200 and good.json()["query"] == source
+    assert good.json()["assist"] == {"available": False, "status": "refined", "provider": "external",
+                                     "query": rewritten, "automatic": True}
+    assert planning == [source]
+    assert searches[-2:] == [(source, {"vendor": "ippon"}), (rewritten, {"vendor": "ippon"})]
+    changed = client.post("/api/v1/search", json={**params, "query": source + " с бюджетом 50000 рублей"})
+    assert changed.status_code == 200 and changed.json()["status"] == "no_match"
+    assert len(planning) == 2 and searches[-1][0].endswith("50000 рублей")
 
 
 @pytest.mark.parametrize(("product", "original", "candidate", "accepted"), [

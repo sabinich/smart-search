@@ -10,6 +10,7 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    networks: [app, "${SOFTLINE_EXTERNAL_ASSIST_NETWORK:-app}"]
     environment:
       USER: softline
       HF_HOME: /tmp/huggingface
@@ -22,6 +23,12 @@ services:
       SOFTLINE_ANALYTICS_TOKEN_FILE: /run/preview/analytics
       SOFTLINE_ORDERS_TOKEN_FILE: /run/preview/orders
       SOFTLINE_MODEL_PATH: /models/e5
+      SOFTLINE_ASSIST_AUTO: "${SOFTLINE_ASSIST_AUTO:-false}"
+      SOFTLINE_EXTERNAL_ASSIST_URL: "${SOFTLINE_EXTERNAL_ASSIST_URL:-}"
+      SOFTLINE_EXTERNAL_ASSIST_MODEL: "${SOFTLINE_EXTERNAL_ASSIST_MODEL:-}"
+      SOFTLINE_EXTERNAL_ASSIST_TOKEN_FILE: "${SOFTLINE_EXTERNAL_ASSIST_TOKEN_FILE:-}"
+      SOFTLINE_EXTERNAL_ASSIST_TOKEN: "${SOFTLINE_EXTERNAL_ASSIST_TOKEN:-}"
+      SOFTLINE_EXTERNAL_ASSIST_TIMEOUT: "${SOFTLINE_EXTERNAL_ASSIST_TIMEOUT:-4}"
     volumes:
       - /opt/forge-infra/releases/softline-preview-20261127/forge-index.html:/opt/smart-search/searchapp/web/index.html:ro
       - /opt/forge-infra/releases/softline-preview-20261127/secrets:/run/preview:ro

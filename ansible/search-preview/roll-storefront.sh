@@ -79,6 +79,21 @@ if 'SOFTLINE_PUBLIC_ANALYTICS:' not in source:
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_PUBLIC_ANALYTICS: "1"\n')
 if 'SOFTLINE_MCP_HOST:' not in source:
     source=source.replace('    environment:\n','    environment:\n      SOFTLINE_MCP_HOST: forge.sabini.ch\n')
+if not re.search(r'(?m)^    networks:', source):
+    source=source.replace('    environment:\n',
+                          '    networks: [app, "${SOFTLINE_EXTERNAL_ASSIST_NETWORK:-app}"]\n    environment:\n')
+assist_env = {
+    'SOFTLINE_ASSIST_AUTO': 'false',
+    'SOFTLINE_EXTERNAL_ASSIST_URL': '',
+    'SOFTLINE_EXTERNAL_ASSIST_MODEL': '',
+    'SOFTLINE_EXTERNAL_ASSIST_TOKEN_FILE': '',
+    'SOFTLINE_EXTERNAL_ASSIST_TOKEN': '',
+    'SOFTLINE_EXTERNAL_ASSIST_TIMEOUT': '4',
+}
+for key, default in assist_env.items():
+    if not re.search(rf'(?m)^\s+{key}:', source):
+        entry = f'      {key}: "${{{key}:-{default}}}"\n'
+        source=source.replace('    environment:\n', '    environment:\n'+entry)
 (work/'candidate.yml').write_text(source)
 (work/'standby.yml').write_text(f'services:\n  {standby}:\n    container_name: {standby}\n    extends:\n      file: {work}/candidate.yml\n      service: preview\n    networks: [app]\n')
 cfg=(work/'before.nginx').read_text(); original='server softline-preview:8955;'
