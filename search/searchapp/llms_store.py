@@ -50,7 +50,7 @@ JOIN catalog_categories c ON c.category_id=o.category_id
 JOIN catalog_categories rc ON rc.category_id=c.root_id
 WHERE o.available AND o.price>0 AND o.quality_status IS NOT NULL
   AND (o.title ILIKE ANY(%(patterns)s) OR o.vendor ILIKE ANY(%(patterns)s))
-ORDER BY o.offer_id
+ORDER BY (o.vendor ILIKE ANY(%(patterns)s)) DESC, o.offer_id
 LIMIT %(limit)s
 """
 
