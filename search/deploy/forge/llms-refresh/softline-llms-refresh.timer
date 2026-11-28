@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily regeneration of the Softline Store agent files
+
+[Timer]
+OnCalendar=*-*-* 04:10:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

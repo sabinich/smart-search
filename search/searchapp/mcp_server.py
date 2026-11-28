@@ -14,7 +14,7 @@ from typing import Annotated, Any, Protocol
 import anyio
 from pydantic import BaseModel, Field
 
-from .llms_full import render_llms_full
+from .llms_store import STORE_LLMS_DIR, render_store_llms_full
 from .normalize import interpret, text_key
 from .search import effective_filters, search_parameters
 from .suggestions import complete
@@ -239,6 +239,9 @@ async def suggest_catalog_impl(state: RuntimeState, query: str, *, limit: int = 
 
 
 async def llms_full_impl(state=None, limit: int = 50) -> str:
+    daily = STORE_LLMS_DIR / "llms-full.txt"
+    if daily.is_file():
+        return daily.read_text(encoding="utf-8")
     if state is None:
         try:
             return LLMS_FULL.read_text(encoding="utf-8")
@@ -248,7 +251,7 @@ async def llms_full_impl(state=None, limit: int = 50) -> str:
     def run():
         with state.pool.connection() as conn:
             conn.execute("SET TRANSACTION READ ONLY")
-            return render_llms_full(conn, limit)
+            return render_store_llms_full(conn)
 
     return await anyio.to_thread.run_sync(run)
 

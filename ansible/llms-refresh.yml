@@ -1,0 +1,64 @@
+- name: Install the daily Softline Store agent-file refresh
+  hosts: forge
+  gather_facts: false
+  vars:
+    release: /opt/forge-infra/releases/softline-preview-20261127
+    root: /opt/forge-infra/llms
+    assets: "{{ playbook_dir }}/../search"
+  tasks:
+    - name: Read live operating instructions
+      ansible.builtin.shell: cat AGENTS.md ITERATIONS.md >/dev/null
+      args:
+        chdir: /opt/forge-infra
+      changed_when: false
+    - name: Create the writable agent-file directory
+      ansible.builtin.file:
+        path: "{{ root }}"
+        state: directory
+        owner: '65532'
+        group: '65532'
+        mode: '0755'
+    - name: Install the service units
+      ansible.builtin.copy:
+        src: "{{ assets }}/deploy/forge/llms-refresh/{{ item }}"
+        dest: "{{ root }}/{{ item }}"
+        mode: '0644'
+      loop: [softline-llms-refresh.service, softline-llms-refresh.timer]
+    - name: Refresh the preview service definition with the writable mount
+      ansible.builtin.copy:
+        src: search-preview/preview-service.yml
+        dest: "{{ release }}/preview-service.yml"
+        mode: '0644'
+    - name: Register units from the infrastructure directory
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ item }}"
+        src: "{{ root }}/{{ item }}"
+        state: link
+      loop: [softline-llms-refresh.service, softline-llms-refresh.timer]
+    - name: Validate registered units
+      ansible.builtin.command: systemd-analyze verify softline-llms-refresh.service softline-llms-refresh.timer
+      changed_when: false
+    - name: Activate the daily schedule
+      ansible.builtin.systemd_service:
+        name: softline-llms-refresh.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: Generate the first files
+      ansible.builtin.systemd_service:
+        name: softline-llms-refresh.service
+        state: started
+    - name: Record the operator entry point
+      ansible.builtin.blockinfile:
+        path: /opt/forge-infra/AGENTS.md
+        marker: "<!-- {mark} LLMS FILES -->"
+        block: |
+          ## Машиночитаемые файлы Store
+          Каталог `/opt/forge-infra/llms` смонтирован в контейнер поиска. Таймер softline-llms-refresh.timer обновляет llms.txt и llms-full.txt ежедневно в 04:10 UTC после импорта каталога. Ручная генерация: `docker compose exec -T softline-preview python -m searchapp.llms_store --out /opt/forge-infra/llms`.
+    - name: Record the deployment
+      ansible.builtin.blockinfile:
+        path: /opt/forge-infra/ITERATIONS.md
+        marker: "<!-- {mark} LLMS FILES -->"
+        block: |
+          ## Ежедневные agent-файлы Softline Store
+          Установлены softline-llms-refresh.service и .timer. Файлы llms.txt и llms-full.txt генерируются из PostgreSQL: акционные товары из 9 кампаний specials и по 10 предложений из каждой корневой категории. Endpoint `/llms.txt` и `/llms-full.txt` читают свежие файлы без запроса к поисковому API.

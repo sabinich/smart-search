@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 import typer
 
@@ -44,6 +45,21 @@ def llms(expected: int = typer.Argument(50)):
     print(json.dumps({"path": str(LLMS_FULL), "cards": count, "expected": expected,
                       "ok": count == expected}, ensure_ascii=False))
     raise typer.Exit(code=0 if count == expected else 1)
+
+
+@app.command("llms-store")
+def llms_store(out: Path = typer.Argument(..., help="Directory for llms.txt and llms-full.txt")):
+    """Regenerate the Softline Store agent files from PostgreSQL."""
+    from psycopg import connect
+    from psycopg.rows import dict_row
+
+    from .config import Settings
+    from .llms_store import write_files
+
+    settings = Settings.from_env()
+    with connect(settings.dsn, row_factory=dict_row) as conn:
+        stats = write_files(conn, out)
+    print(json.dumps(stats, ensure_ascii=False))
 
 
 if __name__ == "__main__":
