@@ -527,9 +527,15 @@ if (voiceApi?.supported() && briefVoice) {
   function setPhase(next, message) {
     phase = next;
     briefVoice.dataset.phase = next;
+    briefVoice.setAttribute("aria-pressed", String(next === "recording" || next === "transcribing"));
+    briefVoice.setAttribute("aria-busy", String(next === "transcribing"));
     voiceLabel.textContent = next === "recording" ? "Остановить запись"
       : next === "transcribing" ? "Распознаём…" : "Голосовой ввод ТЗ";
+    briefVoice.setAttribute("aria-label", voiceLabel.textContent);
     if (message) voiceStatus.textContent = message;
+  }
+  function setLevel(level) {
+    briefVoice.style.setProperty("--voice-level", level.toFixed(2));
   }
   briefVoice.addEventListener("click", async () => {
     if (phase === "recording") {
@@ -538,9 +544,10 @@ if (voiceApi?.supported() && briefVoice) {
     }
     if (phase !== "idle") return;
     const mine = ++generation;
+    setLevel(0);
     setPhase("recording", "Слушаю. Назовите требования и нажмите кнопку ещё раз.");
     try {
-      const blob = await recorder.start({ maxMs: 20000 });
+      const blob = await recorder.start({ maxMs: 20000, onLevel: setLevel });
       if (mine !== generation) return;
       setPhase("transcribing", "Распознаём речь…");
       const text = await voiceApi.transcribe(blob);
@@ -552,10 +559,12 @@ if (voiceApi?.supported() && briefVoice) {
       if (typeof brief.setRangeText === "function") brief.setRangeText(insert, start, end, "end");
       else brief.value = (brief.value.slice(0, start) + insert + brief.value.slice(end)).slice(0, brief.maxLength);
       brief.dispatchEvent(new Event("input", { bubbles: true }));
+      briefVoice.style.removeProperty("--voice-level");
       setPhase("idle", "Текст добавлен в ТЗ. Проверьте его перед разбором.");
       brief.focus();
     } catch (error) {
       if (mine !== generation) return;
+      briefVoice.style.removeProperty("--voice-level");
       setPhase("idle", errors[error?.code] || errors.recording);
     }
   });
