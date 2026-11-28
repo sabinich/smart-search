@@ -60,6 +60,8 @@ _SYSTEM = (
     "Не добавляй новые модели, разъёмы, технологии и характеристики. Для find и outside поле question пустое.\n"
     "Текст может быть голосовой расшифровкой или потоком мыслей: отбрось слова-паразиты и риторические "
     "вопросы, но сохрани все ограничения и дословные цитаты для evidence.\n"
+    "Если в тексте есть товар, услуга или задача из ассортимента магазина, выбирай find даже при "
+    "описании проблемы; outside только когда товара или услуги магазина нет вообще.\n"
     "Пример: «В филиале свет пропадает, сетевое оборудование должно прожить пару минут» -> "
     "find; product=источник бесперебойного питания; query=ИБП; evidence=[«свет пропадает»]."
 )
@@ -226,7 +228,7 @@ class ExternalAssistant(Assistant):
                      + json.dumps(schema, ensure_ascii=False, separators=(",", ":"))},
                     {"role": "user", "content": data},
                 ],
-                "temperature": 0, "max_tokens": max_tokens, "stream": False,
+                "temperature": 0, "max_tokens": max(max_tokens, 1024), "stream": False,
                 "response_format": {"type": "json_object"},
             }
             try:

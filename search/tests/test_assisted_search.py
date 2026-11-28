@@ -129,6 +129,7 @@ def test_external_provider_uses_portable_chat_protocol(monkeypatch):
         assert request.headers["Authorization"] == "Bearer test-token"
         body = json.loads(request.content)
         assert body["model"] == "test-model" and not body["stream"]
+        assert body["max_tokens"] >= 1024
         assert body["response_format"] == {"type": "json_object"}
         assert "chat_template_kwargs" not in body
         assert body["messages"][1] == {"role": "user", "content": source}

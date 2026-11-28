@@ -88,5 +88,5 @@ class Settings:
             external_assistant_url=external_url,
             external_assistant_model=external_model,
             external_assistant_token=external_token,
-            external_assistant_timeout=max(0.25, min(8.0, float(os.getenv("SOFTLINE_EXTERNAL_ASSIST_TIMEOUT", "4")))),
+            external_assistant_timeout=max(0.25, min(15.0, float(os.getenv("SOFTLINE_EXTERNAL_ASSIST_TIMEOUT", "4")))),
         )
