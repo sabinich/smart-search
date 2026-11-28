@@ -54,7 +54,7 @@
         marker: "<!-- {mark} LLMS FILES -->"
         block: |
           ## Машиночитаемые файлы Store
-          Каталог `/opt/forge-infra/llms` смонтирован в контейнер поиска. Таймер softline-llms-refresh.timer обновляет llms.txt и llms-full.txt ежедневно в 04:10 UTC после импорта каталога. Ручная генерация: `docker compose exec -T softline-preview python -m searchapp.llms_store --out /opt/forge-infra/llms`.
+          Каталог `/opt/forge-infra/llms` смонтирован в контейнер поиска. Таймер softline-llms-refresh.timer обновляет llms.txt и llms-full.txt ежедневно в 04:10 UTC после импорта каталога. Ручная генерация: `docker compose exec -T softline-preview python -m searchapp.mcp_cli llms-store /opt/forge-infra/llms`.
     - name: Record the deployment
       ansible.builtin.blockinfile:
         path: /opt/forge-infra/ITERATIONS.md

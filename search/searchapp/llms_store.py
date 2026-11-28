@@ -1,13 +1,14 @@
 """Generate Softline Store llms.txt and its daily llms-full.txt from PostgreSQL."""
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from html import unescape
 from pathlib import Path
 
 from .feed import description_text
 
-STORE_LLMS_DIR = Path(__file__).resolve().parent / "llms"
+STORE_LLMS_DIR = Path(os.getenv("SOFTLINE_LLMS_DIR", "/opt/forge-infra/llms"))
 
 PROMOS = (
     ("Astra Linux для компаний до 500 сотрудников",
