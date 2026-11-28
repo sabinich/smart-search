@@ -316,6 +316,7 @@
   let voicePanel;
   let voiceTranscript;
   let voiceStatus;
+  let voiceSubmit;
   let voiceClose = () => {};
   if (voiceApi?.supported()) {
     voiceButton = node("button", "slw-voice-button");
@@ -335,7 +336,7 @@
     voiceStatus.setAttribute("role", "status");
     voiceStatus.setAttribute("aria-atomic", "true");
     const voiceActions = node("div", "slw-summary-actions");
-    const voiceSubmit = button("Найти по этому запросу", "slw-button slw-submit slw-voice-submit", "submit");
+    voiceSubmit = button("Найти по этому запросу", "slw-button slw-submit slw-voice-submit");
     const voiceCancel = button("Отмена", "slw-button slw-outline");
     voiceActions.append(voiceSubmit, voiceCancel);
     voicePanel.append(voiceLabel, voiceTranscript, voiceStatus, voiceActions);
@@ -1605,8 +1606,7 @@
       else if (phase === "idle") void begin();
     });
     voiceTranscript.addEventListener("input", () => voiceTranscript.setCustomValidity(""));
-    voicePanel.addEventListener("submit", (event) => {
-      event.preventDefault();
+    voiceSubmit.addEventListener("click", () => {
       const value = voiceTranscript.value.trim();
       if (!value) {
         voiceTranscript.setCustomValidity("Введите запрос для поиска.");
