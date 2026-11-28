@@ -183,6 +183,6 @@
 - Добавлен resource template `catalog://offer/{offer_id}` с параметром `offer_id: str`. Он перечисляется в `resources/templates/list` и возвращает JSON-карточку из `catalog_offers`.
 - Добавлены инструменты `zero_result_queries` и `query_analytics` с типизированным structured output. Источник - `analytics_searches`, `analytics_served_results`, `analytics_events` и `analytics_search_exits`; в базе уже есть индексы по `query_text`, `submitted_at` и `(route, submitted_at)`.
 - API-факты подтверждены через mcp context7 для SDK 2.x: resource templates, list[BaseModel] output schema, отсутствие experimental Tasks и resolver-паттерн для elicitation.
-- Подготовлено без выкладки: 1126 тестов проходят, 108 пропущены; HTTP-проба подтверждает `tools/list` с пятью инструментами и `resources/templates/list` с шаблоном карточки.
+- Выложено на Forge: ревизия `0d7e941cf027bb5d82700c12d7f26eb73d77f72c`. Публичная проверка: `tools/list` - пять инструментов, `resources/templates/list` - `catalog://offer/{offer_id}`, `tools/call` для обоих новых инструментов вернул структурированные данные, `resources/read catalog://offer/100705` вернул реальную карточку. Профиль `mcp-test` обнаружил все пять инструментов.
 
 
