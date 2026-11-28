@@ -313,34 +313,31 @@
 
   const voiceApi = globalThis.SoftlineVoice;
   let voiceButton;
-  let voicePanel;
-  let voiceTranscript;
-  let voiceStatus;
-  let voiceSubmit;
+  let voiceCancel;
+  let voiceLive;
   let voiceClose = () => {};
   if (voiceApi?.supported()) {
     voiceButton = node("button", "slw-voice-button");
     voiceButton.type = "button";
     voiceButton.setAttribute("aria-label", "Голосовой ввод");
+    voiceButton.setAttribute("aria-pressed", "false");
     voiceButton.title = "Голосовой ввод";
-    voiceButton.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/></svg>';
-    queryField.append(voiceButton);
-    voicePanel = node("div", "slw-voice-panel");
-    voicePanel.hidden = true;
-    const voiceLabel = node("label", "slw-label", "Распознанный запрос");
-    voiceTranscript = node("textarea", "slw-control slw-voice-transcript");
-    voiceTranscript.rows = 2;
-    voiceTranscript.maxLength = query.maxLength;
-    voiceLabel.htmlFor = voiceTranscript.id = "slw-voice-transcript";
-    voiceStatus = node("p", "slw-voice-status");
-    voiceStatus.setAttribute("role", "status");
-    voiceStatus.setAttribute("aria-atomic", "true");
-    const voiceActions = node("div", "slw-summary-actions");
-    voiceSubmit = button("Найти по этому запросу", "slw-button slw-submit slw-voice-submit");
-    const voiceCancel = button("Отмена", "slw-button slw-outline");
-    voiceActions.append(voiceSubmit, voiceCancel);
-    voicePanel.append(voiceLabel, voiceTranscript, voiceStatus, voiceActions);
-    voiceCancel.addEventListener("click", () => voiceClose());
+    voiceButton.innerHTML = '<svg class="slw-voice-mic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5m-3 0h6"/></svg>'
+      + '<span class="slw-voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>'
+      + '<span class="slw-voice-spinner" aria-hidden="true"></span>'
+      + '<svg class="slw-voice-check" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+      + '<span class="slw-voice-ring" aria-hidden="true"></span>';
+    voiceCancel = node("button", "slw-voice-cancel");
+    voiceCancel.type = "button";
+    voiceCancel.setAttribute("aria-label", "Отменить голосовой ввод");
+    voiceCancel.title = "Отменить голосовой ввод";
+    voiceCancel.textContent = "×";
+    voiceCancel.hidden = true;
+    voiceLive = node("span", "slw-voice-live");
+    voiceLive.setAttribute("role", "status");
+    voiceLive.setAttribute("aria-live", "polite");
+    voiceLive.setAttribute("aria-atomic", "true");
+    queryField.append(voiceButton, voiceCancel, voiceLive);
   }
 
   const searchLine = node("div", "slw-search-line");
@@ -358,7 +355,6 @@
   helper.append(helperSummary, helperList);
   helper.open = !storefront || !window.matchMedia("(max-width: 37rem)").matches;
   form.append(queryLabel, searchLine);
-  if (voicePanel) form.append(voicePanel);
   form.append(draftFeedback, filterChips, helper);
   const status = node("p", "slw-status");
   status.setAttribute("role", "status");
@@ -1540,34 +1536,50 @@
     const errors = {
       "not-allowed": "Доступ к микрофону запрещён. Разрешите его в браузере или введите запрос вручную.",
       "audio-capture": "Микрофон недоступен. Проверьте подключение или введите запрос вручную.",
-      "no-speech": "Не удалось разобрать речь. Повторите попытку или введите запрос вручную.",
+      "no-speech": "Речь не распознана. Повторите попытку или введите запрос вручную.",
       aborted: "Запись остановлена. Повторите попытку или введите запрос вручную.",
       service: "Сервис распознавания недоступен. Введите запрос вручную.",
       "too-large": "Запись слишком большая. Повторите короче.",
       unsupported: "Голосовой ввод недоступен в этом браузере.",
       recording: "Не удалось записать речь. Повторите попытку.",
     };
+    const labels = {
+      idle: "Голосовой ввод",
+      recording: "Остановить запись",
+      transcribing: "Распознаём речь",
+      confirm: "Найти по распознанному запросу",
+    };
     let phase = "idle";
     let generation = 0;
+    let previousQuery = "";
+
+    function announce(message) {
+      voiceLive.textContent = message;
+    }
 
     function setPhase(next, message) {
       phase = next;
       voiceButton.dataset.phase = next;
       voiceButton.disabled = next === "transcribing";
-      const accessible = next === "recording" ? "Остановить запись" : "Голосовой ввод";
-      voiceButton.setAttribute("aria-label", accessible);
-      voiceButton.title = accessible;
-      if (message) voiceStatus.textContent = message;
+      voiceButton.setAttribute("aria-pressed", String(next === "recording" || next === "transcribing"));
+      voiceButton.setAttribute("aria-busy", String(next === "transcribing"));
+      voiceButton.setAttribute("aria-label", labels[next]);
+      voiceButton.title = labels[next];
+      voiceCancel.hidden = next !== "confirm";
+      if (message) announce(message);
     }
 
-    voiceClose = () => {
+    function setLevel(level) {
+      voiceButton.style.setProperty("--voice-level", level.toFixed(2));
+    }
+
+    voiceClose = ({ restore = false } = {}) => {
       generation += 1;
       recorder.cancel();
-      voicePanel.hidden = true;
-      voiceTranscript.value = "";
-      voiceTranscript.setCustomValidity("");
-      voiceStatus.textContent = "";
+      voiceButton.style.removeProperty("--voice-level");
+      if (restore) query.value = previousQuery;
       setPhase("idle");
+      announce("");
     };
 
     async function recognize(blob, mine) {
@@ -1575,11 +1587,12 @@
       try {
         const text = await voiceApi.transcribe(blob, { endpoint: endpoint("transcribe").href });
         if (mine !== generation) return;
-        voiceTranscript.value = text.slice(0, voiceTranscript.maxLength);
-        voiceTranscript.setCustomValidity("");
-        voicePanel.hidden = false;
-        setPhase("idle", "Проверьте запрос перед поиском.");
-        if (document.activeElement === voiceButton || document.activeElement === query) voiceTranscript.focus();
+        query.value = text.slice(0, query.maxLength);
+        query.setCustomValidity("");
+        draftFeedback.textContent = "";
+        setPhase("confirm", "Распознано: " + query.value + ". Проверьте запрос и нажмите галочку.");
+        query.focus();
+        query.select();
       } catch (error) {
         if (mine !== generation) return;
         setPhase("idle", errors[error?.code] || errors.recording);
@@ -1588,12 +1601,11 @@
 
     async function begin() {
       const mine = ++generation;
-      voicePanel.hidden = true;
-      voiceTranscript.value = "";
-      voiceStatus.textContent = "";
-      setPhase("recording", "Слушаю. Назовите товар или опишите задачу.");
+      previousQuery = query.value;
+      setLevel(0);
+      setPhase("recording", "Запись началась. Говорите.");
       try {
-        const blob = await recorder.start({ maxMs: 15000 });
+        const blob = await recorder.start({ maxMs: 15000, onLevel: setLevel });
         if (mine === generation) await recognize(blob, mine);
       } catch (error) {
         if (mine !== generation) return;
@@ -1601,21 +1613,30 @@
       }
     }
 
-    voiceButton.addEventListener("click", () => {
-      if (phase === "recording") recorder.stop();
-      else if (phase === "idle") void begin();
-    });
-    voiceTranscript.addEventListener("input", () => voiceTranscript.setCustomValidity(""));
-    voiceSubmit.addEventListener("click", () => {
-      const value = voiceTranscript.value.trim();
-      if (!value) {
-        voiceTranscript.setCustomValidity("Введите запрос для поиска.");
-        voiceTranscript.reportValidity();
+    function submitVoice() {
+      if (!query.value.trim()) {
+        query.setCustomValidity("Введите запрос для поиска.");
+        query.reportValidity();
         return;
       }
       voiceClose();
-      setInputs({ query: value.slice(0, query.maxLength) });
       form.requestSubmit();
+    }
+
+    voiceButton.addEventListener("click", () => {
+      if (phase === "idle") void begin();
+      else if (phase === "recording") recorder.stop();
+      else if (phase === "confirm") submitVoice();
+    });
+    voiceCancel.addEventListener("click", () => {
+      voiceClose({ restore: true });
+      query.focus();
+    });
+    query.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && phase !== "idle") {
+        event.preventDefault();
+        voiceClose({ restore: true });
+      }
     });
     window.addEventListener("pagehide", () => voiceClose());
   }

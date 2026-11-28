@@ -509,40 +509,66 @@ const voiceApi = globalThis.SoftlineVoice;
 const briefVoice = byId("brief-voice");
 if (voiceApi?.supported() && briefVoice) {
   const recorder = new voiceApi.Recorder();
-  const voiceLabel = byId("brief-voice-label");
+  const voiceCancel = byId("brief-voice-cancel");
   const voiceStatus = byId("brief-voice-status");
   const errors = {
     "not-allowed": "Доступ к микрофону запрещён. Разрешите его или введите ТЗ вручную.",
     "audio-capture": "Микрофон недоступен. Проверьте подключение или введите ТЗ вручную.",
-    "no-speech": "Не удалось разобрать речь. Повторите попытку.",
+    "no-speech": "Речь не распознана. Повторите попытку.",
     aborted: "Запись остановлена без распознавания.",
     service: "Сервис распознавания недоступен. Введите ТЗ вручную.",
     "too-large": "Запись слишком большая. Повторите короче.",
     unsupported: "Голосовой ввод недоступен в этом браузере.",
     recording: "Не удалось записать речь. Повторите попытку.",
   };
+  const labels = {
+    idle: "Голосовой ввод ТЗ",
+    recording: "Остановить запись",
+    transcribing: "Распознаём речь",
+    confirm: "Подтвердить распознанное ТЗ",
+  };
   let phase = "idle";
   let generation = 0;
+  let previousText = "";
   briefVoice.hidden = false;
+
   function setPhase(next, message) {
     phase = next;
     briefVoice.dataset.phase = next;
-    voiceLabel.textContent = next === "recording" ? "Остановить запись"
-      : next === "transcribing" ? "Распознаём…" : "Голосовой ввод ТЗ";
+    briefVoice.disabled = next === "transcribing";
+    briefVoice.setAttribute("aria-pressed", String(next === "recording" || next === "transcribing"));
+    briefVoice.setAttribute("aria-busy", String(next === "transcribing"));
+    briefVoice.setAttribute("aria-label", labels[next]);
+    briefVoice.title = labels[next];
+    voiceCancel.hidden = next !== "confirm";
     if (message) voiceStatus.textContent = message;
   }
-  briefVoice.addEventListener("click", async () => {
-    if (phase === "recording") {
-      recorder.stop();
-      return;
+
+  function setLevel(level) {
+    briefVoice.style.setProperty("--voice-level", level.toFixed(2));
+  }
+
+  function reset() {
+    generation += 1;
+    recorder.cancel();
+    briefVoice.style.removeProperty("--voice-level");
+    setPhase("idle");
+    voiceStatus.textContent = "";
+  }
+
+  function cancelVoice() {
+    const wasConfirm = phase === "confirm";
+    reset();
+    if (wasConfirm) {
+      brief.value = previousText;
+      brief.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    if (phase !== "idle") return;
-    const mine = ++generation;
-    setPhase("recording", "Слушаю. Назовите требования и нажмите кнопку ещё раз.");
+    brief.focus();
+  }
+
+  async function recognize(blob, mine) {
+    setPhase("transcribing", "Распознаём речь…");
     try {
-      const blob = await recorder.start({ maxMs: 20000 });
-      if (mine !== generation) return;
-      setPhase("transcribing", "Распознаём речь…");
       const text = await voiceApi.transcribe(blob);
       if (mine !== generation) return;
       const start = Number.isInteger(brief.selectionStart) ? brief.selectionStart : brief.value.length;
@@ -552,11 +578,44 @@ if (voiceApi?.supported() && briefVoice) {
       if (typeof brief.setRangeText === "function") brief.setRangeText(insert, start, end, "end");
       else brief.value = (brief.value.slice(0, start) + insert + brief.value.slice(end)).slice(0, brief.maxLength);
       brief.dispatchEvent(new Event("input", { bubbles: true }));
-      setPhase("idle", "Текст добавлен в ТЗ. Проверьте его перед разбором.");
+      setPhase("confirm", "Распознано: " + insert + ". Проверьте ТЗ в поле и нажмите галочку.");
       brief.focus();
     } catch (error) {
       if (mine !== generation) return;
-      setPhase("idle", errors[error?.code] || errors.recording);
+      reset();
+      voiceStatus.textContent = errors[error?.code] || errors.recording;
+    }
+  }
+
+  async function begin() {
+    const mine = ++generation;
+    previousText = brief.value;
+    setLevel(0);
+    setPhase("recording", "Запись началась. Назовите требования и нажмите кнопку ещё раз.");
+    try {
+      const blob = await recorder.start({ maxMs: 20000, onLevel: setLevel });
+      if (mine === generation) await recognize(blob, mine);
+    } catch (error) {
+      if (mine !== generation) return;
+      reset();
+      voiceStatus.textContent = errors[error?.code] || errors.recording;
+    }
+  }
+
+  briefVoice.addEventListener("click", () => {
+    if (phase === "idle") void begin();
+    else if (phase === "recording") recorder.stop();
+    else if (phase === "confirm") {
+      reset();
+      voiceStatus.textContent = "Текст добавлен в ТЗ. Проверьте его перед разбором.";
+      brief.focus();
+    }
+  });
+  voiceCancel.addEventListener("click", cancelVoice);
+  brief.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && phase !== "idle") {
+      event.preventDefault();
+      cancelVoice();
     }
   });
 }

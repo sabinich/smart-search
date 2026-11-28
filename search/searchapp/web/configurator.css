@@ -57,17 +57,64 @@
 .cfg-panel :is(input, textarea, select):user-invalid { border-color: var(--cfg-conflict); }
 .cfg-panel textarea, .cfg-transfer textarea { resize: vertical; }
 .cfg-panel textarea { background: #fcfafc; }
-.cfg-brief-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .85rem; margin: -.35rem 0 .55rem; }
+.cfg-brief-field { position: relative; }
+.cfg-brief-field textarea { padding-inline-end: 3.4rem; padding-block-end: 2.9rem; }
 .cfg-voice-button {
-  display: inline-flex; align-items: center; gap: .4rem; min-block-size: 2.25rem;
-  padding: .3rem .65rem; border: 1px solid #bcacc3; border-radius: .4rem;
-  background: var(--paper); color: var(--cfg-dark); font: inherit; font-size: .88rem; font-weight: 650;
-  cursor: pointer;
+  position: absolute; inset: auto .55rem .55rem auto;
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 1px solid #bcacc3; border-radius: 50%;
+  background: var(--paper); color: var(--cfg-dark); cursor: pointer;
 }
+.cfg-voice-cancel {
+  position: absolute; inset: auto 3.05rem .8rem auto;
+  display: grid; place-items: center; width: 1.9rem; height: 1.9rem; padding: 0;
+  border: 1px solid var(--cfg-border); border-radius: 50%; background: var(--paper);
+  color: var(--muted); font-size: 1.2rem; line-height: 1; cursor: pointer;
+}
+.cfg-voice-cancel:hover { border-color: var(--accent); color: var(--accent); }
+.cfg-brief-field:has(.cfg-voice-cancel:not([hidden])) textarea { padding-inline-end: 5rem; }
 .cfg-voice-button:hover { background: var(--cfg-subtle); }
-.cfg-voice-button[data-phase="recording"] { border-color: var(--accent); background: var(--accent); color: #fff; }
-.cfg-voice-button[data-phase="transcribing"] { opacity: .65; cursor: progress; }
-.cfg-voice-status { color: var(--muted); font-size: .86rem; }
+.cfg-voice-button[data-phase="recording"] { border-color: var(--accent); background: var(--accent); color: #fff; box-shadow: 0 0 0 3px #b6133733; }
+.cfg-voice-button[data-phase="transcribing"] { opacity: .8; cursor: progress; }
+.cfg-voice-button[data-phase="confirm"] { border-color: var(--accent); background: var(--accent); color: #fff; }
+.cfg-voice-button[data-phase="confirm"] .cfg-voice-mic { display: none; }
+.cfg-voice-button[data-phase="confirm"] .cfg-voice-check { display: block; }
+.cfg-voice-button :is(.cfg-voice-wave, .cfg-voice-spinner, .cfg-voice-check) { display: none; }
+.cfg-voice-ring {
+  position: absolute; inset: -.2rem; border: 2px solid var(--accent); border-radius: 50%;
+  opacity: 0; pointer-events: none;
+}
+.cfg-voice-button[data-phase="recording"] .cfg-voice-ring { animation: cfg-voice-ring 1.4s ease-out infinite; }
+@keyframes cfg-voice-ring {
+  0% { transform: scale(1); opacity: .7; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+.cfg-voice-button[data-phase="recording"] .cfg-voice-mic,
+.cfg-voice-button[data-phase="transcribing"] .cfg-voice-mic { display: none; }
+.cfg-voice-button[data-phase="recording"] .cfg-voice-wave { display: flex; }
+.cfg-voice-button[data-phase="transcribing"] .cfg-voice-spinner { display: block; }
+.cfg-voice-wave { align-items: center; gap: 2px; height: 1rem; }
+.cfg-voice-wave i {
+  display: block; width: 2px; height: 100%; border-radius: 2px; background: currentColor;
+  transform-origin: center; transform: scaleY(calc(.18 + var(--voice-level, 0) * .82));
+  transition: transform 80ms linear;
+}
+.cfg-voice-wave i:nth-child(1), .cfg-voice-wave i:nth-child(5) { transform: scaleY(calc(.16 + var(--voice-level, 0) * .5)); }
+.cfg-voice-wave i:nth-child(3) { transform: scaleY(calc(.22 + var(--voice-level, 0))); }
+.cfg-voice-spinner {
+  width: 1rem; height: 1rem; border: 2px solid currentColor; border-top-color: transparent;
+  border-radius: 50%; animation: cfg-voice-spin .7s linear infinite;
+}
+@keyframes cfg-voice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .cfg-voice-wave i { transition: none; }
+  .cfg-voice-spinner { animation: none; opacity: .8; }
+  .cfg-voice-button[data-phase="recording"] .cfg-voice-ring { animation: none; opacity: .55; transform: scale(1.15); }
+}
+.cfg-voice-status {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; font-size: .86rem;
+}
 .cfg-voice-status:empty { display: none; }
 .cfg-actions { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .cfg-primary, .cfg-secondary, .cfg-link-button {

@@ -192,34 +192,60 @@
 .slw-voice-button {
   position: absolute;
   z-index: 2;
-  inset: .45rem .5rem auto auto;
+  inset: .35rem .4rem auto auto;
   display: grid;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.65rem;
+  height: 2.65rem;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: .5rem;
+  border-radius: 50%;
   background: transparent;
   color: var(--slw-muted);
   cursor: pointer;
   touch-action: manipulation;
 }
 .slw-voice-button:hover { border-color: #b28d9e; background: var(--slw-accent-tint); color: var(--slw-accent); }
-.slw-voice-button[data-phase="recording"] { background: var(--slw-accent); color: #fff; animation: slw-voice-pulse 1.2s ease-in-out infinite; }
-.slw-voice-button[data-phase="transcribing"] { opacity: .65; cursor: progress; }
-.slw-voice-panel {
-  display: grid;
-  gap: .45rem;
-  margin-top: .7rem;
-  padding: .8rem;
-  border: 1px solid var(--slw-line);
-  border-radius: .7rem;
-  background: var(--slw-tint);
+.slw-voice-button :is(.slw-voice-wave, .slw-voice-spinner, .slw-voice-check) { display: none; }
+.slw-voice-button[data-phase="recording"],
+.slw-voice-button[data-phase="confirm"] { background: var(--slw-accent); border-color: var(--slw-accent); color: #fff; }
+.slw-voice-button[data-phase="transcribing"] { background: var(--slw-accent-tint); color: var(--slw-accent); cursor: progress; }
+.slw-voice-button[data-phase="recording"] .slw-voice-mic,
+.slw-voice-button[data-phase="transcribing"] .slw-voice-mic,
+.slw-voice-button[data-phase="confirm"] .slw-voice-mic { display: none; }
+.slw-voice-button[data-phase="recording"] .slw-voice-wave { display: flex; }
+.slw-voice-button[data-phase="transcribing"] .slw-voice-spinner { display: block; }
+.slw-voice-button[data-phase="confirm"] .slw-voice-check { display: block; }
+.slw-voice-wave { align-items: center; gap: 2px; height: 1.1rem; }
+.slw-voice-wave i {
+  display: block; width: 2px; height: 100%; border-radius: 2px; background: currentColor;
+  transform-origin: center; transform: scaleY(calc(.18 + var(--voice-level, 0) * .82));
+  transition: transform 80ms linear;
 }
-.slw-voice-transcript { min-height: 4rem; resize: vertical; }
-.slw-voice-status { color: var(--slw-muted); font-size: .875rem; }
-.slw-voice-status:empty { display: none; }
+.slw-voice-wave i:nth-child(1) { transform: scaleY(calc(.16 + var(--voice-level, 0) * .42)); }
+.slw-voice-wave i:nth-child(3) { transform: scaleY(calc(.22 + var(--voice-level, 0) * 1)); }
+.slw-voice-wave i:nth-child(5) { transform: scaleY(calc(.16 + var(--voice-level, 0) * .55)); }
+.slw-voice-spinner {
+  width: 1.15rem; height: 1.15rem; border: 2px solid currentColor; border-top-color: transparent;
+  border-radius: 50%; animation: slw-voice-spin .7s linear infinite;
+}
+.slw-voice-ring {
+  position: absolute; inset: -.25rem; border: 2px solid var(--slw-accent); border-radius: 50%;
+  opacity: 0; pointer-events: none;
+}
+.slw-voice-button[data-phase="recording"] .slw-voice-ring { animation: slw-voice-ring 1.4s ease-out infinite; }
+.slw-voice-cancel {
+  position: absolute; z-index: 2; inset: .55rem 3.25rem auto auto;
+  display: grid; place-items: center; width: 2.05rem; height: 2.05rem; padding: 0;
+  border: 1px solid var(--slw-line); border-radius: 50%; background: var(--slw-surface);
+  color: var(--slw-muted); font-size: 1.25rem; line-height: 1; cursor: pointer;
+}
+.slw-voice-cancel:hover { border-color: var(--slw-accent); color: var(--slw-accent); }
+.slw-query-field:has(.slw-voice-cancel:not([hidden])) .slw-query { padding-inline-end: 4.4rem; }
+.slw-voice-live {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
 .slw-autocomplete {
   position: absolute;
   z-index: 3;
@@ -596,8 +622,17 @@
     from { opacity: .7; transform: translateY(-.2rem); }
     to { opacity: 1; transform: translateY(0); }
   }
-  @keyframes slw-voice-pulse { 50% { opacity: .65; } }
+  @keyframes slw-voice-ring {
+    0% { transform: scale(1); opacity: .7; }
+    100% { transform: scale(1.35); opacity: 0; }
+  }
+  @keyframes slw-voice-spin { to { transform: rotate(360deg); } }
   @keyframes slw-progress { to { transform: rotate(360deg); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slw-voice-wave i { transition: none; }
+  .slw-voice-spinner { animation: none; opacity: .8; }
+  .slw-voice-button[data-phase="recording"] .slw-voice-ring { animation: none; opacity: .55; transform: scale(1.15); }
 }
 @media (forced-colors: active) {
   .slw-button, .slw-card { border: 1px solid ButtonText; }
