@@ -36,7 +36,7 @@ Copy this directory to `/opt/forge-infra/transcriber/` and add the service to
       - /tmp:rw,size=64m
     networks: [app]
     healthcheck:
-      test: ["CMD", "python", "-c", "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:9877/health',timeout=4))['ready']"]
+      test: ["CMD", "python", "-c", "import json,urllib.request; assert json.load(urllib.request.urlopen(\"http://127.0.0.1:9877/health\",timeout=4))[\"ready\"]"]
       interval: 20s
       timeout: 8s
       start_period: 60s
