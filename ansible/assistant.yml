@@ -15,7 +15,6 @@
       - build_art.py
       - secret-reward.js
       - inject.js
-      - mcp.html
   handlers:
     - name: restart nginx
       ansible.builtin.command: "docker compose -f {{ forge_root }}/docker-compose.yml restart nginx"
@@ -49,6 +48,12 @@
         src: "{{ playbook_dir }}/../assistant/demo.html"
         dest: "{{ forge_root }}/assistant/index.html"
         mode: '0644'
+      tags: assistant
+
+    - name: Remove obsolete MCP guide page
+      ansible.builtin.file:
+        path: "{{ forge_root }}/assistant/mcp.html"
+        state: absent
       tags: assistant
 
     - name: Write shared docker-compose with the assistant service
@@ -197,6 +202,21 @@
           - Как: корень `/` снова проксируется на `softline-preview:8955`, витрина поиска осталась главной. Скрипт создает элемент, обрабатывает появление скважины и панель промокода. Случайные подсказки отключены (`secretChance=0`), пасхалку активирует третий клик. Два клика дают реплику про MCP со ссылкой на `/assistant/mcp.html`.
           - Поведение: при речи спрайт заморожен, двигается пузырь. Печать текста замедлена, интервалы разговоров удвоены. События компонента теперь всплывают, поэтому страница слышит их через document.
           - Проверка: главная страница отдает витрину поиска и содержит подстановку, два клика показывают ссылку на MCP, три клика создают скважину ниже первого экрана. `node verify.mjs` проходит.
+      tags:
+        - assistant
+        - docs
+
+    - name: Record MCP link and single assistant iteration in the server journal
+      ansible.builtin.blockinfile:
+        path: "{{ forge_root }}/ITERATIONS.md"
+        marker: "<!-- {mark} SINGLE ASSISTANT -->"
+        insertafter: EOF
+        block: |
+          ## 2026-11-28T11:00:00Z, итерация 15: ссылка на /ai и один ассистент
+
+          - Что принесено: страница `/assistant/mcp.html` удалена. Два клика по Ключику ведут на существующую страницу `/ai` с готовыми конфигурациями MCP.
+          - Как: nginx получил точные location для `/ai` и `/ai/` без подстановки inject.js. На этой странице остается ассистент самого приложения поиска, а дополнительный Ключик не создается.
+          - Проверка: `/ai` отдает страницу инструкции без второго ассистента, ссылка в пузыре ведет на `/ai`, остальные страницы по-прежнему получают встроенного Ключика.
       tags:
         - assistant
         - docs

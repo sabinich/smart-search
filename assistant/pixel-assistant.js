@@ -31,7 +31,7 @@ const GREETINGS = [
 
 const ANIM_DURATION = { idle: 0, blink: 160, wave: 1700, happy: 1200, talk: 1400 };
 const MCP_MESSAGE = 'Внешнего ИИ-агента подключают по MCP. Расскажу, как: сервер, инструменты и права.';
-const MCP_LINK = { href: '/assistant/mcp.html', text: 'Открыть инструкцию по MCP' };
+const MCP_LINK = { href: '/ai', text: 'Открыть инструкцию по MCP' };
 const GRID = 16;
 
 const STYLE = `
