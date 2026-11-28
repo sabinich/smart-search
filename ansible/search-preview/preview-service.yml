@@ -33,6 +33,7 @@ services:
       - /opt/forge-infra/releases/softline-preview-20261127/forge-index.html:/opt/smart-search/searchapp/web/index.html:ro
       - /opt/forge-infra/releases/softline-preview-20261127/secrets:/run/preview:ro
       - /opt/forge-infra/releases/softline-preview-20261127/runtime/e5-small:/models/e5:ro
+      - /opt/forge-infra/llms:/opt/forge-infra/llms:rw
     healthcheck:
       test: ["CMD", "python", "-c", "import json,urllib.request; a=json.load(urllib.request.urlopen('http://127.0.0.1:8955/health/ready',timeout=4)); assert a.get('offer_evidence') and a.get('semantic')"]
       interval: 25s

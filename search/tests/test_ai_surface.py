@@ -18,6 +18,7 @@ ROW = {
     "url": "https://store.softline.ru/cactus/cs-3d-abs-750-orange-100705/",
     "description": "ABS-пластик для 3D принтера.",
     "category": "Материалы",
+    "root_name": "Комплектующие",
     "category_path": "Оборудование / 3D / Материалы",
 }
 

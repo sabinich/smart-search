@@ -47,6 +47,7 @@ from .guidance import (answer_clauses, branch_query, branch_reply, catalog_quest
 from .hardware_purposes import PurposeIndex, catalog_purposes
 from .hardware_specs import parse_requested_specs
 from .llms_full import render_llms_full
+from .llms_store import STORE_LLMS_DIR, render_store_llms_full, render_store_llms_txt
 from .mcp_rate_limit import MCPRateLimitMiddleware, MCPRateLimiter
 from .mcp_server import create_mcp_server, streamable_asgi
 from .normalize import interpret, structured_code, text_key
@@ -767,15 +768,30 @@ def create_app(settings: Settings):
     def ai_page():
         return FileResponse(WEB / "ai.html", headers={"Cache-Control": "no-store"})
 
-    @app.get("/llms-full.txt", include_in_schema=False)
-    def llms_full_text(request: Request):
-        started = perf_counter()
-        with request.app.state.pool.connection() as conn, conn.transaction():
-            conn.execute("SET TRANSACTION READ ONLY")
-            text = render_llms_full(conn, 50)
+    @app.get("/llms.txt", include_in_schema=False)
+    def llms_txt():
+        path = STORE_LLMS_DIR / "llms.txt"
+        text = path.read_text(encoding="utf-8") if path.is_file() else render_store_llms_txt()
         response = PlainTextResponse(text, media_type="text/plain; charset=utf-8")
         response.headers["Cache-Control"] = "public, max-age=3600"
-        response.headers["X-Generation-Ms"] = str(round((perf_counter() - started) * 1000, 1))
+        return response
+
+    @app.get("/llms-full.txt", include_in_schema=False)
+    def llms_full_text(request: Request):
+        path = STORE_LLMS_DIR / "llms-full.txt"
+        if path.is_file():
+            response = PlainTextResponse(path.read_text(encoding="utf-8"),
+                                         media_type="text/plain; charset=utf-8")
+            response.headers["X-Source"] = "daily-file"
+        else:
+            started = perf_counter()
+            with request.app.state.pool.connection() as conn, conn.transaction():
+                conn.execute("SET TRANSACTION READ ONLY")
+                text = render_store_llms_full(conn)
+            response = PlainTextResponse(text, media_type="text/plain; charset=utf-8")
+            response.headers["X-Source"] = "on-demand"
+            response.headers["X-Generation-Ms"] = str(round((perf_counter() - started) * 1000, 1))
+        response.headers["Cache-Control"] = "public, max-age=3600"
         return response
 
     @app.get("/analytics", include_in_schema=False)
